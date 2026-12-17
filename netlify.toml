@@ -1,0 +1,12 @@
+# Deploys are currently pushed by hand (`npm run build:public` then
+# `netlify deploy --prod --dir=dist --no-build`), so this file isn't on the
+# live build path today -- it documents and locks in the public-demo config
+# for whenever Netlify builds this project directly (a connected repo, a
+# deploy preview, `netlify build`), so the public URL can never accidentally
+# ship as a full/local build.
+[build]
+  command = "npm run build:public"
+  publish = "dist"
+
+[build.environment]
+  VITE_PUBLIC_DEMO = "true"

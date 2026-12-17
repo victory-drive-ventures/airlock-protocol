@@ -1,0 +1,22 @@
+{
+  "name": "airlock-protocol",
+  "version": "2.6.0",
+  "mcpName": "com.victorydriveventures/airlock-protocol",
+  "description": "AirLock Protocol reference SDK and MCP stdio proxy: a Rego policy checks every agent tool call locally and seals each decision in a signed receipt.",
+  "license": "Apache-2.0",
+  "author": "Victory Drive Ventures LLC",
+  "homepage": "https://victorydriveventures.com/",
+  "repository": { "type": "git", "url": "git+https://github.com/victory-drive-ventures/airlock-protocol.git" },
+  "keywords": ["mcp", "opa", "rego", "webassembly", "policy-as-code", "ai-security"],
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "airlock-mcp-proxy": "bin/cli.mjs" },
+  "exports": {
+    "./wire": { "types": "./types/airlock/src/wire/index.d.ts", "default": "./dist/wire.js" },
+    "./runtime": { "types": "./types/airlock/runtime.d.ts", "default": "./dist/runtime.js" },
+    "./policy.wasm": "./bin/policy.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": ["bin", "dist", "types", "LICENSE", "NOTICE", "README.md"],
+  "dependencies": { "@open-policy-agent/opa-wasm": "^1.10.0" }
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.victorydriveventures/airlock-protocol",
+  "title": "AirLock Protocol",
+  "description": "Local stdio proxy that checks every MCP tool call against a Rego policy and signs a receipt.",
+  "version": "2.6.0",
+  "repository": { "url": "https://github.com/victory-drive-ventures/airlock-protocol", "source": "github" },
+  "websiteUrl": "https://victorydriveventures.com/",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "airlock-protocol",
+      "version": "2.6.0",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "named", "name": "--map", "description": "Tool map: JSON naming the action and taint for each tool. Unmapped tools are refused.", "format": "filepath", "isRequired": true },
+        { "type": "positional", "value": "--" },
+        { "type": "positional", "valueHint": "downstream_command", "description": "Command and arguments that start the MCP server to protect.", "isRequired": true, "isRepeated": true }
+      ],
+      "environmentVariables": [
+        { "name": "AIRLOCK_STATE_DIR", "description": "Folder for the public key and receipt log. Default: ~/.airlock", "format": "filepath" }
+      ]
+    }
+  ]
+}

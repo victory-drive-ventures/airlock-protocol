@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+# Publishes airlock-protocol to npm and airlock-wire to PyPI with short-lived OIDC credentials. No registry token
+# is stored anywhere. Runs only when started by hand, and only after a reviewer approves the `daybreak`
+# environment. It does nothing until this repository has a public remote, a `repository` field in
+# packaging/npm/package.json, and a trusted publisher configured on each registry.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_live:
+        description: 'Type "confirm-live" to publish. Anything else stops after the dry run.'
+        required: true
+        default: dry-run
+      contents_sha256:
+        description: contents_sha256 from the build that was approved at the release gate
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { path: airlock-protocol, fetch-depth: 0, persist-credentials: false }
+      # The Apache-2.0 substrate, at the frozen tag the build reads.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { repository: '${{ vars.SUBSTRATE_REPOSITORY }}', ref: v1.0-freeze, path: tarmac-core, fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: '24', package-manager-cache: false }
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: '3.12' }
+      - name: Build, compare with the approved contents, smoke test
+        working-directory: airlock-protocol
+        env:
+          APPROVED: ${{ inputs.contents_sha256 }}
+        run: |
+          npm ci
+          python -m pip install build==1.6.1
+          node packaging/build.mjs --release --python python --out "$RUNNER_TEMP/release"
+          test "$(sha256sum "$RUNNER_TEMP/release/npm-contents.sha256" | cut -d' ' -f1)" = "$APPROVED"
+          node packaging/smoke.mjs --artifacts "$RUNNER_TEMP/release" --work "$RUNNER_TEMP/smoke" --python python
+          mkdir "$RUNNER_TEMP/npm" "$RUNNER_TEMP/python"
+          mv "$RUNNER_TEMP"/release/*.tgz "$RUNNER_TEMP/npm/"
+          mv "$RUNNER_TEMP"/release/*.whl "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/python/"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with: { name: npm, path: '${{ runner.temp }}/npm', if-no-files-found: error }
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with: { name: python, path: '${{ runner.temp }}/python', if-no-files-found: error }
+
+  npm:
+    needs: build
+    if: inputs.confirm_live == 'confirm-live'
+    runs-on: ubuntu-latest
+    environment: daybreak
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with: { name: npm, path: npm }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: '24', registry-url: 'https://registry.npmjs.org', package-manager-cache: false }
+      - run: npm publish ./npm/*.tgz --provenance --access public
+
+  pypi:
+    needs: build
+    if: inputs.confirm_live == 'confirm-live'
+    runs-on: ubuntu-latest
+    environment: daybreak
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with: { name: python, path: dist }
+      # Uploads PEP 740 attestations by default when it publishes through a trusted publisher.
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

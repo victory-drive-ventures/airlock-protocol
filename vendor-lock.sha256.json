@@ -1,0 +1,37 @@
+{
+  "format": "vdv.vendor-lock/v1",
+  "scope": "production",
+  "lockfile_sha256": "a4f9d24552dd86ab9412a7b86f1cfef9f13e24d52e001ff71a3f848651e62954",
+  "count": 7,
+  "packages": {
+    "node_modules/@open-policy-agent/opa-wasm": {
+      "version": "1.10.0",
+      "sha256": "c3204060b21aed294b3e318e5167a8c71cbb766309105468bde2652ecea789b1"
+    },
+    "node_modules/@open-policy-agent/opa-wasm/node_modules/yaml": {
+      "version": "1.10.3",
+      "sha256": "8c8598e4b51bf6dc100bdfda4ec43df47224e37b001b00ed943c1a714822e99f"
+    },
+    "node_modules/lucide-react": {
+      "version": "1.91.0",
+      "sha256": "d66304d85d6a1a0a301004f60be5b3c3887adb672c6519ec0d9ed4ead3107b27"
+    },
+    "node_modules/react": {
+      "version": "19.3.1",
+      "sha256": "ce6d60fccb8d7cd2a8ba409461b7a702a919567203b4cb3695f850ac0703de8f"
+    },
+    "node_modules/react-dom": {
+      "version": "19.3.1",
+      "sha256": "bc14a96ea26674ec55e8670efe8d50655cd51341b227f62b44055afc6953b3a9"
+    },
+    "node_modules/scheduler": {
+      "version": "0.28.0",
+      "sha256": "3fdcc1c182853ff9af3cf0ec049bea60b4a67883616fe316ad1819f93ec769f8"
+    },
+    "node_modules/sprintf-js": {
+      "version": "1.1.3",
+      "sha256": "1d644de6e144e67fcd67c68f3612180268bd5f66af51d4b0219cd4c17f6ea0ff"
+    }
+  },
+  "missing": []
+}
