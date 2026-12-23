@@ -12,6 +12,21 @@ Patent pending. The specification and reference SDK are licensed under Apache-2.
 **[Try the live demo](https://victorydriveventures.com/airlock/)**: nothing to install, and
 nothing leaves your browser.
 
+## Key ideas
+
+- **Every agent action is checked before it runs.** A tool call stops at a policy
+  enforcement point (PEP), and a written Rego policy allows it, refuses it or asks for a
+  challenge.
+- **Every decision gets a signed receipt.** Allowed or refused, the receipt is signed on
+  the device, and anyone can verify it offline.
+- **Permissions are task-scoped and expire.** A *Visa* is a short-lived capability for one
+  task, bound to the holder's key with DPoP, so a stolen token is useless anywhere else.
+- **Authority only shrinks down a delegation chain.** A sub-agent can only get a narrower
+  permission than its parent, and revoking the parent revokes everything below it.
+- **Data carries its origin.** A *Reef* envelope stamps where data came from, and unstamped
+  data is treated as high risk. A *Jetway* is the MCP tool call that carries the Visa, its
+  key proof and that lineage together.
+
 ---
 
 ## What this is
@@ -55,7 +70,7 @@ the page that produced it.
 
 | Property | How it's achieved |
 |---|---|
-| Decisions are policy-as-code, not ad hoc logic | `policies/airlock.rego`, covered by `policies/airlock_test.rego` (86 `opa test` cases) |
+| Decisions are policy-as-code, not ad hoc logic | `policies/airlock.rego`, covered by `policies/airlock_test.rego` (86 `opa test` cases for this core policy; 329 across every policy in `policies/`) |
 | Decisions are reproducible | Deterministic Rego, no side effects, no hidden state |
 | Decisions are tamper-evident | Each receipt is canonicalized (sorted-key JSON) and ECDSA-P256/SHA-256 signed before display |
 | Receipts are independently verifiable | Public key + signature + canonical receipt can be checked offline, in any language, without this app running — see `verify.mjs` |
@@ -154,46 +169,8 @@ The contracts are in `src/wire/primitives.ts` and the policies in
 Code: `src/wire/hardening.ts` (header codec and Rego input builders). Policy:
 `policies/primitives/airlock_hardening.rego` (`step_up_decision`, `revocation_decision`,
 fail closed). `VITE_PUBLIC_DEMO=true` builds also define `__TARMAC_PUBLIC_DEMO__`, which
-turns on Tarmac's `IS_PUBLIC_DEMO` static-edge mode: privileged hooks refuse to run, so a
-public sandbox shows the protocol over fixtures only.
-
-### WIRE-v2.4 multi-principal governance (2.4.0)
-
-`AIRLOCK-WIRE-v2.md` §10 and `src/wire/principals.ts`, decided by
-`policies/primitives/airlock_principals.rego`:
-
-- **Policy cascade** (`cascade_decision`, `CascadingPolicyResolver`): organization, department
-  and team layers can only tighten; the call then needs a signed `view` / `interact` principal
-  grant. Directory events (upsert, offboard) revoke grants on offboarding or a move.
-- **Taint graph** (`taint_flow_decision`, `TaintPropagationGraph`): high-watermark PHI, PCI,
-  CUI, ITAR, USML and EAR taint across agents, shared workspaces and the clipboard. Laundering
-  through a lower-privilege agent is blocked unless a human signs a declassification receipt
-  bound to the exact content.
-- **Tool inspection** (`tool_semantics_decision`): read-only claims are checked against the
-  tool's name and schema.
-- **Dwell time** (`escalation_dwell_decision`): risk-scaled minimum review time on escalation
-  briefs.
-- **Velocity plates** (`velocity_decision`): per-tier action and value caps, a signed sanctions
-  list and data-residency egress.
-- **CNSA 2.0 hybrid receipts**: `ES256+ML-DSA-65` pins (FIPS 204, host-supplied verifier),
-  WebAuthn PRF key custody, HSM attestation hooks and dual-signed escrow dispute receipts.
-
-### WIRE-v2.3 execution integrity (2.3.0)
-
-`AIRLOCK-WIRE-v2.md` §9 and `src/wire/execution.ts`, decided by
-`policies/primitives/airlock_execution.rego`:
-
-- **Idempotency keys** (`idempotency_decision`): SHA-256 over session, step, tool and
-  canonical arguments, recomputed by the PEP. A mutation never runs twice.
-- **Bounded loops** (`iteration_decision`): an iteration cap (default 25) and a verified
-  Continue-As-New checkpoint to start the next epoch.
-- **Bounded retrieval** (`retrieval_decision`): query-bounded plain-text highlights from
-  pinned domains only; no raw HTML or script.
-- **Field-level citations** (`citation_decision`): every output field cites an admitted
-  highlight by hash.
-- **Transitive impact gate** (`transitive_impact_decision`): edits whose dependency blast
-  radius reaches PCI, HIPAA/PHI, CUI, ITAR/USML or EAR code need a hardware-key step-up;
-  ITAR/USML also need a U.S.-person attestation.
+turns on Tarmac's `IS_PUBLIC_DEMO` static-edge mode, so the hosted demo runs over fixture
+data only.
 
 ### WIRE-v2.2 attested receipts and governance (2.2.0)
 
@@ -217,6 +194,44 @@ public sandbox shows the protocol over fixtures only.
 Code: `src/wire/attestation.ts`, `src/wire/governance.ts`. Policy:
 `policies/primitives/airlock_governance.rego`. This repo
 imports no LLM or ML library.
+
+### WIRE-v2.3 execution integrity (2.3.0)
+
+`AIRLOCK-WIRE-v2.md` §9 and `src/wire/execution.ts`, decided by
+`policies/primitives/airlock_execution.rego`:
+
+- **Idempotency keys** (`idempotency_decision`): SHA-256 over session, step, tool and
+  canonical arguments, recomputed by the PEP. A mutation never runs twice.
+- **Bounded loops** (`iteration_decision`): an iteration cap (default 25) and a verified
+  Continue-As-New checkpoint to start the next epoch.
+- **Bounded retrieval** (`retrieval_decision`): query-bounded plain-text highlights from
+  pinned domains only; no raw HTML or script.
+- **Field-level citations** (`citation_decision`): every output field cites an admitted
+  highlight by hash.
+- **Transitive impact gate** (`transitive_impact_decision`): edits whose dependency blast
+  radius reaches PCI, HIPAA/PHI, CUI, ITAR/USML or EAR code need a hardware-key step-up;
+  ITAR/USML also need a U.S.-person attestation.
+
+### WIRE-v2.4 multi-principal governance (2.4.0)
+
+`AIRLOCK-WIRE-v2.md` §10 and `src/wire/principals.ts`, decided by
+`policies/primitives/airlock_principals.rego`:
+
+- **Policy cascade** (`cascade_decision`, `CascadingPolicyResolver`): organization, department
+  and team layers can only tighten; the call then needs a signed `view` / `interact` principal
+  grant. Directory events (upsert, offboard) revoke grants on offboarding or a move.
+- **Taint graph** (`taint_flow_decision`, `TaintPropagationGraph`): high-watermark PHI, PCI,
+  CUI, ITAR, USML and EAR taint across agents, shared workspaces and the clipboard. Laundering
+  through a lower-privilege agent is blocked unless a human signs a declassification receipt
+  bound to the exact content.
+- **Tool inspection** (`tool_semantics_decision`): read-only claims are checked against the
+  tool's name and schema.
+- **Dwell time** (`escalation_dwell_decision`): risk-scaled minimum review time on escalation
+  briefs.
+- **Velocity plates** (`velocity_decision`): per-tier action and value caps, a signed sanctions
+  list and data-residency egress.
+- **CNSA 2.0 hybrid receipts**: `ES256+ML-DSA-65` pins (FIPS 204, host-supplied verifier),
+  WebAuthn PRF key custody, HSM attestation hooks and dual-signed escrow dispute receipts.
 
 ## Layer mapping (OSI)
 
