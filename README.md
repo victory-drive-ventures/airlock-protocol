@@ -305,7 +305,18 @@ node packaging/smoke.mjs --artifacts <dir> --work <empty dir> --python <python>
 ```
 
 The Python package is `airlock-wire`, a receipt verifier; `airlock-protocol` on PyPI is an unrelated project.
-`.github/workflows/release.yml` publishes only when started by hand and approved. Nothing has been published.
+`.github/workflows/release.yml` publishes only when started by hand and approved.
+
+To use AirLock with your own command-line agent, install
+[`@victorydriveventures/airlock-mcp`](https://www.npmjs.com/package/@victorydriveventures/airlock-mcp) from npm.
+It needs Node.js 20.19 or newer:
+
+```sh
+npx @victorydriveventures/airlock-mcp connect <agent>
+```
+
+`<agent>` is `claude-code`, `codex`, `copilot`, `antigravity`, `devin` or `grok-build`. Some agents need one more
+step, such as approving the hooks: see the [setup steps for each agent](https://victorydriveventures.com/airlock/?view=agents).
 
 ## License
 
