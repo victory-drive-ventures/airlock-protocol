@@ -9,6 +9,9 @@ verifiable, ECDSA-signed receipt. Zero servers. Zero backend compute.**
 
 Patent pending. The specification and reference SDK are licensed under Apache-2.0.
 
+**[Try the live demo](https://victorydriveventures.com/airlock/)**: nothing to install, and
+nothing leaves your browser.
+
 ---
 
 ## What this is
