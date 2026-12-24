@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Tests the published AirLock package on Apple silicon and Intel Macs. Runs only when started by hand.
+name: AirLock on Mac
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, node: '24' }
+          - { os: macos-15, node: '24' }
+          - { os: macos-26-intel, node: '24' }
+          - { os: macos-26, node: '20.19' } # the oldest version the package supports
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: '${{ matrix.node }}', package-manager-cache: false }
+      - name: zsh, the Mac default
+        run: zsh check.sh
+      - name: bash 3.2, as Apple ships it
+        if: ${{ !cancelled() }}
+        run: /bin/bash check.sh
+      - name: sh
+        if: ${{ !cancelled() }}
+        run: /bin/sh check.sh
