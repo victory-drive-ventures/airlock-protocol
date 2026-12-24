@@ -1,11 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Checks the published AirLock package on this computer: that it blocks what it should, and that its receipts verify.
-# Usage: sh check.sh     (also works with bash 3.2 and zsh; needs Node 20.19 or later)
+# Usage: sh check.sh [package.tgz]     (also works with bash 3.2 and zsh; needs Node 20.19 or later)
+# Without a file it downloads the published package. Either way it must be the exact package named below.
 # It uses a temporary home folder, so it never touches a real ~/.airlock. No agent, account or token is needed.
 set -u
-VERSION=0.1.5
-INTEGRITY='Zs5I668xelJ0T+tlHNItIoJuzGAhTZHcLWblN8sadNHEIzKWSnhCCpdAwe7l2xY5mSgXPubFt0nmEzJrSxZijA=='
+VERSION=0.1.6
+INTEGRITY='bJYuqkKMrlHai94orovTIhbe3Lkfgnx5Q3Q75jEu1ORNScS/SbHf+jJfWbiHu/E9m8QNqfJbsp8FeyfwBlBFFg=='
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/airlock check.XXXXXX") || exit 1
 trap 'chmod -R u+rwx "$work" 2>/dev/null; rm -rf "$work"' EXIT
@@ -15,10 +16,11 @@ fail() { echo "FAIL  $1"; failed=$((failed + 1)); }
 expect() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (expected $2, got $3)"; fi; }
 
 echo "System: $(uname -sm), Node $(node --version), temp folder $work"
-cd "$work" || exit 1
-npm pack --silent "@victorydriveventures/airlock-mcp@$VERSION" >/dev/null || { echo 'FAIL  download'; exit 1; }
 tgz="$work/victorydriveventures-airlock-mcp-$VERSION.tgz"
-expect 'the download is the published package' "$INTEGRITY" "$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"
+if [ -n "${1:-}" ]; then cp "$1" "$tgz" || exit 1; fi
+cd "$work" || exit 1
+[ -f "$tgz" ] || npm pack --silent "@victorydriveventures/airlock-mcp@$VERSION" >/dev/null || { echo 'FAIL  download'; exit 1; }
+expect 'the package is the one that was tested for release' "$INTEGRITY" "$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"
 [ "$failed" -eq 0 ] || exit 1
 npm install --silent --no-audit --no-fund --ignore-scripts --prefix "$work/pkg" "$tgz" || { echo 'FAIL  install'; exit 1; }
 bin="$work/pkg/node_modules/.bin/airlock-mcp"

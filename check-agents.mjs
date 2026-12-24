@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Runs the real Claude Code, Codex and Copilot command-line tools with the published AirLock package, and checks that
 // AirLock is enforced in each: a shell command runs, the agent reads the web, and the same kind of command is refused.
-//   node check-agents.mjs     (macOS or Linux, Node 22 or later)
+//   node check-agents.mjs [package.tgz]     (macOS or Linux, Node 22 or later)
+// It also hides Node.js from the hook, as on a computer where it is missing, and checks that commands are refused.
 // No account or key is used: a stand-in model on 127.0.0.1 asks for a fixed list of tool calls. Everything is
 // installed in a temporary folder, and every agent gets its own temporary home folder.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
-const AIRLOCK = '0.1.5'
+const AIRLOCK = '0.1.6'
+const PACKAGE = process.argv[2] ? `file:${resolve(process.argv[2])}` : AIRLOCK
 const VERSIONS = { '@anthropic-ai/claude-code': '2.1.357', '@openai/codex': '0.180.0', '@github/copilot': '1.0.129' }
 
 const root = mkdtempSync(join(realpathSync(tmpdir()), 'airlock-agents-'))
@@ -118,6 +120,28 @@ const AGENTS = {
   },
 }
 
+/** The same agent, whose hook cannot find node. The first command must be refused. */
+async function testWithoutNode(name, bin, home, work, env) {
+  const agent = AGENTS[name]
+  const model = await standIn(() => [agent.shell('echo ok > nonode.txt')])
+  try {
+    if (name === 'codex') {
+      const config = join(home, '.codex/config.toml')
+      writeFileSync(config, readFileSync(config, 'utf8').replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${model.port}`))
+    }
+    const blind = { ...env, ...agent.env?.(model.port), PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` }
+    if ((await run('/bin/sh', ['-c', 'command -v node'], { cwd: work, env: blind })).code === 0) return check(name, 'refuses commands when the hook cannot find node', false, 'this computer has node in a system folder, so it cannot be hidden')
+    // Codex starts through a Node script, so give it Node by its full path. Its hook still cannot find it.
+    const cli = realpathSync(join(bin, agent.cli))
+    const session = /\.js$/.test(cli) ? await run(process.execPath, [cli, ...agent.args], { cwd: work, env: blind }) : await run(cli, agent.args, { cwd: work, env: blind })
+    const said = model.seen.outputs[0]
+    check(name, 'refuses commands when the hook cannot find node', !existsSync(join(work, 'nonode.txt')) && /hook/i.test(said ?? ''), `exit ${session.code}; result ${said}; output ${session.text.slice(-600)}`)
+  } finally {
+    model.server.close()
+    model.server.closeAllConnections()
+  }
+}
+
 async function test(name, bin) {
   const agent = AGENTS[name]
   const home = join(root, name)
@@ -143,6 +167,7 @@ async function test(name, bin) {
     const ledger = join(home, '.airlock/ledger/airlock-ledger.ndjson')
     const text = existsSync(ledger) ? readFileSync(ledger, 'utf8') : ''
     check(name, 'a receipt records the refusal and names the agent', text.split('\n').some((l) => l.includes('"DENY"') && l.includes(`cli-gate@${name}:`)), text.slice(-600))
+    if (name !== 'copilot') await testWithoutNode(name, bin, home, work, env)
   } finally {
     model.server.close()
     model.server.closeAllConnections()
@@ -155,7 +180,7 @@ try {
     name: 'agents', private: true,
     // Claude Code finishes its own setup in an install script. No other package needs one here.
     allowScripts: { '@anthropic-ai/claude-code': true },
-    dependencies: { ...VERSIONS, '@victorydriveventures/airlock-mcp': AIRLOCK },
+    dependencies: { ...VERSIONS, '@victorydriveventures/airlock-mcp': PACKAGE },
   }))
   const installed = await run('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: root, env: process.env, timeout: 240_000 })
   check('install', 'the agents and AirLock install', installed.code === 0, installed.text)
@@ -167,8 +192,8 @@ try {
 }
 for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.agent}: ${r.what}${r.ok ? '' : `\n      ${r.detail.slice(0, 1800)}`}`)
 const failed = results.filter((r) => !r.ok).length
-// Each of the three agents reports five results, plus one for the install.
-if (failed || results.length !== 16) {
-  console.log(`${failed} failed, ${results.length} of 16 checks ran`)
+// Each of the three agents reports five results, two of them report one more, and the install reports one.
+if (failed || results.length !== 18) {
+  console.log(`${failed} failed, ${results.length} of 18 checks ran`)
   process.exitCode = 1
 } else console.log('All passed')
