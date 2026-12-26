@@ -54,6 +54,8 @@ function keepCopy() {
       const from = join(e.parentPath, e.name)
       if (e.isFile() && e.name !== 'VERSION') put(join(here, relative(plugins, from)), readFileSync(from))
     }
+    // The morning schedule runs its own copy. Keep that current too, when there is one.
+    if (existsSync(join(here, 'receipts/receipts.mjs'))) for (const f of ['receipts.mjs', 'morning.mjs', 'receipts.html']) put(join(here, 'receipts', f), readFileSync(join(source, f)))
     put(marker, version)
   } catch (e) {
     stop(`could not write ${here} (${e.message}). Close your agents and try again.`)
@@ -234,5 +236,6 @@ Good to know:
 }
 agent.connect(project)
 console.log(`\nConnected. Next: ${agent.next}`)
+if (packaged) console.log(`\nOptional: see each morning what your agents did. Nothing is scheduled until you run this:\n  npx @victorydriveventures/airlock-mcp receipts --every-morning`)
 const warning = agent.warn?.()
 if (warning) console.error(`\nWarning: ${warning}`)

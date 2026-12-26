@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { NPM } from '../lib/agents'
+import { MORNING_COMMAND } from '../lib/docs'
 import type { ReactNode } from 'react'
 import { ViewHeading } from './ViewHeading'
 
@@ -25,13 +26,16 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
     <p>This opens AirReceipts in your browser, with every action, the reason for each block, and a check that the record wasn’t changed:</p>
     <Code>{`${NPM} receipts`}</Code>
     <p>Receipts stay on your computer, in <code>~/.airlock</code>. A new one appears when your agent finishes its turn.</p>
+    <p>To have the last 24 hours open every morning, run this once. Add <code>off</code> to stop it:</p>
+    <Code>{MORNING_COMMAND}</Code>
   </> },
   { id: 'limits', title: 'What doesn’t it do?', body: <ul>
     <li><strong>It is a guardrail, not a sandbox.</strong> AirLock decides, and your agent’s own software enforces the answer.</li>
     <li><strong>It doesn’t read shell output.</strong> A page fetched with <code>curl</code> in a shell command doesn’t count as reading the web.</li>
     <li><strong>It works in command-line tools only.</strong> Desktop apps are not supported.</li>
+    <li><strong>It does not work in Slack.</strong> Claude in Slack skips a repository’s hooks, and AirLock needs a hook to block anything.</li>
   </ul> },
-  { id: 'privacy', title: 'Does anything leave my computer?', body: <p>AirLock sends nothing to us or anyone else. The policy, the signing key and the receipts all stay on your device. Your agent still talks to its own provider as usual.</p> },
+  { id: 'privacy', title: 'Does anything leave my computer?', body: <p>AirLock sends nothing to us or anyone else. The policy, the signing key and the receipts all stay on your device, unless you choose the optional cloud setup, which runs on Anthropic’s computer. Your agent still talks to its own provider as usual.</p> },
 ]
 
 export function GuidePanel({ onConnect, onReceipts, onDocs }: { onConnect: () => void; onReceipts: () => void; onDocs: () => void }) {

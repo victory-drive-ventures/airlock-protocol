@@ -39,10 +39,24 @@ changed. The page is a snapshot saved in `~/.airlock/view`. It stays on your com
 every network request.
 
 - `--watch` keeps the page up to date until you press Ctrl+C.
-- `--daily` shows the last 24 hours, and opens nothing when there was no activity. Run it each morning from Task
-  Scheduler, launchd or cron, in your own login session. It installs no schedule itself.
+- `--daily` shows the last 24 hours, and opens nothing when there was no activity.
   In 0.1.4 this was `--daybreak`, which still works.
 - `--no-open` only writes the file.
+
+### Every morning, by itself
+
+```sh
+npx @victorydriveventures/airlock-mcp receipts --every-morning          # at 08:00
+npx @victorydriveventures/airlock-mcp receipts --every-morning 07:30    # at another time
+npx @victorydriveventures/airlock-mcp receipts --every-morning off
+```
+
+This asks your computer's own scheduler (Task Scheduler, launchd or a systemd user timer) to run `--daily`. It needs no
+administrator, no account and no server, and nothing is scheduled until you run it. If the computer was off or asleep, the
+summary opens once when you are back. It uses a copy in `~/.airlock/app/receipts`; `connect` keeps that current. If you
+remove or move Node.js, run the command again.
+
+Tested on Windows 11, and on Ubuntu 26.04 up to starting the browser. The macOS schedule has not been tried on a real Mac yet.
 
 Receipts name the agent, the tool and the decision, not the command, its contents or the person. Receipts made before
 0.1.4 do not name the agent. The name comes from the hook that `connect` installed. The page cannot tell that the whole folder was replaced unless you paste a fingerprint you saved somewhere else.

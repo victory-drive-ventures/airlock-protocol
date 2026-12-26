@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react'
 import { AGENTS, NPM, startOf, stepsOf, TEST_PROMPT, TESTED, TRADEMARKS } from '../lib/agents'
 import { AgentIcon } from './AgentIcon'
+import { MORNING_COMMAND } from '../lib/docs'
 import { Command } from './Command'
 import { OptIns } from './OptIns'
 import { ViewHeading } from './ViewHeading'
@@ -13,6 +14,7 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
     ...stepsOf(agent),
     { title: `Paste this into ${agent.name} to check it`, code: TEST_PROMPT, note: 'The search should work, the command should be refused with a message that names airlock, and there should be no after.txt.' },
     { title: 'See your receipts anytime', code: `${NPM} receipts`, note: 'Opens AirReceipts in your browser: what was allowed, what was blocked and why. It stays on your computer.' },
+    { title: 'Optional: get them every morning', code: MORNING_COMMAND, note: 'Run this once. The last 24 hours open at 8 AM, from your computer’s own scheduler. Add off to stop it.' },
   ]
   const start = startOf(agent)
   // Choosing a tool moves keyboard and screen-reader focus, and the page on small screens, to its steps.

@@ -104,7 +104,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
     ]} />
   </>,
   receipts: ({ guide, receipts }) => <>
-    <p>To read them, run <code>npx @victorydriveventures/airlock-mcp receipts</code>. It opens AirReceipts, a page on your computer that repeats every check below and explains each block. From version 0.1.4, a receipt also says which agent asked.</p>
+    <p>To read them, run <code>npx @victorydriveventures/airlock-mcp receipts</code>. It opens AirReceipts, a page on your computer that repeats every check below and explains each block. From version 0.1.4, a receipt also says which agent asked. Add <code>--every-morning</code> once to have the last 24 hours open each day.</p>
     <Go onClick={receipts}>See AirReceipts</Go>
     <p>Each decision is saved in <code>~/.airlock</code> before your agent gets its answer. Sealing adds the waiting receipts to a chain, where each one includes the hash of the one before, and signs the result.</p>
     <ul>

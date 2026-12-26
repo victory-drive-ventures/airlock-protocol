@@ -26,6 +26,8 @@ const DEFAULTS = table([
   [READ, 'view_file list_dir find_by_name grep_search command_status wait wait_5_seconds finish ask_permission ask_custom_permission list_permissions GetDynamicTools collaborationwait_agent collaborationlist_agents'],
   // Claude Code in the cloud: shows a recap at the end of a turn.
   [READ, 'WrapUp'],
+  // Grok Build: finds MCP tools by name. Calling one goes through `use_tool`, which is not listed here, so it stays refused.
+  [READ, 'search_tool'],
   // AirLock's own two read-only tools, under each client's naming scheme.
   [READ, OWN_TOOLS],
   [WEB, 'WebFetch WebSearch webfetch web_fetch web_search search_web webrun read_url_content read_resource mcp_read_resource read_mcp_resource'],

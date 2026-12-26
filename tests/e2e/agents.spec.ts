@@ -79,18 +79,14 @@ test('choosing a tool by keyboard moves focus to its steps, and all text meets 4
   }
 })
 
-test('cloud and Slack are opt-in: closed at first, below the steps for this device', async ({ page, context }, info) => {
+test('cloud is opt-in: closed at first, below the steps for this device, and the guide answers for Slack', async ({ page, context }, info) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/?view=agents')
   const area = page.getByRole('region', { name: 'Beyond your device' })
-  const [cloud, slack] = [area.getByRole('button', { name: /^Claude Code in the cloud/ }), area.getByRole('button', { name: /^Claude in Slack/ })]
-  for (const b of [cloud, slack]) await expect(b).toHaveAttribute('aria-expanded', 'false')
-  await expect(area.locator('pre')).toHaveCount(0)
-  // Slack is not supported, so it says so without being opened, and offers no command.
-  await expect(slack).toContainText('Not supported yet')
-  await slack.click()
-  await expect(area.getByText('There is nothing to turn on today.')).toBeVisible()
+  const cloud = area.getByRole('button', { name: /^Claude Code in the cloud/ })
+  await expect(area.getByRole('button')).toHaveCount(1)
+  await expect(cloud).toHaveAttribute('aria-expanded', 'false')
   await expect(area.locator('pre')).toHaveCount(0)
   await cloud.click()
   await expect(area.getByText('not on your device')).toBeVisible()
@@ -98,6 +94,8 @@ test('cloud and Slack are opt-in: closed at first, below the steps for this devi
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${data.npm} connect claude-code --cloud`)
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
   await area.screenshot({ path: info.outputPath('opt-ins.png') })
+  await page.goto('/?view=guide')
+  await expect(page.getByText('It does not work in Slack.')).toBeVisible()
 })
 
 test('docs: the contents, a shared link and the guide all lead to the right section', async ({ page }) => {
@@ -135,9 +133,9 @@ test('receipts: the home page leads to the shortcuts, and each one copies a comm
   const npm = data.npm
   expect(copied).toEqual([
     `${npm} receipts`,
+    `${npm} receipts --every-morning`,
     `${npm} receipts --watch`,
-    `${npm} receipts --daybreak`,
-    `schtasks /create /tn "AirReceipts" /sc daily /st 08:00 /tr "cmd /c npx -y @victorydriveventures/airlock-mcp receipts --daybreak"`,
+    `${npm} receipts --daily`,
     'npm install -g @victorydriveventures/airlock-mcp',
     `${npm} receipt verify --ledger opfs`,
   ])

@@ -47,6 +47,7 @@ if (name === 'mcp') {
   copyFileSync(join(root, 'scripts/connect.mjs'), join(outdir, 'connect.mjs'))
   // `airlock-mcp receipts`: the page, and the script that fills it with the local ledger.
   copyFileSync(join(root, 'scripts/receipts.mjs'), join(outdir, 'receipts.mjs'))
+  copyFileSync(join(root, 'scripts/morning.mjs'), join(outdir, 'morning.mjs'))
   copyFileSync(join(root, 'viewer/receipts.html'), join(outdir, 'receipts.html'))
   rmSync(join(outdir, 'plugins'), { recursive: true, force: true })
   writePluginFiles(root, join(outdir, 'plugins'), notices)

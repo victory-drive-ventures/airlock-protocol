@@ -12,13 +12,17 @@ export const DEFAULT_RULES: { what: string; tool: string; before: 'Allowed' | 'R
   { what: 'A tool nobody has classified', tool: 'mcp__tracker__get_issue', before: 'Refused', after: 'Refused' },
 ]
 
+/** Asks this computer's own scheduler to open the daily summary. */
+export const MORNING_COMMAND = `${NPM} receipts --every-morning`
+
 /** Opt-in: puts AirLock in a repository instead of on this device. */
 export const CLOUD_COMMAND = `${NPM} connect claude-code --cloud`
 
 export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} connect <agent>`, does: 'Keeps a copy of AirLock in ~/.airlock/app, checks that it refuses an unsafe command, then connects your agent to that copy. Run it again to update.' },
   { command: `${NPM} gate --hook pre-tool-use --fail-closed`, does: 'Decides one tool call, read as JSON from standard input. Your agent runs this for you.' },
-  { command: `${NPM} receipts`, does: 'Opens a page in your browser with your receipts: what was allowed, what was blocked and why, and whether the record was changed. Nothing leaves your computer. Add --watch to keep it up to date, or --daybreak for the last 24 hours.' },
+  { command: `${NPM} receipts`, does: 'Opens a page in your browser with your receipts: what was allowed, what was blocked and why, and whether the record was changed. Nothing leaves your computer. Add --watch to keep it up to date, or --daily for the last 24 hours.' },
+  { command: MORNING_COMMAND, does: 'Opens the last 24 hours in your browser every day at 08:00, using your computer’s own scheduler. Add a time such as 07:30 to change it, or off to stop it. Nothing is scheduled until you run this.' },
   { command: `${NPM} receipt seal --ledger opfs`, does: 'Adds waiting receipts to the chain, signs it, and prints its newest hash.' },
   { command: `${NPM} receipt verify --ledger opfs`, does: 'Recomputes the chain and checks every signature. Prints the newest hash, or the first problem.' },
   { command: `${NPM} session reset --session <id>`, does: 'Clears what one session has read, so shell commands and file edits work again.' },

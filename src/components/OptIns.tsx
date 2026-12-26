@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-react'
 import { CLOUD_COMMAND } from '../lib/docs'
 import { Command } from './Command'
 
-/** Places other than the visitor's own device. Both start closed: AirLock is local first. */
+/** Places other than the visitor's own device. Closed at first: AirLock is local first. */
 export function OptIns() {
   return (
     <section aria-labelledby="opt-in-title">
@@ -12,7 +12,7 @@ export function OptIns() {
       <p className="mt-2 max-w-2xl text-[15px] leading-snug text-zinc-300">
         AirLock is local first and open source: the steps above run on your own device, and need nothing from this section.
       </p>
-      <div className="mt-4 grid items-start gap-3 lg:grid-cols-2">
+      <div className="mt-4 max-w-3xl">
         <OptIn name="Claude Code in the cloud" status="Optional">
           <p>A cloud session gets only a copy of your repository, so AirLock has to be in it. Run this in the repository&rsquo;s top folder, then commit and push:</p>
           <Command code={CLOUD_COMMAND} label="Add AirLock to a repository" />
@@ -22,10 +22,6 @@ export function OptIns() {
             <li>Receipts are lost when the cloud computer is discarded.</li>
             <li>It also applies to everyone who opens the repository in Claude Code. They need Node.js 20.19 or later, or every tool call is refused.</li>
           </ul>
-        </OptIn>
-        <OptIn name="Claude in Slack" status="Not supported yet">
-          <p>Claude in Slack does not run the hooks in a repository, and AirLock needs a hook to block a tool call. There is nothing to turn on today.</p>
-          <p className="mt-3">If Slack support comes, it will be opt-in too, and listed here only after a test with a real model.</p>
         </OptIn>
       </div>
     </section>

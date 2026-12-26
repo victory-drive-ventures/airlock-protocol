@@ -4,6 +4,7 @@
 //   --watch      keeps that page up to date until you stop the command
 //   --daily      shows the last 24 hours, and opens nothing when there was no activity: made for a morning schedule
 //                (0.1.4 called it --daybreak, which still works; Daybreak is the human approval gate, not this)
+//   --every-morning [HH:MM | off]   has this computer run --daily each day (morning.mjs)
 //   --no-open    writes the page only
 // It needs only Node, sends nothing and starts no server. It judges nothing either: the page checks the chain,
 // the seals and the signatures itself, so a damaged ledger still opens and says so.
@@ -84,11 +85,12 @@ function watch(open) {
   setInterval(update, EVERY)
 }
 
-function main(given) {
+async function main(given) {
+  if (given[0] === '--every-morning' && given.length <= 2) return (await import('./morning.mjs')).everyMorning(given[1])
   const args = given.map((a) => (a === '--daybreak' ? '--daily' : a))
   const has = (flag) => args.includes(flag)
   if (args.some((a) => !['--watch', '--daily', '--no-open'].includes(a)) || new Set(args).size !== args.length || (has('--watch') && has('--daily'))) {
-    console.error('usage: airlock-mcp receipts [--watch | --daily] [--no-open]')
+    console.error('usage: airlock-mcp receipts [--watch | --daily] [--no-open]\n       airlock-mcp receipts --every-morning [HH:MM | off]')
     return 2
   }
   if (has('--watch')) return watch(!has('--no-open'))
@@ -104,7 +106,7 @@ function main(given) {
 }
 
 try {
-  process.exitCode = main(process.argv.slice(3))
+  process.exitCode = await main(process.argv.slice(3))
 } catch (e) {
   console.error(`airlock-mcp receipts: ${e.message}`)
   process.exitCode = 1

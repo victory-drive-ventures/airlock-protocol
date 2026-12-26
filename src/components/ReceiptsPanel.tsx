@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, type ReactNode } from 'react'
 import { NPM } from '../lib/agents'
+import { MORNING_COMMAND } from '../lib/docs'
 import { Command } from './Command'
 import { ReceiptsPreview } from './ReceiptsPreview'
 import { ViewHeading } from './ViewHeading'
 
 // Every command here was run on Windows 11 against the published package. On Ubuntu and macOS, `receipts --no-open` and
-// `receipt verify` were run too (2026-12-23); opening the browser was not. Say so when that changes.
+// `receipt verify` were run too (2026-12-23), and on Ubuntu the morning schedule; opening the browser was not. Say so when that changes.
 const SHORTCUTS: { title: string; body: ReactNode; code: string; note?: ReactNode }[] = [
   { title: 'Open your receipts', body: 'Search them, filter by agent, open a block to see what led to it, or save the page as a PDF.', code: `${NPM} receipts` },
+  { title: 'Get them every morning', body: 'Run this once. The last 24 hours open in your browser at 8 AM, and nothing opens if your agents did nothing.', code: MORNING_COMMAND, note: <>Add a time such as <code>07:30</code> to change it, or <code>off</code> to stop it. If your computer was off, the summary opens when you’re back. AirLock schedules nothing until you run this.</> },
   { title: 'Watch them live', body: 'Keep the page open while your agents work. It updates itself about every 10 seconds.', code: `${NPM} receipts --watch`, note: 'New receipts appear when an agent finishes its turn. Press Ctrl+C in the terminal to stop.' },
-  { title: 'Catch up on the last 24 hours', body: 'The daily summary shows only the last day, and opens nothing if your agents did nothing.', code: `${NPM} receipts --daybreak` },
-  { title: 'Get a summary every morning', body: 'Run this once on Windows to open the daily summary at 8 AM. AirLock never sets up a pop-up by itself.', code: 'schtasks /create /tn "AirReceipts" /sc daily /st 08:00 /tr "cmd /c npx -y @victorydriveventures/airlock-mcp receipts --daybreak"', note: <>Your computer must be on, signed in and plugged in at that time. To stop it, run <code>schtasks /delete /tn "AirReceipts" /f</code></> },
+  { title: 'Catch up on the last 24 hours', body: 'The daily summary shows only the last day, and opens nothing if your agents did nothing.', code: `${NPM} receipts --daily` },
   { title: 'Type less', body: <>Install the command once. After that, <code>airlock-mcp receipts</code> is all you type.</>, code: 'npm install -g @victorydriveventures/airlock-mcp', note: 'Run it again after an AirLock update, so the short command stays current.' },
   { title: 'Check the record in the terminal', body: 'Checks every receipt and signature, then prints the newest fingerprint, or the first problem.', code: `${NPM} receipt verify --ledger opfs`, note: 'Save the fingerprint somewhere else. Paste it into AirReceipts later to prove the whole record wasn’t replaced.' },
 ]

@@ -77,6 +77,12 @@ describe('airlock gate: exit codes', () => {
     expect((await w.gate(call('Bash'))).code).toBe(2)
   })
 
+  it('lets Grok Build look for MCP tools, but not call them through its generic tool', async () => {
+    const w = world()
+    expect((await w.gate(call('search_tool'))).code).toBe(0)
+    expect((await w.gate(call('use_tool'))).code).toBe(2)
+  })
+
   it('carries taint from a Grok Build subagent to its root session', async () => {
     const w = world()
     const sub = (tool_name: string, transcript_path?: string) => w.gate({ tool_name, tool_input: {}, session_id: 'sub', subagentType: 'general', transcript_path })

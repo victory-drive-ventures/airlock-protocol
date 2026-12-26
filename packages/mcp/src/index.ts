@@ -12,6 +12,7 @@ import { AirlockServer, rpcError } from './server'
 const MCP_USAGE = `${USAGE}  airlock-mcp connect <agent> [--project <folder>]   (one-command setup)
   airlock-mcp connect claude-code --cloud   (adds AirLock to a repository, for cloud sessions)
   airlock-mcp receipts [--watch | --daily] [--no-open]   (see your receipts in the browser)
+  airlock-mcp receipts --every-morning [HH:MM | off]   (open yesterday's receipts each day)
   airlock-mcp --stdio [--map tools.json] [--policy policy.wasm]
   airlock-mcp --http <port> (needs AIRLOCK_HTTP_TOKEN, 32 characters or more; binds 127.0.0.1)
 `
