@@ -1,7 +1,7 @@
 {
   "format": "vdv.vendor-lock/v1",
   "scope": "production",
-  "lockfile_sha256": "80cf27a673778712838f1367962a4c63eaf9212fb51c590b0f3161ac73fa4515",
+  "lockfile_sha256": "7120d8ff4b9eadaebee2ac3da1a9c4ea2406a5dc6f570d5bf681984667fb696c",
   "count": 7,
   "packages": {
     "node_modules/@open-policy-agent/opa-wasm": {
@@ -13,8 +13,8 @@
       "sha256": "8c8598e4b51bf6dc100bdfda4ec43df47224e37b001b00ed943c1a714822e99f"
     },
     "node_modules/lucide-react": {
-      "version": "1.91.0",
-      "sha256": "d66304d85d6a1a0a301004f60be5b3c3887adb672c6519ec0d9ed4ead3107b27"
+      "version": "1.96.0",
+      "sha256": "0c4c419a93c3e8a070e895b2feb6c6d0c75a00025e90d5caaa05d61f408935d3"
     },
     "node_modules/react": {
       "version": "19.3.1",

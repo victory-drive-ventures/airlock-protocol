@@ -1,6 +1,6 @@
 {
   "name": "airlock",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "Checks every tool call against a local policy and seals signed receipts (Devin).",
   "author": {
     "name": "Victory Drive Ventures LLC"

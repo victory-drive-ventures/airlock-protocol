@@ -91,13 +91,18 @@ refused) were tested the same way, without an account. Exa and Firecrawl only ha
 server with made-up patients, not on Epic or Cerner: it read a record and was refused deleting one.
 Gmail, Google Drive, Docs, Sheets and Calendar answered a question on a real account, and were each refused one change.
 BigQuery ran a read-only query on a public dataset and was refused the query tool that can write. Google Cloud Logging
-searched a new project's logs; it has no tool that changes anything. The other 37 services have not been used through AirLock on a real account. For all 56, a stand-in server offered the listed
+searched a new project's logs; it has no tool that changes anything. The other 37 services had not been used through AirLock on a real account then; 11 of them have since (see 0.1.14 below). For all 56, a stand-in server offered the listed
 tools to Claude Code, and the names it gave them matched the rules.
 
 For 0.1.13 (2026-12-25), `setup`, `setup --check` and `setup --remove` ran with the real Claude Code, Codex, Copilot CLI and Antigravity
 CLI on Windows 11 and Ubuntu, each in an empty profile. `connect claude-code --managed` was installed as administrator on Windows 11
 and as root on Ubuntu. A normal user could not change it, and a real model's command after a web read was refused, also in a project
 that sets `disableAllHooks`, `NODE_OPTIONS` and `AIRLOCK_TOOL_MAP`. It has not been tried on macOS, or through Intune or Jamf.
+
+For 0.1.14 (2026-12-26), Claude Code on Windows 11 ran against live Stripe, Sentry, Datadog, Atlassian, Figma, Vercel, PostHog,
+PagerDuty, Okta, HubSpot and Salesforce accounts. In each one a real read worked and AirLock refused a call
+it does not allow; in Atlassian, sending feedback was refused only after outside content had been read. The
+accounts were almost empty. 102 tools those services offer now have a rule.
 
 For 0.1.12 (2026-12-25), post-quantum seals were tested with a stand-in model in Codex 0.180.0 and Copilot CLI 1.0.129 on Windows 11:
 the Stop hook sealed a ledger that verifies. Antigravity's installed hook was called directly. The packed file was also run by itself
@@ -110,7 +115,8 @@ approved in `/hooks`. `receipt anchor` was run against the public calendars, and
 
 On macOS (2026-12-23, AirLock 0.1.5, GitHub-hosted Macs), the same three CLIs passed the same test with a stand-in model on
 macOS 15 with Apple silicon. On macOS 26 with Intel, Claude Code and Codex passed, and Copilot CLI 1.0.129 did not start:
-that is a fault in Copilot CLI (github/copilot-cli#5782). The other three have not been run on macOS.
+that is a fault in Copilot CLI (github/copilot-cli#5782). The other three have not been run on macOS. AirLock 0.1.13 gave the same
+results on 2026-12-26.
 
 A hook that cannot find `node` must block. All six do, checked in live sessions on Windows and Ubuntu. Up to AirLock 0.1.6,
 Copilot CLI logged `spawn node ENOENT` and ran the command; its hooks have used Copilot's own format since.

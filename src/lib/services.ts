@@ -25,7 +25,7 @@ export interface Service {
   checked: string
   /** Whether a real model used the service itself through AirLock. If not, only the rules were tested, against a stand-in server. */
   tested: boolean
-  /** Where the tool list came from: the server, the vendor's documentation, or the code of the server the vendor publishes. */
+  /** Where the tool list came from: the server, the vendor's documentation, both of those, or the code of the server the vendor publishes. */
   list: string
   /** For Claude Code: the command, and what to do next. */
   connect: string
@@ -36,7 +36,7 @@ export interface Service {
 }
 export const SERVICES: readonly Service[] = data.services
 /** What the rules are based on, for the page and the command. */
-export const listSource = (s: Service): string => (s.list === 'docs' ? `the tool list in ${s.name}'s documentation` : s.list === 'code' ? `the tools in the server ${s.name} publishes` : `the tool list ${s.name} gave`)
+export const listSource = (s: Service): string => (s.list === 'docs' ? `the tool list in ${s.name}'s documentation` : s.list === 'both' ? `${s.name}'s documentation and the tools its server offered` : s.list === 'code' ? `the tools in the server ${s.name} publishes` : `the tool list ${s.name} gave`)
 /** The policy action each group stands for. `blocked` has none, so the policy refuses it. */
 export const GROUP_RULES = {
   lookup: { action: 'mcp.storage.local_wasm_query', taint_lineage: ['INTERNAL_VERIFIED'] },

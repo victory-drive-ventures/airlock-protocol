@@ -18,7 +18,7 @@ describe('airlock service', () => {
       expect(new Set(all).size).toBe(all.length)
       expect(validateToolMap(Object.fromEntries(all.map((t) => [`mcp__${s.id}__${t}`, { action: 'a.b', taint_lineage: [] }])))).toEqual([])
       expect(s.at).toMatch(/^(https:\/\/|npx -y .+@\d|uvx .+@\d|node PATH_TO\/)/)
-      expect(['server', 'docs', 'code']).toContain(s.list)
+      expect(['server', 'docs', 'both', 'code']).toContain(s.list)
       // Claude Code writes every other character in a tool's name as an underscore, and the model accepts at most 128.
       for (const t of all) expect(`mcp__${s.id}__${t}`).toMatch(/^[A-Za-z0-9_-]{1,128}$/)
       expect(s.connect).toMatch(new RegExp(`^claude mcp add .*${s.id} `))

@@ -19,7 +19,8 @@ on `@airlock/tarmac` 1.2.0 (`@airlock/tarmac/primitives`). Policies:
 `policies/primitives/airlock_primitives.rego`. Status: draft, local design artifact.
 
 All signatures are ES256 (ECDSA P-256, SHA-256, IEEE P1363 `r||s`, base64url), made with
-non-extractable keys. A `kid` is always the RFC 7638 thumbprint of the key it names.
+non-extractable keys. A `kid` is the RFC 7638 thumbprint of the key it names, except for the ML-DSA
+keys of ledger seals, whose `kid` is defined with the `pq` field below.
 Canonical JSON is v1's sorted-key encoding.
 
 ## 1. What v2 fixes in v1
@@ -493,7 +494,9 @@ without pq and sig))` in hex, `pq.sig` is ML-DSA-65 over `"tarmac.horizon/v1|" â
 that does not know the field still checks it. A present `pq` that does not verify fails the ledger; one
 that the runtime cannot check is reported, never counted as verified. The alternative `alg` is
 `"ML-DSA-87"`: then `H` and the `kid` use SHA-384 (`mldsa87:`), and the seal must carry `sha384`, the
-SHA-384 of the exact ledger lines it covers, each ending in a newline. Without a pinned key, neither
+SHA-384 of the exact ledger lines it covers, each ending in a newline. `publicKeySpki` is the base64url
+of the DER SPKI. The same key as an RFC 9964 JWK is `{ kty: "AKP", alg, pub }`, where `pub` is the base64url
+of the SPKI without its first 22 bytes, the DER header. Without a pinned key, neither
 signature shows who made the seal.
 
 Key custody: `deriveCustodyKey` turns a WebAuthn PRF extension output into a non-extractable

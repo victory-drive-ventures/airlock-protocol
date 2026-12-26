@@ -31,7 +31,7 @@ or later. Claude Code, Codex, Copilot CLI and Antigravity CLI are covered. Devin
 | Copilot CLI | Tested | Tested | Stand-in model only | **Not supported yet:** Copilot CLI crashes when it starts ([copilot-cli#5782](https://github.com/github/copilot-cli/issues/5782)) |
 | Antigravity CLI, Devin, Grok Build | Tested | Tested | Not tested | Not tested |
 
-"Tested" means a live session with a real model. The Mac tests ran on GitHub's Macs, last with AirLock 0.1.6.
+"Tested" means a live session with a real model. The Mac tests ran on GitHub's Macs, last with AirLock 0.1.13.
 
 ### One agent, or one project
 
@@ -165,7 +165,7 @@ jobs:
         run: |
           git fetch origin "$HEAD"
           git fetch origin "+refs/notes/airlock/$HEAD:refs/notes/airlock/$HEAD" || true
-          npx -y @victorydriveventures/airlock-mcp@0.1.13 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
+          npx -y @victorydriveventures/airlock-mcp@0.1.14 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
 ```
 
 `pull_request_target` takes this file and the signers list from your default branch, so a pull request cannot change its own check.
@@ -188,23 +188,23 @@ AirLock refuses a connected server's tools until it has rules for them. For thes
 
 | Kind | Service, and its name in the command |
 |---|---|
-| Developer | GitHub (`github`), Linear (`linear`), Context7 (`context7`), Sentry (`sentry`)\*, Atlassian (`atlassian`)\*, Figma (`figma`)\*, SAP UI5 (`sap-ui5`) |
+| Developer | GitHub (`github`), Linear (`linear`), Context7 (`context7`), Sentry (`sentry`), Atlassian (`atlassian`), Figma (`figma`), SAP UI5 (`sap-ui5`) |
 | Productivity | Notion (`notion`), Slack (`slack`), Microsoft 365 (`microsoft365`)\*, Glean (`glean`)\* |
 | Web | Playwright (`playwright`), Firecrawl (`firecrawl`), Exa (`exa`), Browserbase (`browserbase`)\*, Chrome DevTools (`chrome-devtools`) |
-| Identity and devices | Okta (`okta`)\*, Microsoft Entra ID and Intune (`entra`)\* |
+| Identity and devices | Okta (`okta`), Microsoft Entra ID and Intune (`entra`)\* |
 | Security | CrowdStrike Falcon (`crowdstrike`)\*, Google Threat Intelligence (`gti`)\*, Bitsight (`bitsight`)\*, Microsoft Sentinel and Defender (`sentinel-triage`)\*, Splunk (`splunk`)\* |
-| Cloud | AWS (`aws`), Azure (`azure`)\*, Vercel (`vercel`)\*, Google Kubernetes Engine (`gcp-gke`)\*, Google Cloud Logging (`gcp-logging`), Google Cloud Monitoring (`gcp-monitoring`)\*, Datadog (`datadog-mcp`)\*, PagerDuty (`pagerduty`)\* |
-| Data and analytics | PostHog (`posthog`)\*, Databricks (`databricks`)\*, BigQuery (`bigquery`), dbt (`dbt`)\*, Airbyte (`airbyte`)\*, Amplitude (`amplitude`)\*, Mixpanel (`mixpanel-mcp`)\*, ClickHouse (`clickhouse`)\* |
-| Payments and commerce | Stripe (`stripe`)\*, Plaid (`plaid`)\*, QuickBooks Online (`quickbooks`)\*, Shopify (`shopify`)\*, Coinbase (`coinbase`)\* |
+| Cloud | AWS (`aws`), Azure (`azure`)\*, Vercel (`vercel`), Google Kubernetes Engine (`gcp-gke`)\*, Google Cloud Logging (`gcp-logging`), Google Cloud Monitoring (`gcp-monitoring`)\*, Datadog (`datadog-mcp`), PagerDuty (`pagerduty`) |
+| Data and analytics | PostHog (`posthog`), Databricks (`databricks`)\*, BigQuery (`bigquery`), dbt (`dbt`)\*, Airbyte (`airbyte`)\*, Amplitude (`amplitude`)\*, Mixpanel (`mixpanel-mcp`)\*, ClickHouse (`clickhouse`)\* |
+| Payments and commerce | Stripe (`stripe`), Plaid (`plaid`)\*, QuickBooks Online (`quickbooks`)\*, Shopify (`shopify`)\*, Coinbase (`coinbase`)\* |
 | Health | FHIR by WSO2 (`fhir`) |
-| Business | ServiceNow (`servicenow`)\*, Salesforce (`salesforce`)\*, HubSpot (`hubspot`)\*, Docusign (`docusign`)\*, NetSuite (`netsuite`)\*, BambooHR (`bamboohr`)\* |
+| Business | ServiceNow (`servicenow`)\*, Salesforce (`salesforce`), HubSpot (`hubspot`), Docusign (`docusign`)\*, NetSuite (`netsuite`)\*, BambooHR (`bamboohr`)\* |
 | Google Workspace | Gmail (`gmail`), Google Drive (`google-drive`), Google Docs (`google-docs`), Google Sheets (`google-sheets`), Google Calendar (`google-calendar`) |
 
 ```sh
 npx @victorydriveventures/airlock-mcp service add notion     # also: list, remove
 ```
 
-**\* Not tested on a real account yet (37 of 56).** Their rules use the tool list the server gave, the vendor's documentation or the
+**\* Not tested on a real account yet (26 of 56).** Their rules use the tool list the server gave, the vendor's documentation or the
 code of the server the vendor publishes, on 2026-12-24. They were tested against a stand-in server with the same tool names, in
 Claude Code. Watch what the first few calls do, and tell us if a tool is refused that should not be.
 
@@ -239,7 +239,7 @@ at what is in the call.
 
 The rules also go by the server's name in your agent: give it the name above, and the service's own address. They are in
 `~/.airlock/service-tools.json`, which AirLock ignores when `AIRLOCK_TOOL_MAP` names a file of your own.
-The services without a \* were tested live, in Claude Code only (2026-12-24). The rules use the names Claude Code gives these tools.
+The services without a \* were tested live, in Claude Code only (2026-12-24 to 2026-12-26). The rules use the names Claude Code gives these tools.
 
 ## Pin what a server says about its tools
 
