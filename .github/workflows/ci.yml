@@ -22,6 +22,7 @@ defaults:
 env:
   OPA_VERSION: 1.23.2
   OPA_SHA256: 287fd4055e516c612d6beaf04d29413cdea2c3bcbac57d8e0b385f83ec025c5b
+  OPA_WINDOWS_SHA256: 756e0cef0728faa766bdb3658398cc2217d54d131f8a9fb1fe1736f1172b9f56
 
 jobs:
   static:
@@ -60,12 +61,14 @@ jobs:
       - *node
       - *install
       - &opa
-        name: Install OPA (Linux; the policy tests skip themselves elsewhere)
+        name: Install OPA
         run: |
-          [ "$RUNNER_OS" = Linux ] || exit 0
-          curl -sSfL -o "$RUNNER_TEMP/opa" "https://github.com/open-policy-agent/opa/releases/download/v$OPA_VERSION/opa_linux_amd64_static"
-          echo "$OPA_SHA256  $RUNNER_TEMP/opa" | sha256sum --check
-          chmod +x "$RUNNER_TEMP/opa"
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then asset=opa_windows_amd64.exe file=opa.exe sha=$OPA_WINDOWS_SHA256
+          else asset=opa_linux_amd64_static file=opa sha=$OPA_SHA256; fi
+          curl -sSfL --retry 3 -o "$file" "https://github.com/open-policy-agent/opa/releases/download/v$OPA_VERSION/$asset"
+          echo "$sha  $file" | sha256sum --check
+          chmod +x "$file"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: npm run test:rego
       - name: The committed policy.wasm is what the Rego compiles to
@@ -129,6 +132,18 @@ jobs:
       - *tarmac
       - *node
       - *install
+      # Quint would look this file up through GitHub's API, which refuses shared runners once they reach its rate limit.
+      - name: Install Quint's simulator
+        env:
+          VERSION: v0.8.0
+          SHA256: 774020b648a887f511d040fd564a8223c62a996b80f8dc50ea24d8630235be51
+          ASSET: quint_evaluator-x86_64-unknown-linux-gnu.tar.gz
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o "$ASSET" "https://github.com/quint-co/quint/releases/download/evaluator/$VERSION/$ASSET"
+          echo "$SHA256  $ASSET" | sha256sum --check
+          mkdir -p "$HOME/.quint/rust-evaluator-$VERSION"
+          tar -xzf "$ASSET" -C "$HOME/.quint/rust-evaluator-$VERSION"
       - run: npm run test:quint
 
   browser:
