@@ -132,10 +132,10 @@ describe('content of a call', () => {
     writeFileSync(join(project, 'get.py'), 'import requests\nprint(requests.get(url).text)')
     const more = { cwd: project }
     expect((await w.gate('Bash', { command: 'python get.py' }, more)).code).toBe(0)
-    expect((await w.gate('Bash', { command: 'ls' }, more)).code).toBe(0)
+    expect((await w.gate('Bash', { command: 'npm test' }, more)).code).toBe(0)
     expect((await w.gate('Write', { file_path: 'get.py', content: 'x' }, more)).code).toBe(0)
     expect((await w.gate('Bash', { command: 'python ./get.py' }, more)).code).toBe(0)
-    expect((await w.gate('Bash', { command: 'ls' }, more)).code).toBe(2)
+    expect((await w.gate('Bash', { command: 'npm test' }, more)).code).toBe(2)
   })
 
   it('lets nobody but a person change AirLock, also in a clean session', async () => {
@@ -197,7 +197,7 @@ describe('airlock approve', () => {
     expect((await person(w.dir, () => runApprove([code, '--edits', '15']), code)).code).toBe(0)
     for (const f of ['src/a.ts', 'src/new/b.ts', join(project, 'c.md')]) expect((await edit(f)).code, f).toBe(0)
     for (const f of ['.github/x.yml', '.env', 'CLAUDE.md', 'docs/AGENTS.md', '../x', 'link/x', join(outside, 'x')]) expect((await edit(f)).code, f).toBe(2)
-    expect((await w.gate('Bash', { command: 'ls' }, { cwd: project })).code).toBe(2)
+    expect((await w.gate('Bash', { command: 'npm test' }, { cwd: project })).code).toBe(2)
     // The window ends by itself, and can be closed before that.
     const grant = join(w.dir, 'grants', readdirSync(join(w.dir, 'grants'))[0]!, 'edits.json')
     const open = JSON.parse(readFileSync(grant, 'utf8'))

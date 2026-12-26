@@ -11,12 +11,14 @@ import { approvedBy, offer, type Approval } from './approve'
 import { agentTag, appFacts, buildContext, helperOf, type CallFacts } from './context'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
 import { changedFiles, CONTROL, EGRESS, inspect, normal, realPath } from './inspect'
+import { planCommand } from './commandfiles'
 import { planEdits } from './coverage'
 import { checkLease } from './lease'
 import { fromOutside, readPath } from './localfile'
 import { shippedCheck } from './policycheck'
 import { addLinks, addTaint, callKey, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, readHosts, readTaint, restrictive, rootOf, writePending } from './state'
-import { BUILTIN, EXEC, loadToolMap, toPolicyInput, WEB } from './toolmap'
+import { readOnly } from './readonly'
+import { BUILTIN, EXEC, loadToolMap, READ, toPolicyInput, WEB } from './toolmap'
 
 const ENTRYPOINT = 'airlock/authz/decision'
 const STATUSES = ['ALLOW', 'DENY', 'CHALLENGE_REQUIRED']
@@ -169,11 +171,16 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   const lease = await checkLease(call.session, call.facts?.helper, call.tool, call.args, plain.action, map)
   const ordinary = { ...plain, ...lease?.rights }
   // The policy's own step for what can destroy work: an amount over the limit needs a person.
-  const base = content === 'destructive' ? { ...ordinary, ...STEP_UP } : ordinary
+  const held = content === 'destructive' || content === 'agent_settings'
+  const strict = held ? { ...ordinary, ...STEP_UP } : ordinary
+  const carried = [...readTaint(call.session), ...call.labels]
+  // After outside content the policy still allows reading local files, and a command that does only that is no different.
+  const looks = listed.action === EXEC.action && content === undefined && !brings && !lease && carried.includes(OUTSIDE) && readOnly(seen)
+  const base = looks ? { ...READ, taint_lineage: [...READ.taint_lineage] } : strict
   const t0 = performance.now()
   let input = base
   let decision = evaluate(base)
-  const extra = [...new Set([...readTaint(call.session), ...call.labels])].filter((t) => !base.taint_lineage.includes(t))
+  const extra = [...new Set(carried)].filter((t) => !base.taint_lineage.includes(t))
   if (extra.length) {
     // Not every rule is monotone in taint, so extra tags may only make the outcome stricter.
     // Once something hidden can have written the address or the search, opening it counts as sending data out.
@@ -185,10 +192,10 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   let approval: Approval | undefined
   let hint: string | undefined
   if (!decision.allow && content === 'control') hint = CONTROL_HINT
-  else if (!decision.allow && options.remember && !lease?.refused && APPROVABLE.includes(base.action) && personMayAllow(evaluate, ordinary, extra, content === 'destructive')) {
+  else if (!decision.allow && options.remember && !lease?.refused && APPROVABLE.includes(base.action) && personMayAllow(evaluate, ordinary, extra, held)) {
     approval = approvedBy({ ...seen, key: call.facts?.key })
-    if (approval) decision = { allow: true, status: 'ALLOW', reason: content === 'destructive' ? APPROVED.destructive : APPROVED[approval.scope], reason_code: `airlock.approval.${approval.scope}`, blast_radius: content === 'destructive' ? 'HIGH' : 'MEDIUM', output_taint_lineage: input.taint_lineage }
-    else hint = [input.action === EGRESS && EGRESS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(content === 'destructive' ? ['destructive' as const] : [])])].filter(Boolean).join(' ') || undefined
+    if (approval) decision = { allow: true, status: 'ALLOW', reason: held ? APPROVED[content] : APPROVED[approval.scope], reason_code: `airlock.approval.${approval.scope}`, blast_radius: held ? 'HIGH' : 'MEDIUM', output_taint_lineage: input.taint_lineage }
+    else hint = [input.action === EGRESS && EGRESS_HINT, content === 'agent_settings' && SETTINGS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : [])])].filter(Boolean).join(' ') || undefined
   }
   // A lease only ever takes away: what the policy refuses stays refused, with the policy's reason.
   if (decision.allow && lease?.refused) decision = { allow: false, status: 'DENY', reason: lease.refused.reason, reason_code: lease.refused.code, blast_radius: 'HIGH', output_taint_lineage: input.taint_lineage }
@@ -203,11 +210,14 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   }
   if (decision.allow) lease?.started?.()
   if (call.facts?.key) markCall(call.facts.key, decision.allow ? 'allowed' : 'refused')
-  if (call.facts?.key && decision.allow) planEdits(call.facts.key, seen)
+  if (call.facts?.key && decision.allow) {
+    planEdits(call.facts.key, seen)
+    planCommand(call.facts.key, seen)
+  }
   keepCopies([[evaluate.sha256, evaluate.bytes], [map.hashes!.builtin_sha256, BUILTIN], ...(map.bytes ? [[map.hashes!.operator_sha256!, map.bytes] as const] : [])])
   const local = options.remember ? localTrial(call, input, decision, evaluate) : undefined
   const checked = shippedCheck(evaluate.sha256)
-  writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, ...(checked && { policy_check_sha256: checked }), ...(local && { local }), ...(lease?.note && { lease: lease.note }), ...(content && (!content.startsWith('sends_') || input.action === EGRESS) && { content }), ...(approval && { approval }), tool_map: map.hashes }, call.facts ?? {}))
+  writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, ...(checked && { policy_check_sha256: checked }), ...(local && { local }), ...(lease?.note && { lease: lease.note }), ...(looks ? { content: 'read_only' as const } : content && (!content.startsWith('sends_') || input.action === EGRESS) && { content }), ...(approval && { approval }), tool_map: map.hashes }, call.facts ?? {}))
   return { decision, receipt, ...(hint !== undefined && { hint }) }
 }
 
@@ -217,8 +227,9 @@ const written = (file: string): string => `file ${process.platform === 'win32' ?
 const SENDS: readonly string[] = ['sends_address', 'sends_search', 'network_path']
 /** Never payments, customer data or anything else a map can name. */
 const APPROVABLE: readonly string[] = [EXEC.action, WEB.action]
-const APPROVED = { destructive: 'A person approved this exact call, which can change production or destroy work that is hard to get back.', call: 'A person approved this exact call after the session had read outside content.', edits: 'A person approved file edits in this folder, for a limited time, after the session had read outside content.' }
+const APPROVED = { agent_settings: 'A person approved this exact change to an agent\'s own settings, which can switch AirLock off.', destructive: 'A person approved this exact call, which can change production or destroy work that is hard to get back.', call: 'A person approved this exact call after the session had read outside content.', edits: 'A person approved file edits in this folder, for a limited time, after the session had read outside content.' }
 const CONTROL_HINT = 'This would change AirLock itself, which only a person may do, in their own terminal.'
+const SETTINGS_HINT = 'It would change an agent\'s own settings, which can switch AirLock off.'
 const EGRESS_HINT = 'A web address or a search can carry data out. After outside content, AirLock opens only addresses a search returned, addresses this session has already opened, and hosts a person allowed with "airlock-mcp web allow <host>".'
 
 const STEP_UP = { amount: 1, limit: 0 }

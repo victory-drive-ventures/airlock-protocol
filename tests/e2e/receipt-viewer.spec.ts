@@ -237,7 +237,7 @@ test('an edit that finished after its receipt was sealed is shown, without an al
   await expect(page.locator('#status')).toContainText('Verified')
   await expect(page.locator('#gaps')).toBeHidden()
   await expect(page.locator('#totals button')).toHaveText(['5Actions checked', '3Allowed', '2Blocked', '0Needs approval'])
-  await page.getByRole('searchbox').fill('finish an edit')
+  await page.getByRole('searchbox').fill('finish a call')
   await expect(page.locator('.row')).toHaveCount(1)
   await page.locator('.row > summary').click()
   await expect(page.locator('.row dl')).toContainText('finished after its receipt was sealed')

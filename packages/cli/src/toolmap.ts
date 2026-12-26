@@ -21,6 +21,31 @@ const table = (rows: readonly (readonly [Entry, string])[]): Map<string, Entry> 
 
 const OWN_TOOLS = ['mcp__airlock__', 'mcp__plugin_airlock_airlock__', 'mcp__airlock_airlock__', 'mcp_airlock_', 'airlock__', 'airlock-'].flatMap((p) => [`${p}airlock_check`, `${p}airlock_ledger_verify`]).join(' ')
 
+// Claude in Chrome, the browser extension that comes with Claude. Running a script in a page is in no list, so it is refused.
+const CHROME = 'mcp__claude-in-chrome__'
+const CHROME_LOOKUP = 'tabs_create_mcp tabs_close_mcp resize_window list_connected_browsers select_browser switch_browser'
+const CHROME_READS = 'navigate find get_page_text read_page read_console_messages read_network_requests tabs_context_mcp'
+const CHROME_ACTS = 'form_input file_upload upload_image gif_creator'
+const chrome = (names: string): string => names.split(' ').map((n) => CHROME + n).join(' ')
+/** What `computer` does with these only shows the page. Everything else clicks, types or drags. */
+const LOOKS = ['screenshot', 'zoom', 'wait', 'scroll', 'scroll_to']
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The rule for each step of a Claude in Chrome call, or undefined for a step that has none. Two of its tools can both read and act. */
+function chromeSteps(tool: string, args: unknown): (Entry | undefined)[] {
+  if (tool === `${CHROME}computer`) return [isObject(args) && LOOKS.includes(args.action as string) ? WEB : EXEC]
+  if (tool !== `${CHROME}browser_batch`) return [DEFAULTS.get(tool)]
+  if (!isObject(args) || !Array.isArray(args.actions)) return [undefined]
+  return args.actions.flatMap((a) => (isObject(a) && typeof a.name === 'string' && a.name !== 'browser_batch' ? chromeSteps(CHROME + a.name, a.input) : [undefined]))
+}
+/** Whether a batch that also clicks or types brings back what a page says. */
+export const chromeReads = (tool: string, args: unknown): boolean => tool === `${CHROME}browser_batch` && chromeSteps(tool, args).includes(WEB)
+/** The strictest step decides. The agent wrote the whole batch before it saw a page, so a page cannot have chosen a click in it. */
+function chromeRule(tool: string, args: unknown): Entry | undefined {
+  const steps = chromeSteps(tool, args)
+  return steps.length === 0 || steps.includes(undefined) ? undefined : [EXEC, WEB, READ].find((e) => steps.includes(e))
+}
+
 /** Documented tool names: Claude Code, Codex, Copilot CLI, Devin CLI, Antigravity, Grok Build. */
 const DEFAULTS = table([
   [READ, 'Read Grep Glob LS NotebookRead TodoWrite AskUserQuestion Skill ToolSearch EnterPlanMode ExitPlanMode TaskCreate TaskGet TaskList TaskUpdate TaskOutput TaskStop'],
@@ -31,6 +56,11 @@ const DEFAULTS = table([
   [READ, 'WrapUp'],
   // Grok Build: finds MCP tools by name. Calling one goes through `use_tool`, which is not listed here, so it stays refused.
   [READ, 'search_tool'],
+  // The Claude desktop app: the plan shown next to the conversation, and the recap at the end of a turn.
+  [READ, 'mcp__ccd_turn__update_plan mcp__ccd_turn__wrap_up'],
+  [READ, chrome(CHROME_LOOKUP)],
+  [WEB, chrome(CHROME_READS)],
+  [EXEC, chrome(`${CHROME_ACTS} computer browser_batch`)],
   // AirLock's own two read-only tools, under each client's naming scheme.
   [READ, OWN_TOOLS],
   [WEB, 'WebFetch WebSearch webfetch web_fetch web_search search_web webrun read_url_content read_resource mcp_read_resource read_mcp_resource'],
@@ -88,7 +118,7 @@ export function loadToolMap(named: string | undefined): ToolMap {
 }
 
 export function toPolicyInput(tool: string, args: unknown, profile: string | undefined, operator: ReadonlyMap<string, Entry>): PolicyInput {
-  const e = operator.get(tool) ?? (profile === undefined ? DEFAULTS.get(tool) : PROFILES.get(profile) ?? (OWN_TOOLS.split(' ').includes(tool) ? DEFAULTS.get(tool) : undefined))
+  const e = operator.get(tool) ?? (profile === undefined ? (tool.startsWith(CHROME) ? chromeRule(tool, args) : DEFAULTS.get(tool)) : PROFILES.get(profile) ?? (OWN_TOOLS.split(' ').includes(tool) ? DEFAULTS.get(tool) : undefined))
   if (!e) return { action: `mcp.unmapped.${tool}`, taint_lineage: [] }
   const input: PolicyInput = { action: e.action, taint_lineage: [...e.taint_lineage] }
   if (e.limit !== undefined) input.limit = e.limit

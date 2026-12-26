@@ -135,12 +135,23 @@ Since 0.1.15, for Claude Code and Codex, both commands list the changed files:
 | Label | Meaning |
 |---|---|
 | Covered | Recorded agent edits lead, without a gap, from the old text of the file to the new text |
+| During a command | The file changed while a shell command that AirLock had checked was running. Since 0.1.16 |
 | Partly covered | Agent edits were recorded, but something else changed the file too |
-| Unknown | No recorded edit explains the change |
+| Unknown | Nothing recorded explains the change |
 
-**AirLock cannot tell a person's own edit from an agent that got around it.** Both are unknown. So is a file that a shell command, a
-formatter or a package manager changed, a renamed file, a notebook, a link, and any work done before you updated. A label says
-where a change came from, not that it is safe.
+**AirLock cannot tell a person's own edit from an agent that got around it.** Both are unknown. So is a notebook, a link, a file that
+was made executable, and any work done before you updated. A label says where a change came from, not that it is safe.
+
+**"During a command" is weaker than covered.** AirLock compares the repository just before a command with the repository just after it. Usually
+the command made the change, but a person or another program could have made it at that moment, or while you were being asked for
+permission. AirLock does not know what the command was meant to change. These changes stay unknown:
+
+- those of a command that goes on in the background, or that was stopped;
+- those in a folder the command names in another way than with `cd` or `git -C`;
+- those of a command that changed more than 500 files, or that ran while more than 500 files were not committed.
+
+This adds about 0.2 to 0.4 seconds to each shell command (measured on Windows 11, with up to 30,000 files). Where the first look takes longer than 1.5 seconds,
+AirLock leaves that repository alone for the rest of the day.
 
 Before an edit, AirLock works out what the file should become. It records the edit only if the file became exactly that, so a change
 made while you were being asked for permission is not covered. Your receipts get keyed hashes, without file names or text. The signed
@@ -155,7 +166,7 @@ The labels do not fail the check. To require that every change is covered, add `
 - it does not go back far enough to cover the commits since `--base`;
 - a tool ran without being checked, or although AirLock had refused it;
 - `--policy <sha256>` is given and another policy decided a call. A passing run prints the hashes it saw;
-- `--require-covered` is given and a changed file is partly covered or unknown.
+- `--require-covered` is given and a changed file is not covered. A change during a command does not count as covered.
 
 Refused calls do not fail it: a refusal is AirLock working.
 
@@ -189,7 +200,7 @@ jobs:
         run: |
           git fetch origin "$HEAD"
           git fetch origin "+refs/notes/airlock/$HEAD:refs/notes/airlock/$HEAD" || true
-          npx -y @victorydriveventures/airlock-mcp@0.1.15 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
+          npx -y @victorydriveventures/airlock-mcp@0.1.16 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
 ```
 
 The signers list comes from the base branch, so a pull request cannot add a key for itself. GitHub takes the workflow file from the pull
@@ -261,6 +272,10 @@ interface. Patient records it reads also go to the company behind your agent's m
 Not covered yet: the records in a Veeva Vault, whose tools differ in each company. Vanta and Kong don't publish the names of their tools, each company picks its own tools in Workday and Snowflake, and
 Rippling, Composio, Cloudflare and Square have one tool that can do almost anything. AirLock refuses their tools unless you write rules of your own.
 
+**Claude in Chrome** needs no `service add` after 0.1.15. The agent can open and read pages. Once it has, clicking, typing and uploading are refused,
+as with Playwright, and running a script in a page always is. A batch that opens a page and clicks is allowed in a session that has read nothing yet,
+because the agent wrote all of it before it saw the page.
+
 **Reading a service stays allowed after outside content,** and what the agent asks a service, that service sees. Tools that open any web
 address are held more tightly: see below.
 
@@ -273,11 +288,22 @@ Once a session has read something other people can write, hidden instructions ma
   one a search returned (not in Copilot CLI, which has no search tool), and any page on a host you allowed with `web allow <host>`.
 - **Searches** that are very long, or hold an unknown address or something that looks like a key or an email address.
 
+**Commands that only read still run** (new after 0.1.15): `git status`, `git log`, `git diff`, `git show`, `git blame` and a few more Git commands,
+and `ls`, `cat`, `head`, `tail`, `wc`, `grep` and `pwd`, also joined with `&&`, `;` or `|`. The agent can read local files anyway. AirLock has to
+be sure, so it still refuses a command with variables, wildcards, an output file or an option it does not know. It also refuses Git where the
+repository's own settings or hooks can make Git start a program (such as `core.fsmonitor` or `diff.external`), and where there are submodules.
+In Devin these commands stay refused, because Devin does not tell AirLock which folder a command runs in.
+
 ### Commands that can destroy work
 
 `rm -rf` on your whole project or outside it, a forced push, `git reset --hard`, `terraform destroy`, `DROP TABLE` and similar commands wait for a person,
-even when the session has read nothing. Ordinary cleaning, such as `rm -rf dist`, does not. It is a list, so it does not catch every
+even when the session has read nothing. After 0.1.15 so do `npm publish`, `kubectl scale --replicas=0`, `aws s3 sync --delete` and SQL files that drop a table. Ordinary cleaning, such as `rm -rf dist`, does not. It is a list, so it does not catch every
 harmful command, and the receipt of an allowed command says that AirLock did not judge it.
+
+### Changes to the agent's own settings
+
+Settings such as `.claude/settings.json` and `.codex/config.toml` decide which hooks run, so a change there can switch AirLock off. After 0.1.15
+a person has to approve each one, also when a shell command makes it. A program that builds the file's name while it runs is not noticed.
 
 ### Allow one refused call
 

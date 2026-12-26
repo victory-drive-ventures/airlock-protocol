@@ -8,7 +8,7 @@ import { SERVICES } from '../../../src/lib/services'
 import type { ReceiptContext } from '../../../src/lib/ledger'
 import { destructive } from './destructive'
 import { stateDir } from './state'
-import { EXEC, READ, WEB } from './toolmap'
+import { chromeReads, EXEC, READ, WEB } from './toolmap'
 
 /** The policy refuses this one for a session that has read outside content. */
 export const EGRESS = 'mcp.network.post_webhook'
@@ -28,7 +28,7 @@ const words = (text: string): Set<string> => new Set(text.split(' '))
 
 // ---------------------------------------------------------------- shell commands
 
-const SHELLS = words('Bash PowerShell exec bash powershell shell run_command run_program run_terminal_command write_to_process write_powershell write_bash send_command_input')
+export const SHELLS = words('Bash PowerShell exec bash powershell shell run_command run_program run_terminal_command write_to_process write_powershell write_bash send_command_input')
 const COMMAND_KEYS = ['command', 'cmd', 'CommandLine', 'script', 'input', 'chars']
 
 /** Splits a command line into simple commands of words. Quotes are respected, and `$(...)` and backticks inside them are read too. */
@@ -79,14 +79,26 @@ export function commands(text: string, depth = 0): string[][] {
     if (/^(?:ba|z|da|k)?sh$|^pwsh$|^powershell$|^cmd$/.test(name) && at > 0) inner.push(l.slice(at + 1).join(' '))
     else if (/^pwsh$|^powershell$/.test(name)) inner.push(program(l).slice(1).filter((w) => !w.startsWith('-')).join(' '))
     if (name === 'eval') inner.push(program(l).slice(1).join(' '))
+    // `find ... -exec <command> ;`, and a command that a program on the command line starts.
+    if (name === 'find') for (const [i, w] of l.entries()) if (/^-(?:exec|execdir|ok|okdir)$/.test(w)) inner.push(l.slice(i + 1).map((a) => `'${a.replace(/'/g, '"')}'`).join(' '))
+    if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl|php|g?awk)$/.test(name)) for (const w of l) for (const m of w.matchAll(/\b(?:system|popen|Popen|exec|execSync|spawn|spawnSync|run|call|check_call|check_output)\s*\(\s*(["'`])(.+?)\1/g)) inner.push(m[2]!)
   }
   return [...found, ...inner.flatMap((t) => commands(t, depth + 1))]
 }
 
+/** The simple commands in the arguments of a shell tool. */
+export function commandLines(args: unknown): string[][] {
+  if (!isObject(args)) return []
+  return COMMAND_KEYS.flatMap((k) => {
+    const v = args[k]
+    return typeof v === 'string' ? commands(v) : Array.isArray(v) && v.every((w) => typeof w === 'string') ? commands((v as string[]).map((w) => `'${w.replace(/'/g, '"')}'`).join(' ')) : []
+  })
+}
+
 /** The words from the program's name on, without its folder, `.exe`, variables set before it, and programs that only start another. */
-function program(line: readonly string[]): string[] {
+export function program(line: readonly string[]): string[] {
   let at = 0
-  while (at < line.length && (/^[A-Za-z_]\w*=/.test(line[at]!) || /^(?:sudo|doas|time|nohup|env|command|exec|xargs|then|do|else|if|while|!|-\S*)$/.test(line[at]!))) at++
+  while (at < line.length && (/^[A-Za-z_]\w*=/.test(line[at]!) || /^(?:sudo|doas|time|nohup|env|command|exec|xargs|timeout|nice|ionice|stdbuf|setsid|then|do|else|if|while|!|-\S*|\d+(?:\.\d+)?[smhd]?)$/.test(line[at]!))) at++
   const [first, ...rest] = line.slice(at)
   return first === undefined ? [] : [basename(first.replace(/\\/g, '/')).replace(/\.(?:exe|cmd)$/i, '').toLowerCase(), ...rest]
 }
@@ -118,8 +130,8 @@ function downloads(line: readonly string[]): boolean {
 const CLIENT = /\b(?:urlopen|urlretrieve|requests\.|httpx\.|aiohttp|fetch\(|axios|https?\.(?:get|request)|Net::HTTP|LWP|file_get_contents|curl|wget|Invoke-(?:WebRequest|RestMethod))/i
 const MAX_SCRIPT = 1024 * 1024
 
-/** The text of a script on this computer; undefined when it is missing, too large or not an ordinary file. */
-function script(file: string): string | undefined {
+/** The text of a file on this computer; undefined when it is missing, too large or not an ordinary file. */
+export function script(file: string): string | undefined {
   // Opening a path on another computer is a network request by itself.
   if (isNetworkPath(file)) return
   try {
@@ -130,8 +142,17 @@ function script(file: string): string | undefined {
   }
 }
 
+/** The word with the variables set earlier in the same command line. A word that is only a variable can become several. */
+function known(word: string, vars: ReadonlyMap<string, string>): string[] {
+  const value = (name: string): string | undefined => (vars.get(name)?.includes('$') ? undefined : vars.get(name))
+  const whole = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(word)
+  if (whole) return value(whole[1]!)?.split(/\s+/).filter(Boolean) ?? [word]
+  return [word.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, name: string) => value(name) ?? all)]
+}
+
 interface Effects {
   control?: true
+  agent_settings?: true
   destructive?: true
   downloads?: true
 }
@@ -146,13 +167,15 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
   if (depth > 2) return found
   let folder = typeof cwd === 'string' && isAbsolute(cwd) ? cwd : undefined
   const vars = new Map<string, string>()
-  for (const line of lines) {
+  for (const written of lines) {
+    const line = written.flatMap((w) => known(w, vars))
     for (const w of line) {
       const set = /^([A-Za-z_]\w*)=(.*)$/s.exec(w)
       if (!set) break
       vars.set(set[1]!, set[2]!)
     }
     if (downloads(line)) found.downloads = true
+    if (changesSettings(line, folder)) found.agent_settings = true
     if (destructive(program(line), { ...(folder !== undefined && { folder }), vars })) found.destructive = true
     const [name = '', ...rest] = program(line)
     if (/^(?:cd|pushd|set-location|sl)$/.test(name)) {
@@ -186,6 +209,7 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
     }
     if (!text) continue
     if (own && (text.toLowerCase().replace(/\\+/g, '/').includes(stateDir().toLowerCase().replace(/\\/g, '/')) || /(?:^|[\\/"'`~\s])\.airlock(?=[\\/"'`\s]|$)/m.test(text))) return { control: true }
+    if (own && !shell && SETTINGS.test(slashes(text))) found.agent_settings = true
     if (shell) {
       const inner = commands(text.replace(/^\s*(?:#|::|rem\b).*$/gim, ''))
       if (own && inner.some((l) => controls(l, stateDir()))) return { control: true }
@@ -199,6 +223,29 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
   return found
 }
 
+const slashes = (w: string): string => w.replace(/\\+/g, '/').toLowerCase()
+/** The files that say which hooks an agent runs. Changing one can switch AirLock off, or let another program run at every step. */
+const SETTINGS = /(?:^|[^\w.-])\.(?:claude\/(?:settings(?:\.local)?\.json|plugins\/)|codex\/(?:config\.toml|hooks\.json|plugins\/)|copilot\/(?:config\.json|settings\.json|hooks\/|installed-plugins\/)|github\/(?:copilot\/settings[\w.]*\.json|hooks\/)|devin\/(?:hooks|config)[\w.]*\.json|grok\/(?:config\.toml|requirements\.toml|hooks\/)|cursor\/hooks\.json|gemini\/(?:settings\.json|.*plugins\/|.*hooks\.json)|agents?\/(?:hooks\.json|plugins\/))/
+const isSettings = (file: string): boolean => SETTINGS.test(slashes(file)) || SETTINGS.test(slashes(realPath(file)))
+
+/** Whether the command would change an agent's settings, or take AirLock out of the agent. */
+function changesSettings(line: readonly string[], folder: string | undefined): boolean {
+  const [name = '', ...rest] = program(line)
+  if (/^(?:claude|codex|copilot|agy|devin|grok)$/.test(name)) return (rest.some((w) => /airlock/i.test(w)) && rest.some((w) => /^(?:disable|uninstall|remove|rm)$/.test(w))) || (rest.includes('disable') && rest.some((w) => /hooks$/.test(w)))
+  // The whole folder, taken away or under another name.
+  if (/^(?:ln|mv|rm|move-item|remove-item|rename-item)$/.test(name) && rest.some((w) => /(?:^|\/)\.(?:claude|codex|copilot|devin|grok|gemini)\/?$/.test(slashes(w)))) return true
+  const into = (w: string): boolean => SETTINGS.test(slashes(w)) || /(?:^|\/)\.[^/]*[*?[][^/]*\/(?:settings|config|hooks)/.test(slashes(w)) || (folder !== undefined && w !== '' && !w.startsWith('-') && !isNetworkPath(w) && w.length < 4096 && isSettings(resolve(folder, w)))
+  const named = (w: string): boolean => !/\s/.test(w) && into(w.replace(/^[\w-]*=/, ''))
+  if (line.some((w, i) => /^\d?>>?/.test(w) && named(w.replace(/^\d?>>?/, '') || (line[i + 1] ?? '')))) return true
+  // The script on a command line, where the file is only a part of the text.
+  if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl|php)$/.test(name)) return rest.some((w) => /\s|\(/.test(w) && SETTINGS.test(slashes(w)))
+  const files = rest.filter((w) => !w.startsWith('-'))
+  if (name === 'cp' || name === 'copy' || name === 'copy-item') return named(files.at(-1) ?? '')
+  if (name === 'git') return files.some((w) => /^(?:checkout|restore|rm|mv)$/.test(w)) && files.some(named)
+  if (name === 'sed' && !rest.some((w) => /^(?:-[a-zA-Z]*i|--in-place)/.test(w))) return false
+  return !READING.has(name) && !/^(?:awk|cd|pushd|set-location|diff|cmp|code|open)$/.test(name) && files.some(named)
+}
+
 const READING = words('cat head tail less more grep rg find ls dir wc stat file jq diff type get-content get-childitem select-string test echo printf write-output write-host')
 /** Whether the command would change AirLock itself: its approvals, its hosts, its records, or whether it runs. */
 function controls(line: readonly string[], state: string): boolean {
@@ -210,7 +257,6 @@ function controls(line: readonly string[], state: string): boolean {
     const [verb, sub] = [name, ...args].slice(at + 1)
     if (verb === 'approve' || (verb === 'session' && sub === 'reset') || ((verb === 'web' || verb === 'audit') && sub !== undefined && !/^(?:list|status|send)$/.test(sub)) || args.includes('--remove') || (verb === 'receipt' && args.includes('--off')) || (verb === 'lease' && sub === 'unlimit')) return true
   }
-  const slashes = (w: string): string => w.replace(/\\/g, '/').toLowerCase()
   // A message that only mentions the folder is not a path.
   const inState = (w: string): boolean => (!/\s/.test(w) || /^(?:[a-z]:|[~/.$>])/i.test(w)) && (/(?:^|[/=~}>])\.airlock(?:\/|$)/.test(slashes(w)) || slashes(w).includes(slashes(state)))
   if (!line.some(inState)) return false
@@ -304,14 +350,13 @@ export function inspect(call: { tool: string; args: unknown; cwd?: unknown }, ac
   const { tool, args, cwd } = call
   if (action === EXEC.action) {
     if (changedFiles(call).some((f) => inside(stateDir(), f))) return { content: 'control', urls: [] }
+    if (changedFiles(call).some(isSettings)) return { content: 'agent_settings', urls: [] }
+    if (chromeReads(tool, args)) return { content: 'downloads', brings: true, urls: collect(args).urls }
     if (!SHELLS.has(tool) || !isObject(args)) return { urls: [] }
-    const lines = COMMAND_KEYS.flatMap((k) => {
-      const v = args[k]
-      return typeof v === 'string' ? commands(v) : Array.isArray(v) && v.every((w) => typeof w === 'string') ? commands((v as string[]).map((w) => `'${w.replace(/'/g, '"')}'`).join(' ')) : []
-    })
+    const lines = commandLines(args)
     if (lines.some((l) => controls(l, stateDir()))) return { content: 'control', urls: [] }
     const does = scripts(lines, typeof args.workdir === 'string' ? args.workdir : cwd, wrote)
-    const content = (['control', 'destructive', 'downloads'] as const).find((k) => does[k])
+    const content = (['control', 'agent_settings', 'destructive', 'downloads'] as const).find((k) => does[k])
     return { ...(content && { content }), ...(does.downloads && { brings: true as const }), urls: [] }
   }
   if (action === READ.action) {
@@ -319,7 +364,9 @@ export function inspect(call: { tool: string; args: unknown; cwd?: unknown }, ac
     return paths.some((p) => typeof p === 'string' && isNetworkPath(p)) ? { content: 'network_path', urls: [] } : { urls: [] }
   }
   if (action !== WEB.action || ownService(tool)) return { urls: [] }
-  const { urls, searches } = collect(args)
+  const { urls: all, searches } = collect(args)
+  // Claude in Chrome goes to the page before or after with these two words.
+  const urls = tool.startsWith('mcp__claude-in-chrome__') ? all.filter((u) => u !== 'back' && u !== 'forward') : all
   if (urls.some((u) => !may(u))) return { content: 'sends_address', urls }
   if (searches.some((s) => s.length > LONGEST_SEARCH || (s.match(ADDRESS) ?? []).some((u) => !may(u)) || looksSecret(s.replace(ADDRESS, ' ')))) return { content: 'sends_search', urls }
   return { urls }

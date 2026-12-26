@@ -89,6 +89,7 @@ Receipt v1 has no room for these facts, so the gate writes them beside it. In th
 | `outcome` | `ran` or `failed`, with milliseconds, as known when sealed. `finished` from Codex, which does not say if a command failed. `null` when no result was seen |
 | `project` | The Git repository the app was working in, as a keyed hash. Left out when it is not known |
 | `files` | From Claude Code and Codex: the files an editing tool changed exactly as it asked to. For each, keyed hashes of its path and of its text before and after |
+| `command_files` | From Claude Code and Codex: the files that changed while this shell command ran, by the command or by something else at that moment. The same keyed hashes, of any content up to 8 MB |
 
 An ALLOW is AirLock's answer, not proof that the tool ran: the person may still decline it in the app. With no `outcome`, it was declined, stopped partway or still running.
 It never holds what a tool returned. After a search, `observe` saves a keyed hash of each address it found, outside the record.
@@ -117,7 +118,7 @@ it returned, and adds no receipts. In the first two, it adds a receipt when a to
 | `airlock.refusal.ignored` | The gate refused the call, and it ran anyway |
 
 It also adds an `airlock.edit.late` receipt, with the status `ALLOW`, when another session sealed an edit's receipt before the edit was
-done. That one is not a warning: it holds the `files` the first receipt could not.
+done, or while a command was still running. That one is not a warning: it holds the `files` or `command_files` the first receipt could not.
 
 The two in the table have the status `CHALLENGE_REQUIRED`, because a person should look; nothing was blocked. Their context record
 has no policy or tool map, because no policy decided. The app also shows a warning. Exit 0 means it looked, 1 that it could not.
@@ -240,5 +241,5 @@ cannot tell. `policy check` runs the policy on a fixed set of 86,400 inputs. See
 ## `commit`
 
 `commit sign` signs a short summary of your receipts for one Git commit, with your own SSH key, and labels each changed file covered,
-partly covered or unknown. `commit verify` checks it, for example in CI. Both, the GitHub workflow and what the summary cannot prove are described in the
+changed during a command, partly covered or unknown. `commit verify` checks it, for example in CI. Both, the GitHub workflow and what the summary cannot prove are described in the
 [airlock-mcp README](../mcp/README.md#check-the-record-before-a-merge).

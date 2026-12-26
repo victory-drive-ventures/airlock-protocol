@@ -96,6 +96,7 @@ export async function runApprove(args: readonly string[]): Promise<number> {
     if (minutes !== undefined && !ask.root) throw new Error('this call is not an edit of an ordinary file inside its project, so only the call itself can be approved')
     const { why = ['outside'] } = ask
     if (why.includes('destructive')) out('This command can change production or destroy work that is hard to get back. Check what it is aimed at.\n')
+    if (why.includes('agent_settings')) out('This changes the agent\'s own settings. That can switch AirLock off, or make another program run at every step. Read it closely.\n')
     if (why.includes('outside')) out('This session has read outside content, such as a web page, which can carry hidden instructions.\n')
     out('AirLock refused this call:\n\n')
     const text = show(ask)

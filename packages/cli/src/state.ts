@@ -143,7 +143,7 @@ export interface Ask {
   text: string
   at: number
   /** What stood in the way. */
-  why?: ('outside' | 'destructive')[]
+  why?: ('outside' | 'destructive' | 'agent_settings')[]
   /** The project folder, when this is an edit of an ordinary file in it. */
   root?: string
 }
@@ -169,20 +169,34 @@ export function dropOldAsks(minutes: number): void {
 }
 export const writeGrant = (session: string, mac: string, grant: { id: string; until: number }): void => writeNew(grantsDir(session), `${mac}.once`, JSON.stringify(grant))
 /**
- * Uses up the approval for one call and returns its code. The rename is what uses it up, so of two calls at once only one gets it.
+ * Uses up the approval for one call and returns its code. The mark beside it is what uses it up, so of two calls at once only one gets it.
  * Two installed copies of the hook judge one call twice; with the app's id for the call, the second gets the same answer.
  */
-export function takeGrant(session: string, mac: string, call?: string): string | undefined {
-  const used = join(grantsDir(session), `${mac}.by.${call ?? randomBytes(8).toString('hex')}`)
-  if (!existsSync(used)) {
-    try {
-      renameSync(join(grantsDir(session), `${mac}.once`), used)
-    } catch {
-      if (!existsSync(used)) return
-    }
+export function takeGrant(session: string, mac: string, call = randomBytes(8).toString('hex')): string | undefined {
+  const file = join(grantsDir(session), `${mac}.once`)
+  if (!existsSync(file)) return
+  const text = readFileSync(file, 'utf8')
+  const { id, until } = JSON.parse(text) as { id: string; until: number }
+  return Date.now() < until && claim(join(grantsDir(session), `${mac}.${createHash('sha256').update(text).digest('hex').slice(0, 32)}`), call) ? id : undefined
+}
+/**
+ * Whether `call` is the one that made this file. Making a file that must not exist yet works for one process only. A rename does not:
+ * on Windows, two processes can both rename the same file.
+ */
+function claim(file: string, call: string): boolean {
+  try {
+    writeFileSync(file, call, { flag: 'wx', mode: 0o600 })
+    return true
+  } catch (e) {
+    if (!existsSync(file)) throw e
   }
-  const { id, until } = JSON.parse(readFileSync(used, 'utf8')) as { id: string; until: number }
-  return Date.now() < until ? id : undefined
+  // The other copy of the hook may have made the file and not written to it yet.
+  for (let i = 0; i < 50; i++) {
+    const owner = readFileSync(file, 'utf8')
+    if (owner) return owner === call
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+  }
+  return false
 }
 export interface EditWindow {
   id: string
@@ -268,18 +282,25 @@ export function callOutcome(key: string): Outcome | null {
     }
   return null
 }
-/** Notes about one call that are more than a mark: what an edit should do, and what it did. The first one written stays. */
-export function writeCallFile(key: string, kind: 'plan' | 'edits', data: string): void {
+/**
+ * Notes about one call that are more than a mark: what an edit should do and what it did, the repository before a command and what
+ * changed while it ran. The first one written stays.
+ */
+type CallFile = 'plan' | 'edits' | 'before' | 'changes'
+export function writeCallFile(key: string, kind: CallFile, data: string): void {
   try {
     writeFileSync(join(ensure(join(callsDir(), String(today()))), `${key}.${kind}`), data, { flag: 'wx', mode: 0o600 })
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
   }
 }
-export function readCallFile(key: string, kind: 'plan' | 'edits'): string | undefined {
+export function readCallFile(key: string, kind: CallFile): string | undefined {
   const file = callDays().map((d) => join(callsDir(), d, `${key}.${kind}`)).find((f) => existsSync(f))
   return file && readFileSync(file, 'utf8')
 }
+/** Repositories where looking at the files takes too long, by keyed hash. Each is tried again the next day. */
+export const isSlow = (id: string): boolean => existsSync(join(callsDir(), String(today()), `${id}.slow`))
+export const markSlow = (id: string): void => writeFileSync(join(ensure(join(callsDir(), String(today()))), `${id}.slow`), '', { mode: 0o600 })
 export function dropOldCalls(): void {
   for (const d of callDays()) if (Number(d) < today() - CALL_DAYS) rmSync(join(callsDir(), d), { recursive: true, force: true })
 }

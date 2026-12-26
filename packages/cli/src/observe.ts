@@ -6,6 +6,7 @@ import { canonicalStringify } from '@airlock/tarmac'
 import type { Decision } from '../../../spec/airlock-pep'
 import { buildReceipt } from '../../../src/wire/index'
 import { agentTag, appFacts, buildContext } from './context'
+import { recordCommand } from './commandfiles'
 import { recordEdits } from './coverage'
 import { callId, gateSource, SEARCH_APPS, SEARCH_TOOLS, toToolCall, type ToolCall } from './gate'
 import { returnedAddresses } from './inspect'
@@ -16,7 +17,7 @@ const FINDINGS = {
   missing: { action: 'airlock.receipt.missing', reason: 'This tool ran, but AirLock has no record of checking it first.' },
   ignored: { action: 'airlock.refusal.ignored', reason: 'This tool ran although AirLock had refused it.' },
 } as const
-/** Another session can seal the receipts while a person is still being asked about this edit. */
+/** Another session can seal the receipts while a command runs, or while a person is still being asked about this call. */
 export const LATE_EDIT = 'airlock.edit.late'
 
 /** In these apps the hook runs after a web search only, for the addresses it returned. It reports no findings about other tools. */
@@ -64,8 +65,11 @@ export async function runObserve(args: readonly string[]): Promise<number> {
     if (marks.has('allowed') && !marks.has('refused')) {
       const { tool, args: sent, session } = await toToolCall(v)
       addLinks(session, returnedAddresses(tool, sent, (v as Record<string, unknown>).tool_response))
-      if (event !== 'PostToolUseFailure' && recordEdits(key, { tool, args: sent, cwd: (v as Record<string, unknown>).cwd }) && callMarks(key).has('sealed') && markCall(key, 'reported')) {
-        note(v, app, key, await toToolCall(v), LATE_EDIT, { allow: true, status: 'ALLOW', reason: 'This edit finished after its receipt was sealed. This record adds what it changed.', reason_code: LATE_EDIT, blast_radius: 'NONE', output_taint_lineage: [] })
+      const done = { tool, args: sent, cwd: (v as Record<string, unknown>).cwd }
+      // A command that failed can have changed files before it did.
+      const recorded = [event !== 'PostToolUseFailure' && recordEdits(key, done), recordCommand(key, done)].some(Boolean)
+      if (recorded && callMarks(key).has('sealed') && markCall(key, 'reported')) {
+        note(v, app, key, await toToolCall(v), LATE_EDIT, { allow: true, status: 'ALLOW', reason: 'This call finished after its receipt was sealed. This record adds what it changed.', reason_code: LATE_EDIT, blast_radius: 'NONE', output_taint_lineage: [] })
         return 0
       }
     }

@@ -10,7 +10,7 @@ import { runAnchor } from './anchor'
 import { auditAfterSeal } from './audit'
 import { backupAfterSeal, setUpBackup } from './backup'
 import { parseContext } from './context'
-import { editsOf } from './coverage'
+import { savedEdits } from './coverage'
 import { err, GateError, option, out, rejectUnknown } from './io'
 import { checkSeal, signSeal, strongPq } from './pq'
 import { runReplay } from './replay'
@@ -131,9 +131,9 @@ function readContext(file: string, text: string): ReceiptContext {
   return context
 }
 
-const withEdits = (key: string): Pick<ReceiptContext, 'files'> => {
-  const files = editsOf(key)
-  return files ? { files } : {}
+const withEdits = (key: string): Pick<ReceiptContext, 'files' | 'command_files'> => {
+  const [files, command_files] = [savedEdits(key, 'edits'), savedEdits(key, 'changes')]
+  return { ...(files && { files }), ...(command_files && { command_files }) }
 }
 
 export function seal(): Promise<LedgerState> {

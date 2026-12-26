@@ -3,7 +3,7 @@
 // `airlock observe` records the edit only when the file became that. A commit's file is covered when recorded edits lead, without
 // a gap, from its old content to its new content. The ledger gets keyed hashes only: no file name, and nothing of a file's text.
 import { createHmac } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { FileEdit } from '../../../src/lib/ledger'
 import { changedFiles, realPath } from './inspect'
@@ -13,7 +13,7 @@ const MAX_BYTES = 8 * 1024 * 1024
 /** A file that does not exist. It is told apart from an empty one. */
 export const ABSENT = 'absent'
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
-const mac = (kind: string, text: string): string => createHmac('sha256', actionKey().key).update(`airlock:${kind}:`).update(text).digest('hex')
+const mac = (kind: string, text: string | Buffer): string => createHmac('sha256', actionKey().key).update(`airlock:${kind}:`).update(text).digest('hex')
 
 /** Git may change line endings when it stores a file, so they do not count. */
 const unix = (text: string): string => text.replaceAll('\r\n', '\n')
@@ -26,6 +26,22 @@ export function textOf(data: Buffer): string | undefined {
   if (data.length > MAX_BYTES) return
   const text = data.toString('utf8')
   return Buffer.from(text, 'utf8').equals(data) ? text : undefined
+}
+/** The keyed hash of a file's content, as text when it is text. Undefined when it is too large. */
+export function dataMac(data: Buffer): string | undefined {
+  if (data.length > MAX_BYTES) return
+  const text = textOf(data)
+  return text === undefined ? mac('bytes', data) : contentMac(text)
+}
+/** The same for a file on this computer, or `absent`. Undefined for a link or a folder. */
+export function fileState(file: string): string | undefined {
+  try {
+    const s = lstatSync(file)
+    return s.isFile() && s.size <= MAX_BYTES ? dataMac(readFileSync(file)) : undefined
+  } catch (e) {
+    if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return ABSENT
+    return undefined
+  }
 }
 function readText(file: string): string | null | undefined {
   if (!existsSync(file)) return null
@@ -193,9 +209,9 @@ export function recordEdits(key: string, call: Edit): boolean {
 }
 
 const HASH = /^[0-9a-f]{64}$/
-/** What `recordEdits` saved, for the receipt that is being sealed. */
-export function editsOf(key: string): FileEdit[] | undefined {
-  const saved = readCallFile(key, 'edits')
+/** What `recordEdits` or `recordCommand` saved, for the receipt that is being sealed. */
+export function savedEdits(key: string, kind: 'edits' | 'changes'): FileEdit[] | undefined {
+  const saved = readCallFile(key, kind)
   if (saved === undefined) return
   const edits = JSON.parse(saved) as FileEdit[]
   const state = (s: unknown): boolean => s === ABSENT || (typeof s === 'string' && HASH.test(s))
@@ -205,11 +221,19 @@ export function editsOf(key: string): FileEdit[] | undefined {
 
 // ---------------------------------------------------------------- comparing with a commit
 
-export type Coverage = 'covered' | 'partly' | 'unknown'
-/** `edits`: every recorded edit of this file. An edit by anyone else leaves a gap, because the next recorded edit starts from its result. */
-export function coverageOf(edits: readonly FileEdit[], before: string, after: string): Coverage {
-  if (!edits.length) return 'unknown'
+export type Coverage = 'covered' | 'command' | 'partly' | 'unknown'
+function leads(steps: readonly FileEdit[], before: string, after: string): boolean {
   const seen = new Set([before])
-  for (const state of seen) for (const e of edits) if (e.before === state) seen.add(e.after)
-  return before !== after && seen.has(after) ? 'covered' : 'partly'
+  for (const state of seen) for (const e of steps) if (e.before === state) seen.add(e.after)
+  return before !== after && seen.has(after)
+}
+/**
+ * `edits`: every recorded edit of this file. An edit by anyone else leaves a gap, because the next recorded edit starts from its result.
+ * `commands`: how it changed while recorded commands ran. Those only help to close the gaps. By themselves they do not make a file
+ * partly covered: a command such as `git switch` changes many files that someone else then works on.
+ */
+export function coverageOf(edits: readonly FileEdit[], before: string, after: string, commands: readonly FileEdit[] = []): Coverage {
+  if (leads(edits, before, after)) return 'covered'
+  if (leads([...edits, ...commands], before, after)) return 'command'
+  return edits.length ? 'partly' : 'unknown'
 }

@@ -4,12 +4,13 @@
 // trust a list of public keys that reviewers control. It says for each changed file how much of the change recorded agent edits
 // explain (coverage.ts). It is the signer's statement: it does not prove that the signer's computer was honest.
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { canonicalStringify } from '@airlock/tarmac'
 import type { FileEdit, LedgerEntry } from '../../../src/lib/ledger'
-import { contentMac, coverageOf, pathMac, projectMac, repoName, textOf, type Coverage } from './coverage'
+import { ABSENT, coverageOf, dataMac, pathMac, projectMac, repoName, type Coverage } from './coverage'
+import { parseBatch, program } from './git'
 import { err, GateError, oneLine, option, out, rejectUnknown } from './io'
 import { LATE_EDIT } from './observe'
 import { seal } from './seal'
@@ -48,23 +49,12 @@ interface Change {
   /** Git's file types, for example 100644. */
   modes: string
 }
-type SignedFile = Omit<Change, 'modes'> & { coverage: Coverage }
+/**
+ * A file that changed during a recorded command is signed as unknown, with `command` beside it: AirLock 0.1.15 knows three labels
+ * and refuses a summary with another one.
+ */
+type SignedFile = Omit<Change, 'modes'> & { coverage: Exclude<Coverage, 'command'>; command?: true }
 const COUNTS = ['checked', 'refused', 'needs_approval', 'unchecked', 'refusal_ignored'] as const
-
-/** An absolute path from PATH only: Windows would otherwise look in the repository first, where anyone can put a git.exe. */
-function program(name: string): string {
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (!isAbsolute(dir)) continue
-    const file = join(dir, process.platform === 'win32' ? `${name}.exe` : name)
-    try {
-      accessSync(file, constants.X_OK)
-      if (statSync(file).isFile()) return file
-    } catch {
-      /* not here */
-    }
-  }
-  throw new Error(`"${name}" was not found`)
-}
 
 function run(name: string, args: readonly string[], input = '', showErrors = false, timeout?: number): { ok: boolean; out: string; err: string } {
   const r = spawnSync(program(name), args, { input, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout, stdio: ['pipe', 'pipe', showErrors ? 'inherit' : 'pipe'] })
@@ -95,7 +85,8 @@ function limit(modes: string, found: Coverage): Coverage {
   const [old, now] = modes.split(' ') as [string, string]
   if (![old, now].every((m) => m === '000000' || m.startsWith('100'))) return 'unknown'
   const same = now === '000000' || now === old || (old === '000000' && now === '100644')
-  return found === 'covered' && !same ? 'partly' : found
+  if (same) return found
+  return found === 'covered' ? 'partly' : found === 'command' ? 'unknown' : found
 }
 /** Every file that differs between the fork point and the commit. A renamed file is one deleted and one added. */
 function changes(base: string, commit: string): Change[] {
@@ -112,55 +103,59 @@ function changes(base: string, commit: string): Change[] {
 }
 const nowhere = (id: string): boolean => /^0+$/.test(id)
 
-/** The text of each Git blob, or undefined for one that is not plain text. */
+/** The keyed hash of each Git blob's content, or undefined for one that is too large. */
 function blobs(ids: readonly string[]): Map<string, string | undefined> {
-  const texts = new Map<string, string | undefined>()
-  if (!ids.length) return texts
+  if (!ids.length) return new Map()
   const r = spawnSync(program('git'), ['cat-file', '--batch'], { input: `${ids.join('\n')}\n`, windowsHide: true, maxBuffer: 1024 * 1024 * 1024 })
   if (r.status !== 0) throw new Error('git cat-file failed')
-  let at = 0
-  for (const id of ids) {
-    const end = r.stdout.indexOf(10, at)
-    const m = /^([0-9a-f]+) blob (\d+)$/.exec(r.stdout.toString('latin1', at, end))
-    if (m?.[1] !== id) throw new Error(`git has no content for ${short(id)}`)
-    const size = Number(m[2])
-    texts.set(id, textOf(r.stdout.subarray(end + 1, end + 1 + size)))
-    at = end + size + 2
-  }
-  return texts
+  const found = parseBatch(ids, r.stdout)
+  return new Map(ids.map((id, i) => {
+    if (!found[i]) throw new Error(`git has no content for ${short(id)}`)
+    return [id, dataMac(found[i])]
+  }))
 }
 
-/** Compares the commit's changes with the recorded edits. Every one of this repository's worktrees counts as the same place. */
+/** Compares the commit's changes with the record. Every one of this repository's worktrees counts as the same place. */
 function coverage(list: readonly Change[], entries: readonly LedgerEntry[], repo: string): SignedFile[] {
-  const edits = new Map<string, FileEdit[]>()
-  for (const { unmapped: u } of entries) for (const e of u.context?.files ?? []) edits.set(e.path, [...(edits.get(e.path) ?? []), e])
-  const known = list.map((c) => ({ ...c, edits: edits.get(pathMac(repo, c.path)) ?? [] }))
-  const texts = blobs([...new Set(known.filter((c) => c.edits.length && limit(c.modes, 'partly') === 'partly').flatMap((c) => [c.old, c.new]).filter((id) => !nowhere(id)))])
+  const gather = (kind: 'files' | 'command_files'): Map<string, FileEdit[]> => {
+    const by = new Map<string, FileEdit[]>()
+    for (const { unmapped: u } of entries) for (const e of u.context?.[kind] ?? []) by.set(e.path, [...(by.get(e.path) ?? []), e])
+    return by
+  }
+  const [edits, commands] = [gather('files'), gather('command_files')]
+  const known = list.map((c) => {
+    const path = pathMac(repo, c.path)
+    return { ...c, edits: edits.get(path) ?? [], commands: commands.get(path) ?? [] }
+  })
+  const macs = blobs([...new Set(known.filter((c) => c.edits.length + c.commands.length && limit(c.modes, 'partly') === 'partly').flatMap((c) => [c.old, c.new]).filter((id) => !nowhere(id)))])
   return known.map((c) => {
-    const [before, after] = [c.old, c.new].map((id) => (nowhere(id) ? null : texts.get(id)))
-    const found = before === undefined || after === undefined ? (c.edits.length ? 'partly' : 'unknown') : coverageOf(c.edits, contentMac(before), contentMac(after))
-    return { path: c.path, old: c.old, new: c.new, coverage: limit(c.modes, found) }
+    const [before, after] = [c.old, c.new].map((id) => (nowhere(id) ? ABSENT : macs.get(id)))
+    const found = limit(c.modes, before === undefined || after === undefined ? (c.edits.length ? 'partly' : 'unknown') : coverageOf(c.edits, before, after, c.commands))
+    return { path: c.path, old: c.old, new: c.new, ...(found === 'command' ? { coverage: 'unknown' as const, command: true as const } : { coverage: found }) }
   })
 }
 
+const labelOf = (f: SignedFile): Coverage => (f.command ? 'command' : f.coverage)
 /** The label of each file that really changed. One the signer left out, or signed with other content, is unknown. */
 function labels(list: readonly Change[], signed: readonly SignedFile[]): { path: string; coverage: Coverage }[] {
   const by = new Map(signed.map((f) => [f.path, f]))
   return list.map((c) => {
     const f = by.get(c.path)
-    return { path: c.path, coverage: f && f.old === c.old && f.new === c.new ? limit(c.modes, f.coverage) : 'unknown' }
+    return { path: c.path, coverage: f && f.old === c.old && f.new === c.new ? limit(c.modes, labelOf(f)) : 'unknown' }
   })
 }
 const SHOWN = 200
 function report(files: readonly { path: string; coverage: Coverage }[]): string {
   const n = (c: Coverage): number => files.filter((f) => f.coverage === c).length
   const open = files.filter((f) => f.coverage !== 'covered')
-  const row = (f: (typeof files)[number]): string => `  ${f.coverage === 'partly' ? 'partly covered' : 'unknown       '}  ${oneLine(f.path).replaceAll('##[', '## [')}\n`
+  const NAMES = { covered: '', command: 'during a command', partly: 'partly covered', unknown: 'unknown' }
+  const row = (f: (typeof files)[number]): string => `  ${NAMES[f.coverage].padEnd(n('command') ? 16 : 14)}  ${oneLine(f.path).replaceAll('##[', '## [')}\n`
   return [
-    `Files changed: ${files.length}. Covered by recorded agent edits: ${n('covered')}. Partly covered: ${n('partly')}. Unknown: ${n('unknown')}.\n`,
+    `Files changed: ${files.length}. Covered by recorded agent edits: ${n('covered')}. Changed during a recorded command: ${n('command')}. Partly covered: ${n('partly')}. Unknown: ${n('unknown')}.\n`,
     ...open.slice(0, SHOWN).map(row),
     ...(open.length > SHOWN ? [`  and ${open.length - SHOWN} more\n`] : []),
-    ...(open.length ? ['These can be a person\'s own edits, files a command changed, or an agent that AirLock did not see. AirLock cannot tell which.\n'] : []),
+    ...(n('command') ? ['"During a command": the file changed while a command that AirLock had checked was running. Usually the command did it, but AirLock cannot be sure.\n'] : []),
+    ...(n('partly') + n('unknown') ? ['Partly covered and unknown can be a person\'s own edits, or an agent that AirLock did not see. AirLock cannot tell which.\n'] : []),
   ].join('')
 }
 
@@ -205,7 +200,7 @@ function parseSummary(text: string): Summary {
     strings(s.policies, /^([0-9a-f]{64}|unknown)$/) &&
     Number.isSafeInteger(s.ledger?.count) &&
     HEX.test(s.ledger.head) &&
-    (s.files === undefined || (Array.isArray(s.files) && s.files.every((f) => typeof f?.path === 'string' && [f.old, f.new].every((id) => /^[0-9a-f]{40,64}$/.test(id)) && ['covered', 'partly', 'unknown'].includes(f.coverage))))
+    (s.files === undefined || (Array.isArray(s.files) && s.files.every((f) => typeof f?.path === 'string' && [f.old, f.new].every((id) => /^[0-9a-f]{40,64}$/.test(id)) && ['covered', 'partly', 'unknown'].includes(f.coverage) && (f.command === undefined || (f.command === true && f.coverage === 'unknown')))))
   if (!ok) throw new Error('the summary is malformed')
   return s
 }
@@ -294,7 +289,7 @@ async function signCommit(args: readonly string[]): Promise<number> {
   const note = JSON.stringify({ v: 1, summary: text, signature: sign(text, option(args, '--key')) })
   const r = run('git', ['notes', `--ref=${noteRef(commit)}`, 'add', '-f', '-F', '-', commit], note)
   if (!r.ok) throw new Error(`git could not save the note: ${r.err}`)
-  out(`Signed ${short(commit)}. ${describe(summary)}.\n${report(files)}`)
+  out(`Signed ${short(commit)}. ${describe(summary)}.\n${report(files.map((f) => ({ path: f.path, coverage: labelOf(f) })))}`)
   for (const p of problems(summary)) err(`airlock commit: ${p}. The check in CI will fail.\n`)
   out(`Nothing was sent. To share it, push it together with your branch:\n  git push origin HEAD ${noteRef(commit)}\n`)
   return 0

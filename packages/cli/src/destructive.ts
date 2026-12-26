@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import { inside, realPath } from './inspect'
+import { inside, realPath, script } from './inspect'
 
 export interface Place {
   /** Where the command runs; undefined when the app did not say. */
@@ -51,6 +51,13 @@ const DISK = /^(?:mkfs(?:\..+)?|wipefs|shred|diskpart|format-volume|clear-disk|i
 const SQL = /^(?:psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|bq|clickhouse-client)$/
 const DROPS = /\bdrop\s+(?:table|database|schema)\b|\btruncate\s+(?:table\s+)?[\w."`]+|\bdelete\s+from\s+[\w."`[\]]+\s*(?:;|$)/i
 
+/** What the SQL files say that a database program is given, without their comments. */
+function sqlFiles(rest: readonly string[], { folder }: Place): string[] {
+  if (folder === undefined) return []
+  const files = rest.flatMap((w, i) => (/^(?:-f|--file|<|-i)$/.test(w) ? [rest[i + 1] ?? ''] : (/^(?:--file=|-f|<)(.+)$/.exec(w) ?? /^(?:\.read|\\i|source)\s+(\S+)$/.exec(w))?.[1] ?? []))
+  return files.filter(Boolean).map((f) => (script(resolve(folder, f)) ?? '').replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, ' '))
+}
+
 /** `words`: the program's name, without its folder, and its arguments. */
 export function destructive(words: readonly string[], place: Place): boolean {
   let [name = '', ...rest] = words
@@ -77,6 +84,14 @@ export function destructive(words: readonly string[], place: Place): boolean {
   }
   if (DISK.test(name)) return true
   if (name === 'dd') return rest.some((w) => /^of=\/dev\/(?!null$|zero$|stdout$)/.test(w))
+  if (name === 'truncate') {
+    const zero = rest.some((w, i) => /^(?:-s0|--size=0)$/.test(w) || (/^(?:-s|--size)$/.test(w) && rest[i + 1] === '0'))
+    return zero && plain.some((w) => w !== '0' && !/\.log$/i.test(w) && !/^\/(?:var\/)?tmp\/./.test(w) && !TEMP.test(w))
+  }
+  // Only on another computer. On this one it is how many builds copy their files.
+  if (name === 'rsync') return rest.some((w) => /^--del(?:ete.*)?$/.test(w)) && /^(?:rsync:\/\/|[\w.@-]{2,}:)/.test(plain.at(-1) ?? '')
+  if (/^(?:npm|pnpm|yarn|bun|cargo)$/.test(name) && plain.find((w) => w !== 'npm') === 'publish') return true
+  if ((name === 'twine' && plain[0] === 'upload') || (name === 'gem' && plain[0] === 'push')) return true
   if (name === 'git') {
     let at = 0
     while (at < rest.length && rest[at]!.startsWith('-')) at += /^-[Cc]$/.test(rest[at]!) ? 2 : 1
@@ -93,16 +108,17 @@ export function destructive(words: readonly string[], place: Place): boolean {
   const said = plain.join(' ')
   if (/^(?:terraform|tofu|terragrunt)$/.test(name)) return /\bdestroy\b/.test(said) || has('-destroy', '--destroy')
   if (name === 'pulumi') return /^(?:destroy|down)\b/.test(said)
-  if (name === 'kubectl' || name === 'oc') return plain.includes('delete')
+  if (name === 'kubectl' || name === 'oc') return plain.includes('delete') || (plain.includes('scale') && rest.some((w, i) => w === '--replicas=0' || (w === '--replicas' && rest[i + 1] === '0')))
   if (name === 'helm') return /\b(?:uninstall|delete)\b/.test(said)
   if (/^(?:docker|podman)$/.test(name)) return /^(?:system prune|volume (?:rm|prune))\b/.test(said) || (plain.includes('down') && has('-v', '--volumes'))
   if (name === 'docker-compose') return plain.includes('down') && has('-v', '--volumes')
-  if (name === 'aws') return plain.some((w) => /^(?:delete|terminate)-/.test(w)) || (/\bs3 rm\b/.test(said) && has('--recursive')) || /\bs3 rb\b/.test(said)
+  if (name === 'aws') return plain.some((w) => /^(?:delete|terminate)-/.test(w)) || (/\bs3 rm\b/.test(said) && has('--recursive')) || /\bs3 rb\b/.test(said) || (/\bs3 sync\b/.test(said) && has('--delete') && /^s3:/.test(plain[plain.indexOf('sync') + 2] ?? ''))
+  if (name === 'gsutil') return (plain.includes('rsync') && short('d')) || (plain.includes('rm') && short('[rR]'))
   if (name === 'gcloud' || name === 'az') return plain.some((w) => /^(?:delete|purge)$/.test(w))
   if (name === 'gh') return /^(?:repo|release) delete\b/.test(said) || (plain[0] === 'api' && /(?:-X|--method)[ =]?DELETE\b/i.test(rest.join(' ')))
   if (name === 'npm') return plain[0] === 'unpublish'
   if (name === 'redis-cli') return /\bflush(?:all|db)\b/i.test(said)
   if (name === 'prisma') return /^migrate reset\b/.test(said)
   if (/^(?:rails|rake)$/.test(name)) return /\bdb:(?:drop|reset)\b/.test(said)
-  return SQL.test(name) && rest.some((w) => DROPS.test(w))
+  return SQL.test(name) && [...rest, ...sqlFiles(rest, place)].some((w) => DROPS.test(w))
 }

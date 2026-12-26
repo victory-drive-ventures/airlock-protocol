@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Planted bypasses: changes AirLock did not see must never be called covered. Real Git, real SSH keys and the built CLI.
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { coverageOf } from '../src/coverage'
@@ -57,8 +57,11 @@ function repo(app = 'claude-code') {
     const sha = commit(cwd)
     const signed = await sign(cwd)
     expect(signed.code, signed.stderr).toBe(0)
+    // Both commands print the same list.
+    const list = (text: string) => text.slice(text.indexOf('Files changed')).split(/Nothing was sent|policy /)[0]
+    expect(list(signed.stdout)).toBe(list((await verify([], cwd)).stdout))
     const { summary } = JSON.parse(git(['notes', `--ref=refs/notes/airlock/${sha}`, 'show', sha], cwd)) as { summary: string }
-    return Object.fromEntries((JSON.parse(summary) as { files: { path: string; coverage: string }[] }).files.map((f) => [f.path, f.coverage]))
+    return Object.fromEntries((JSON.parse(summary) as { files: { path: string; coverage: string; command?: true }[] }).files.map((f) => [f.path, f.command ? `${f.coverage}, command` : f.coverage]))
   }
   return { dir, state, git, file, put, tool, edit, write, commit, sign, verify, labels }
 }
@@ -72,7 +75,7 @@ describe.concurrent('which changes recorded edits explain', () => {
     await r.tool('MultiEdit', { file_path: r.file('b.txt'), edits: [{ old_string: 'one', new_string: '1' }, { old_string: '1\n', new_string: '' }] }, () => r.put('b.txt', 'two\nthree\n'))
     r.git(['config', 'core.autocrlf', 'true'])
     expect(await r.labels()).toEqual({ 'a.txt': 'covered', 'b.txt': 'covered', 'new.txt': 'covered' })
-    expect(await r.verify(['--require-covered'])).toMatchObject({ code: 0, stdout: expect.stringContaining('Files changed: 3. Covered by recorded agent edits: 3. Partly covered: 0. Unknown: 0.') })
+    expect(await r.verify(['--require-covered'])).toMatchObject({ code: 0, stdout: expect.stringContaining('Files changed: 3. Covered by recorded agent edits: 3. Changed during a recorded command: 0. Partly covered: 0. Unknown: 0.') })
     // Neither the ledger nor the notes beside it say which files or what was in them.
     const ledger = readFileSync(join(r.state, 'ledger/airlock-ledger.ndjson'), 'utf8')
     expect(ledger).toContain('"files":[')
@@ -87,7 +90,7 @@ describe.concurrent('which changes recorded edits explain', () => {
     expect(await r.labels()).toEqual({ 'a.txt': 'covered', 'b.txt': 'covered', 'new.txt': 'covered' })
   }, 60_000)
 
-  it('flags planted changes: before, between, during and after recorded edits, and by a command', async () => {
+  it('flags planted changes: before, between, during and after recorded edits', async () => {
     const plants: [string, (r: ReturnType<typeof repo>) => Promise<void>][] = [
       ['before', async (r) => { r.put('a.txt', `${BASE}evil\n`); await r.edit('a.txt', 'one', '1') }],
       ['between', async (r) => { await r.edit('a.txt', 'one', '1'); r.put('a.txt', `1\ntwo\nthree\nevil\n`); await r.edit('a.txt', 'two', '2') }],
@@ -102,12 +105,67 @@ describe.concurrent('which changes recorded edits explain', () => {
       expect(await r.verify(), when).toMatchObject({ code: 0, stdout: expect.stringMatching(/(partly covered|unknown) +a\.txt/) })
       expect(await r.verify(['--require-covered']), when).toMatchObject({ code: 1, stderr: expect.stringContaining('cannot fully explain: 1') })
     }
-    const r = repo()
-    await r.tool('Bash', { command: 'sed -i s/one/evil/ a.txt' }, () => r.put('a.txt', 'evil\ntwo\nthree\n'))
-    // A command that only prints a patch explains nothing it did not do.
-    await r.tool('Bash', { command: "echo '\n*** Update File: b.txt\n-one\n+uno\n'" }, () => r.put('b.txt', 'evil\ntwo\nthree\n'))
-    expect(await r.labels()).toEqual({ 'a.txt': 'unknown', 'b.txt': 'unknown' })
   }, 240_000)
+
+  it('says which files changed during a recorded command, and never calls them covered', async () => {
+    const r = repo()
+    const bash = (command: string, act: () => void, options = {}) => r.tool('Bash', { command }, act, options)
+    await bash('sed -i s/one/1/ a.txt', () => r.put('a.txt', '1\ntwo\nthree\n'))
+    // An edit and two commands: one that commits, and one that fails after it wrote something.
+    await r.edit('b.txt', 'one', '1')
+    await bash('format && save', () => { r.put('b.txt', '1\n2\nthree\n'); r.git(['commit', '-q', '-am', 'x']) })
+    await bash('format; false', () => r.put('b.txt', '1\n2\n3\n'), { event: 'PostToolUseFailure' })
+    // A command that only prints a patch says nothing about what it did.
+    await bash("echo '\n*** Add File: made.txt\n+y\n'", () => { r.put('made.txt', 'x\r\n'); writeFileSync(r.file('made.bin'), Buffer.from([0, 0xff, 1])) })
+    await bash('ls', () => undefined)
+    r.put('hand.txt', 'by hand')
+    expect(await r.labels()).toEqual({ 'a.txt': 'unknown, command', 'b.txt': 'unknown, command', 'made.txt': 'unknown, command', 'made.bin': 'unknown, command', 'hand.txt': 'unknown' })
+    expect(await r.verify()).toMatchObject({ code: 0, stdout: expect.stringMatching(/Changed during a recorded command: 4\. Partly covered: 0\. Unknown: 1\.[^]*during a command +a\.txt[^]*unknown +hand\.txt/) })
+    expect(await r.verify(['--require-covered'])).toMatchObject({ code: 1, stderr: expect.stringContaining('cannot fully explain: 5') })
+    const saved = readdirSync(r.state, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => readFileSync(join(e.parentPath, e.name), 'utf8')).join('')
+    for (const secret of ['a.txt', 'made.bin', 'hand.txt']) expect(saved).not.toContain(secret)
+  }, 120_000)
+
+  it('finds planted changes around recorded commands', async () => {
+    const r = repo()
+    // Before the first command, between two, and after the last one.
+    r.put('a.txt', `${BASE}evil\n`)
+    r.put('other.txt', 'mine')
+    await r.tool('Bash', { command: 'x' }, () => { r.put('a.txt', '1\ntwo\nthree\nevil\n'); r.put('b.txt', '1\n'); r.put('new.txt', '1\n') })
+    r.put('b.txt', '1\nevil\n')
+    await r.tool('Bash', { command: 'x' }, () => r.put('b.txt', '2\nevil\n'))
+    r.put('new.txt', 'evil\n')
+    expect(await r.labels()).toEqual({ 'a.txt': 'unknown', 'b.txt': 'unknown', 'new.txt': 'unknown', 'other.txt': 'unknown' })
+    // After a command and an edit, and a file made executable.
+    const s = repo()
+    await s.tool('Bash', { command: 'x' }, () => s.put('a.txt', '1\ntwo\nthree\n'))
+    await s.edit('a.txt', 'two', '2')
+    s.put('a.txt', '1\n2\nevil\n')
+    await s.tool('Bash', { command: 'x' }, () => s.put('run.sh', 'echo\n'))
+    s.git(['add', '-A'])
+    s.git(['update-index', '--chmod=+x', 'run.sh'])
+    s.git(['commit', '-q', '-m', 'mode'])
+    s.git(['config', 'core.fileMode', 'false'])
+    s.put('z.txt', 'z')
+    expect(await s.labels()).toEqual({ 'a.txt': 'partly', 'run.sh': 'unknown', 'z.txt': 'unknown' })
+  }, 120_000)
+
+  it('follows a command into another repository, and does without a commit or a repository', async () => {
+    const [r, other] = [repo(), repo()]
+    mkdirSync(other.file('sub'))
+    const call = (command: string, act: () => void, cwd = r.dir) => r.tool('Bash', { command }, act, { cwd })
+    const changes = () => readdirSync(join(r.state, 'calls'), { recursive: true }).map(String).filter((f) => f.endsWith('.changes')).map((f) => (JSON.parse(readFileSync(join(r.state, 'calls', f), 'utf8')) as unknown[]).length).sort()
+    const there = other.dir.replaceAll('\\', '/')
+    await call(`cd "${there}/sub" && x`, () => { other.put('a.txt', '1\n'); other.put('sub/new.txt', '1\n') })
+    await call(`git -C "${there}" x`, () => other.put('b.txt', '1\n'))
+    const nowhere = tempDir()
+    await call('x', () => writeFileSync(join(nowhere, 'a.txt'), ''), nowhere)
+    expect(changes()).toEqual([1, 2])
+    const fresh = tempDir()
+    execFileSync('git', ['init', '-q'], { cwd: fresh })
+    await call('x', () => writeFileSync(join(fresh, 'first.txt'), 'x'), fresh)
+    expect(changes()).toEqual([1, 1, 2])
+  }, 120_000)
 
   it('does not count a failed edit, one in another repository, a renamed file or one made executable', async () => {
     const [r, other] = [repo(), repo()]
@@ -167,6 +225,8 @@ describe.concurrent('which changes recorded edits explain', () => {
     expect(await r.verify(['--require-covered'])).toMatchObject({ code: 1, stderr: expect.stringMatching(/unknown +b\.txt/) })
     resign((s) => { for (const f of s.files!) { f.coverage = 'covered'; if (f.path === 'b.txt') f.new = f.new.replace(/^./, (c) => (c === '0' ? '1' : '0')) } })
     expect(await r.verify(['--require-covered'])).toMatchObject({ code: 1, stderr: expect.stringMatching(/unknown +b\.txt/) })
+    resign((s) => { for (const f of s.files! as { coverage: string; command?: boolean }[]) { f.coverage = 'covered'; f.command = true } })
+    expect(await r.verify()).toMatchObject({ code: 1, stderr: expect.stringContaining('malformed') })
     // A summary from an older AirLock still verifies, and never counts as covered.
     resign((s) => { delete s.files })
     expect((await r.verify()).code).toBe(0)
@@ -181,6 +241,10 @@ describe.concurrent('which changes recorded edits explain', () => {
     expect(coverageOf([e('a', 'b'), e('x', 'c')], 'a', 'c')).toBe('partly')
     expect(coverageOf([e('a', 'b'), e('b', 'a')], 'a', 'a')).toBe('partly')
     expect(coverageOf([], 'a', 'b')).toBe('unknown')
+    expect(coverageOf([e('a', 'b')], 'a', 'c', [e('b', 'c')])).toBe('command')
+    expect(coverageOf([e('a', 'c')], 'a', 'c', [e('a', 'c')])).toBe('covered')
+    expect(coverageOf([], 'a', 'c', [e('a', 'b')])).toBe('unknown')
+    expect(coverageOf([e('x', 'b')], 'a', 'c', [e('a', 'b')])).toBe('partly')
   })
 
   it('never lets the record of an edit stop the edit', async () => {

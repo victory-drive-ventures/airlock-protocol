@@ -13,7 +13,7 @@ import { LEDGER, verifyLedger } from './seal'
 import { readCopy, readLines, restrictive } from './state'
 import { BUILTIN, loadToolMap, parseBuiltin, parseMap, WEB, type Entry, type ToolMap } from './toolmap'
 
-const CONTENT = { control: 'it would change AirLock itself', destructive: 'the command can destroy work', downloads: 'it downloads something', network_path: 'the file is on another computer', sends_address: 'the web address could carry data out', sends_search: 'the search could carry data out' }
+const CONTENT = { control: 'it would change AirLock itself', agent_settings: 'it changes the agent\'s own settings', destructive: 'the command can destroy work', downloads: 'it downloads something', read_only: 'the command only reads', network_path: 'the file is on another computer', sends_address: 'the web address could carry data out', sends_search: 'the search could carry data out' }
 type Same = 'yes' | 'no' | 'unknown'
 const facts = (d: Pick<Decision, 'status' | 'reason' | 'blast_radius' | 'output_taint_lineage'>): string => canonicalStringify([d.status, d.reason, d.blast_radius, [...d.output_taint_lineage].sort()])
 
@@ -52,7 +52,7 @@ export async function runReplay(args: readonly string[]): Promise<number> {
   if (then.sha256 !== (await sha256Hex(new Uint8Array(policy))) || then.sha256 !== context.policy_sha256) throw new Error('the saved policy is not the one the receipt names')
   // What was in the call led to another action than the tool's name alone.
   const { content, approval } = context
-  const moved = content !== undefined && [CONTROL, EGRESS, WEB.action].includes(receipt.action)
+  const moved = content !== undefined && (content === 'read_only' || [CONTROL, EGRESS, WEB.action].includes(receipt.action))
   const entry = moved ? undefined : find(tool!, receipt.action, { ...parseBuiltin(builtin.toString('utf8')), entries: operator ? parseMap(operator.toString('utf8')) : new Map() })
   if (!entry && !moved && receipt.action !== `mcp.unmapped.${tool}`) throw new Error('the saved tool map does not lead to the action in the receipt')
   const taint = [...receipt.taint_lineage] as string[]
@@ -65,15 +65,16 @@ export async function runReplay(args: readonly string[]): Promise<number> {
     return agrees ? 0 : 1
   }
   const rights = lease?.parent && lease.requested ? { parent_capabilities: lease.parent, requested_capabilities: lease.requested } : {}
-  const step = (e: Entry | undefined): Entry | undefined => (e && content === 'destructive' ? { ...e, amount_arg: undefined, amount: 1, limit: 0 } : e)
+  const held = content === 'destructive' || content === 'agent_settings'
+  const step = (e: Entry | undefined): Entry | undefined => (e && held ? { ...e, amount_arg: undefined, amount: 1, limit: 0 } : e)
   const all = answers(then, receipt.action, taint, step(entry), rights)
   if (approval) {
     const refused = all.every((d) => !d.allow)
-    say(refused ? `\nThe policy ${content === 'destructive' ? 'does not allow this call by itself' : 'refuses this call after outside content'}, and a person approved it (code ${approval.id}, ${approval.scope === 'call' ? 'this one call' : 'file edits in one folder'}).` : '\nThe policy gives a DIFFERENT result: it did not refuse this call, so it needed no approval.')
+    say(refused ? `\nThe policy ${held ? 'does not allow this call by itself' : 'refuses this call after outside content'}, and a person approved it (code ${approval.id}, ${approval.scope === 'call' ? 'this one call' : 'file edits in one folder'}).` : '\nThe policy gives a DIFFERENT result: it did not refuse this call, so it needed no approval.')
     return refused ? 0 : 1
   }
   const same = compare(all, recorded)
-  say(`\nTreated as: ${receipt.action}${content === 'destructive' ? `, step-up: ${CONTENT.destructive}` : entry ? '' : moved ? `, because of what was in the call: ${CONTENT[content]}` : ' (a tool AirLock does not know)'}`)
+  say(`\nTreated as: ${receipt.action}${held ? `, step-up: ${CONTENT[content]}` : entry ? '' : moved ? `, because of what was in the call: ${CONTENT[content]}` : ' (a tool AirLock does not know)'}`)
   const carried = restrictive(taint).filter((t) => !entry?.taint_lineage.includes(t))
   if (carried.length) {
     const clean = answers(then, receipt.action, taint.filter((t) => !carried.includes(t)), step(entry), rights)

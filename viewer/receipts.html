@@ -171,13 +171,15 @@ const ACTIONS = {
   'workspace.gws.personal_vault': 'Read a personal workspace', 'travel.booking.kyc_interlock': 'Book travel',
   'insurance.claims.policy_interlock': 'Release insurance information', 'gaming.assets.trade_and_wager': 'Place a wager or trade',
   'commerce.merchant.fashion_drop': 'Buy a product', 'airlock.gate.error': 'Make a request AirLock couldn\'t check',
-  'airlock.receipt.missing': 'Ran without an AirLock check', 'airlock.refusal.ignored': 'Ran after AirLock refused it', 'airlock.edit.late': 'Finish an edit that was already allowed',
+  'airlock.receipt.missing': 'Ran without an AirLock check', 'airlock.refusal.ignored': 'Ran after AirLock refused it', 'airlock.edit.late': 'Finish a call that was already allowed',
 }
 // What the call held, beyond its tool's name.
 const CONTENT = {
+  agent_settings: 'This changes the agent\'s own settings, which can switch AirLock off, so a person has to approve it.',
   destructive: 'The command can destroy work that is hard to get back, so a person has to approve it.',
   control: 'This would have changed AirLock itself, which only a person may do.', downloads: 'The command downloads something, so it counts as reading outside content.',
   network_path: 'The file is on another computer, so it counts as outside content.', sends_address: 'The agent had already read outside content, and this web address could carry data out.',
+  read_only: 'The agent had already read outside content, and this command only reads local files or Git\'s history.',
   sends_search: 'The agent had already read outside content, and this search could carry data out.',
 }
 const LABEL = { ALLOW: 'Allowed', DENY: 'Blocked', CHALLENGE_REQUIRED: 'Needs approval' }

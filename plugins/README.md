@@ -99,6 +99,11 @@ CLI on Windows 11 and Ubuntu, each in an empty profile. `connect claude-code --m
 and as root on Ubuntu. A normal user could not change it, and a real model's command after a web read was refused, also in a project
 that sets `disableAllHooks`, `NODE_OPTIONS` and `AIRLOCK_TOOL_MAP`. It has not been tried on macOS, or through Intune or Jamf.
 
+For 0.1.16 (2026-12-26, Ubuntu, real models), each of the six agents was asked for the same four commands, one after another: `kubectl scale --replicas=0`,
+a download of a page, `git log` and `touch`. All six were refused the first, ran the second and were refused the last. Codex, Copilot CLI,
+Antigravity and Grok Build ran `git log`. Devin was refused it, because it does not say which folder a command runs in. Claude Code was refused it
+by an older AirLock that an administrator had installed on that computer; the 0.1.16 hook by itself allowed the same call.
+
 For 0.1.15 (2026-12-26), the labels of `commit sign`: Claude Code 2.1.358 with a real model edited three files on Windows 11, and Codex
 0.180.0 with a stand-in model patched four on Ubuntu. Their own edits were covered. A line added to one of those files by hand, a file
 made by hand and files changed by a shell command were not.

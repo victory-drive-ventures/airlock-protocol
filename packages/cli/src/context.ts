@@ -71,7 +71,8 @@ export function buildContext(receipt: string, call: { tool: string; args: unknow
 
 const HEX = /^[0-9a-f]{64}$/
 const actions = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.every((a) => typeof a === 'string' && /^[a-z0-9_.-]{1,200}$/.test(a)))
-const CONTENT = ['control', 'destructive', 'downloads', 'network_path', 'sends_address', 'sends_search']
+/** Every reason, so that TypeScript notices one that is missing here. */
+const CONTENT = Object.keys({ control: 1, agent_settings: 1, destructive: 1, downloads: 1, network_path: 1, sends_address: 1, sends_search: 1, read_only: 1 } satisfies Record<NonNullable<ReceiptContext['content']>, 1>)
 const goodApproval = (a: NonNullable<ReceiptContext['approval']>): boolean => /^[0-9a-f]{8}$/.test(a.id) && (a.scope === 'call' || a.scope === 'edits')
 const goodLease = (l: NonNullable<ReceiptContext['lease']>): boolean => (l.sha256 === null || HEX.test(l.sha256)) && (l.refused === undefined || /^[a-z_]{1,40}$/.test(l.refused)) && actions(l.parent) && actions(l.requested)
 /** Only the known fields come back, so nothing else in a pending file can reach the ledger. */

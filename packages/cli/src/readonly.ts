@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+// Which shell commands only read local files or Git's history, so that a session may still run them after outside content. Such
+// a session can read files anyway. Everything here must be certain: a command that is not understood completely is not read-only,
+// and is refused as before. Git needs more than a look at the command, because settings in a repository can make
+// `git status` or `git diff` start a program.
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
+import { gitAt } from './git'
+
+/** Tools that start a new command. The ones that type into a running program are left out: nobody knows what reads the text there. */
+const STARTS = new Set(['Bash', 'PowerShell', 'exec', 'bash', 'powershell', 'shell', 'run_command', 'run_terminal_command', 'exec_command'])
+const COMMAND = ['command', 'cmd', 'CommandLine']
+/** Anything else, such as another shell or variables to set, could change what the command does. */
+const HARMLESS = new Set([...COMMAND, 'description', 'timeout', 'timeout_ms', 'workdir', 'yield_time_ms', 'max_output_tokens', 'WaitMsBeforeAsync', 'SafeToAutoRun', 'toolAction', 'toolSummary'])
+const LONGEST = 2000
+
+/** The words of each simple command, or undefined when Bash, zsh and PowerShell might not all read the text in the same way. */
+export function plainLines(text: string): string[][] | undefined {
+  if (text.length > LONGEST || !/^[ -~]*$/.test(text)) return
+  const lines: string[][] = [[]]
+  for (let i = 0; i < text.length; ) {
+    const rest = text.slice(i)
+    const line = lines.at(-1)!
+    let m: RegExpExecArray | null
+    if ((m = /^ +/.exec(rest))) i += m[0].length
+    else if ((m = /^(?:&&|\|\||[;|])/.exec(rest))) {
+      if (!line.length) return
+      lines.push([])
+      i += m[0].length
+    } else if ((m = /^2>(?:&1|\/dev\/null)(?=[ ;|]|$)/.exec(rest)) && line.length) i += m[0].length
+    // A quoted part ends its word, and holds nothing that a shell would replace, or that cmd.exe would see as a command.
+    else if ((m = /^([\w./:@=+-]*)(?:"([^"'`$\\!]*)"|'([^"'`$\\!&|<>^]*)')(?=[ ;|]|$)/.exec(rest)) || (m = /^([\w./:@=+%~-]+)(?=[ ;|&]|$)/.exec(rest))) {
+      const word = m[1]! + (m[2] ?? m[3] ?? '')
+      // `~` and `=` at the start are replaced by a shell, and `@` and `--%` mean something else in PowerShell.
+      if (/^[~=@]/.test(m[0]) || word === '--%' || (!line.length && m[0] !== word)) return
+      line.push(word)
+      i += m[0].length
+    } else return
+  }
+  return lines.at(-1)!.length ? lines : undefined
+}
+
+const LONG = new Set(
+  ('stat shortstat numstat name-only name-status summary oneline graph all decorate no-decorate format pretty abbrev abbrev-commit no-abbrev-commit no-color color no-ext-diff no-textconv cached staged patch no-patch ' +
+    'unified word-diff merge-base max-count skip since until after before author committer grep follow reverse first-parent no-merges merges date relative diff-filter find-renames ignore-all-space ignore-space-change ' +
+    'ignore-blank-lines porcelain short branch show-current untracked-files ignored left-right count topo-order date-order check exit-code quiet minimal patience histogram show-toplevel git-dir is-inside-work-tree abbrev-ref verify ' +
+    'tags always dirty others modified deleted exclude-standard stage full-name numbered email max-parents min-parents ahead-behind').split(' '),
+)
+const SHORT = /^-(?:\d+|[pswbqzuMCmiEF]|n\d*|U\d+|[SGL].*|sb|sne?|s?ne?|uno|uall)$/
+const LOOKS = new Set(['status', 'log', 'diff', 'show', 'blame', 'shortlog', 'rev-parse', 'ls-files', 'rev-list', 'describe'])
+/** These change something when they are given a name, so only these exact forms count. */
+const LISTS = /^(?:branch(?: (?:-a|-r|-v|-vv|-av|-avv|--all|--list|--show-current))*|remote(?: -v)?|stash list|tag(?: (?:-l|--list))?|worktree list)$/
+
+/** Where the Git command looks, or undefined when it does more than look. */
+function gitLooks(words: readonly string[], folder: string): string | undefined {
+  let at = 0
+  for (; at < words.length && words[at]!.startsWith('-'); at++) {
+    if (words[at] === '--no-pager' || words[at] === '--no-optional-locks') continue
+    const to = words[at] === '-C' ? go(folder, words[++at]) : undefined
+    if (to === undefined) return
+    folder = to
+  }
+  const [verb = '', ...args] = words.slice(at)
+  if (LISTS.test([verb, ...args].join(' '))) return folder
+  if (!LOOKS.has(verb)) return
+  const end = args.indexOf('--')
+  // Git also accepts the start of a long option, so an unknown one could be `--output`.
+  return (end === -1 ? args : args.slice(0, end)).every((w) => !w.startsWith('-') || SHORT.test(w) || (w.startsWith('--') && LONG.has(w.slice(2).split('=')[0]!))) ? folder : undefined
+}
+
+const READERS: Readonly<Record<string, RegExp>> = { pwd: /^$/, ls: /^-[alhrtS1dAFR]+$/, cat: /^-[nbAe]+$/, head: /^-(?:\d+|[nc]\d*|q)$/, tail: /^-(?:\d+|[nc]\d*|q)$/, wc: /^-[lwcm]+$/, grep: /^-(?:[nirlcwvEFHhoqsx]+|[ABCm]\d*|e)$/ }
+
+function go(folder: string, to: string | undefined): string | undefined {
+  if (!to || to.startsWith('-')) return
+  const path = resolve(folder, process.platform === 'win32' ? to.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : to)
+  try {
+    return statSync(path).isDirectory() ? path : undefined
+  } catch {
+    return
+  }
+}
+
+/** Settings that make Git start a program or open a connection. A person's own settings, outside the repository, may have them. */
+const STARTS_PROGRAM = /^(?:core\.(?:pager|sshcommand|gitproxy|alternaterefscommand)|diff\.external|diff\..*\.?(?:command|textconv)|filter\..*(?:clean|smudge|process)|pager\..*|gpg\..*|extensions\.partialclone|remote\..*\.(?:promisor|partialclonefilter|vcs))$/
+const SCOPES = new Set(['system', 'global', 'local', 'worktree', 'command'])
+
+/** Whether nothing in this repository makes Git start a program while it only looks. */
+function quiet(folder: string): boolean {
+  const ask = (...args: string[]): string => gitAt(folder, args, 1500).toString('utf8')
+  if (Object.keys(process.env).some((k) => /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|CONFIG.*)$/i.test(k))) return false
+  const settings = ask('config', '--list', '--includes', '--show-scope', '--null').split('\0')
+  for (let i = 0; i + 1 < settings.length; i += 2) {
+    const scope = settings[i]!
+    const [key = '', value] = settings[i + 1]!.split(/\n(.*)/s)
+    if (!SCOPES.has(scope)) return false
+    if (scope !== 'local' && scope !== 'worktree') continue
+    if (STARTS_PROGRAM.test(key.toLowerCase()) || (key.toLowerCase() === 'core.fsmonitor' && !/^(?:true|false)$/.test(value ?? 'true'))) return false
+  }
+  const hooks = resolve(folder, ask('rev-parse', '--git-path', 'hooks').trim())
+  if (existsSync(hooks) && readdirSync(hooks).some((f) => /^post-index-change(?:\.|$)/i.test(f))) return false
+  // Git looks into the repositories of submodules too, and each has settings of its own.
+  const top = ask('rev-parse', '--is-inside-work-tree').trim() === 'true' ? ask('rev-parse', '--show-toplevel').trim() : folder
+  return !/(?:^|\0)160000 /.test(gitAt(top, ['ls-files', '--stage', '-z'], 1500).toString('utf8'))
+}
+
+/** Whether the call only reads local files or Git's history, and starts nothing else. */
+export function readOnly({ tool, args, cwd }: { tool: string; args: unknown; cwd?: unknown }): boolean {
+  try {
+    if (!STARTS.has(tool) || args === null || typeof args !== 'object' || Object.keys(args).some((k) => !HARMLESS.has(k))) return false
+    const given = args as Record<string, unknown>
+    const text = COMMAND.map((k) => given[k]).filter((v) => v !== undefined)
+    const from = given.workdir ?? cwd
+    if (text.length !== 1 || typeof text[0] !== 'string' || typeof from !== 'string' || !isAbsolute(from)) return false
+    const lines = plainLines(text[0].trim())
+    if (!lines) return false
+    let folder = from
+    const looked = new Set<string>()
+    for (const [name = '', ...rest] of lines) {
+      // Opening a path on another computer is a network request.
+      if (rest.some((w) => /(?:^|=)(?:\/\/|\/\?|\\\\)/.test(w) || /:\/\//.test(w))) return false
+      if (name === 'cd') {
+        const to = rest.length === 1 ? go(folder, rest[0]) : undefined
+        if (to === undefined) return false
+        folder = to
+      } else if (name === 'git') {
+        const at = gitLooks(rest, folder)
+        if (at === undefined) return false
+        looked.add(at)
+      } else {
+        const flags = Object.hasOwn(READERS, name) ? READERS[name]! : undefined
+        if (!flags || !rest.every((w) => !w.startsWith('-') || flags.test(w))) return false
+      }
+      // cmd.exe looks for a program in the current folder first.
+      if (['', '.exe', '.com', '.cmd', '.bat', '.ps1'].some((end) => existsSync(join(folder, `${name}${end}`)) && statSync(join(folder, `${name}${end}`)).isFile())) return false
+    }
+    return [...looked].every(quiet)
+  } catch {
+    return false
+  }
+}

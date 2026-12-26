@@ -14,6 +14,7 @@ requests compares each changed file with the receipts:
 | Result | Meaning |
 |---|---|
 | Covered | An unbroken chain of recorded agent edits leads from the old version of the file to the new one |
+| During a command | The file changed while a recorded shell command was running. In the next version, not released yet |
 | Partly covered | Some edits were recorded, but something else also changed the file |
 | Unknown | No recorded edit explains the change |
 
@@ -23,7 +24,11 @@ the computer. The first version is for Claude Code and Codex.
 **What it can't do:** tell a person's own edit from an agent that got around AirLock. Both are "unknown".
 
 **Done:** it catches the planted bypasses in a [public test repository](https://github.com/victory-drive-ventures/airlock-coverage-test).
-**Not known yet:** how many changes are "unknown" in everyday projects. Files changed by a shell command or a formatter always are.
+**Not good enough yet:** in 0.1.15, files changed by a shell command or a formatter are always "unknown", and that is common. We looked at 120 of our own
+commits from December 20 to 26, 2026. An agent had used its edit tool on at most 231 of the 977 changed files (24%), so the rest could
+not have been "covered". Only 7 commits could have passed with `--require-covered`. The next version shows
+which files changed during a recorded command, as a weaker label of its own. We do not know yet how much that leaves unknown. Until
+then, use the labels to choose what to review, not to block every merge.
 
 ## 2. Use a shared format
 
@@ -64,8 +69,7 @@ Git doesn't store.
 
 ## 4. A benchmark we could lose
 
-[When the Gate Fails](https://arxiv.org/abs/2612.16477) measured what eight agent tools do when a hook crashes, hangs or answers badly.
-Copilot CLI, Antigravity CLI, Devin and Grok Build were not among them. We plan to run the same faults there, then add prompt injection
-that adapts, calls that were blocked by mistake, and other tools like AirLock.
+**Published with 0.1.16:** [the results](benchmarks/README.md), including what AirLock misses and how often it stops ordinary work. They cover hooks
+that crash, hang or answer badly in six agents, attacks that adapt, calls stopped by mistake, and other tools like AirLock.
 
-**Done when** a stranger can reproduce the numbers.
+**Done when** someone outside the project has run the scripts and got the same numbers, or shown us why not.

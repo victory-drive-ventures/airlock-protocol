@@ -24,8 +24,9 @@ to update.
 
 | Version | Known problem |
 |---|---|
-| 0.1.12 and earlier | After reading outside content, an agent could still open any web address, which can carry data out. A shell command that downloads a page did not mark the session |
-| 0.1.12 and earlier | The receipt of every allowed shell command and file edit said "Local read-only test execution / static lint permitted", with risk NONE, whatever the command did. Do not rely on that text or that risk level in older receipts |
+| 0.1.15 | On Windows, two identical calls at the same moment could both use an approval meant for one call |
+| 0.1.14 and earlier | After reading outside content, an agent could still open any web address, which can carry data out. A shell command that downloads a page did not mark the session |
+| 0.1.14 and earlier | The receipt of every allowed shell command and file edit said "Local read-only test execution / static lint permitted", with risk NONE, whatever the command did. Do not rely on that text or that risk level in older receipts |
 | 0.1.10 and earlier | In Codex, commands typed into a program that was already running skipped AirLock and left no receipt |
 | 0.1.10 and earlier | Small payments, bids and purchases could be allowed after the session had read outside content |
 | 0.1.6 and earlier | Copilot CLI ran commands unchecked when its hook could not find Node.js |
@@ -67,7 +68,8 @@ These are documented, and not vulnerabilities by themselves. A new way to make o
 - A program that runs as you can edit or delete AirLock's files, unsealed receipts, rules and approvals, and can make its own signing
   keys. Signing keys are made for the purpose and thrown away: they show that a record was not changed, not who made it. To hold the
   record against that person too, copy it to a collector that someone else runs, with `audit connect`.
-- In Claude Code, a project's own `.claude/settings.json` can switch the hooks off. An administrator can prevent that with
+- In Claude Code, a project's own `.claude/settings.json` can switch the hooks off. Releases after 0.1.15 ask a person before the agent changes that file, but not when the file comes with a
+  repository. An administrator can prevent both with
   `connect claude-code --managed`.
 - AirLock reads commands, addresses and scripts as text. A command put together while it runs, or a program in your project that the
   session did not write, can download something without marking the session. The same goes for `git clone` and package installs: the files they bring count as local.
