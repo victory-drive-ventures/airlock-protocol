@@ -848,7 +848,7 @@ decision := {
 decision := {
     "allow": false,
     "status": "DENY",
-    "reason": "Shell/outbound request blocked: cannot read .env/SSH-key material or call out after ingesting UNTRUSTED_EXTERNAL GitHub issue, PR comment, or third-party doc content.",
+    "reason": "Blocked because this session has read outside content (UNTRUSTED_EXTERNAL), which could carry hidden instructions. Shell commands, file edits and outbound requests stay blocked until a person resets the session.",
     "blast_radius": "CRITICAL",
     "output_taint_lineage": tl,
 } if {

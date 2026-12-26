@@ -20,7 +20,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(page).toHaveURL(new RegExp(`view=agents&tool=${a.id}$`))
       await expect(page.locator('pre').filter({ hasText: connectStep(a, data).code })).toBeVisible()
     }
-    for (const [tab, heading] of [['Use cases', 'Give agents real work'], ['Guide', 'Short answers'], ['Connect', 'Pick your tool']]) {
+    for (const [tab, heading] of [['Use cases', 'Give agents real work'], ['Guide', 'Short answers'], ['Docs', 'How AirLock works'], ['Connect', 'Pick your tool']]) {
       await page.getByRole('navigation').getByRole('button', { name: tab, exact: true }).click()
       await expect(page.getByRole('heading', { name: new RegExp(heading) })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
@@ -48,7 +48,7 @@ test('choosing a tool by keyboard moves focus to its steps, and all text meets 4
   const title = page.getByRole('heading', { name: 'Set up Devin CLI' })
   await expect(title).toBeFocused()
   await expect(title).toBeInViewport()
-  for (const view of ['agents', 'use-cases', 'guide']) {
+  for (const view of ['agents', 'use-cases', 'guide', 'docs']) {
     await page.goto(`/?view=${view}`)
     await expect(page.locator('main h2')).toBeVisible()
     const low = await page.evaluate(() => {
@@ -77,6 +77,24 @@ test('choosing a tool by keyboard moves focus to its steps, and all text meets 4
     })
     expect(low, view).toEqual([])
   }
+})
+
+test('docs: the contents, a shared link and the guide all lead to the right section', async ({ page }) => {
+  await page.goto('/?view=docs')
+  const contents = page.getByRole('navigation', { name: 'Docs contents' })
+  for (const name of await contents.getByRole('button').allInnerTexts()) {
+    await contents.getByRole('button', { name, exact: true }).click()
+    const title = page.getByRole('heading', { level: 3, name, exact: true })
+    await expect(title).toBeFocused()
+    await expect(title).toBeInViewport()
+  }
+  await expect(page).toHaveURL(/view=docs&topic=limits$/)
+  await page.goto('/?view=docs&topic=receipts')
+  await expect(page.getByRole('heading', { level: 3, name: 'Receipts' })).toBeInViewport()
+  await page.getByRole('button', { name: 'Quick answers in the Guide' }).click()
+  await expect(page).toHaveURL(/view=guide$/)
+  await page.getByRole('button', { name: 'Read the full docs' }).click()
+  await expect(page.locator('main h2')).toHaveText('How AirLock works, in detail.')
 })
 
 test('every use case leads somewhere', async ({ page }) => {

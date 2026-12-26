@@ -2,7 +2,7 @@
 
 MCP server for the AirLock policy, for protocol revision 2026-07-28 and older stdio clients.
 
-Patent pending. Licensed under Apache-2.0. Documentation: <https://airlock-protocol.netlify.app/>
+Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydriveventures.com/airlock/>
 
 ## Connect your agent
 

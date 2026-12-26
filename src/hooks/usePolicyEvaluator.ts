@@ -11,7 +11,7 @@ export type PolicyStatus =
   | { phase: 'ready'; benchmarkLatencyUs: number; sha256: string }
   | { phase: 'error'; message: string }
 
-export function usePolicyEvaluator(wasmUrl = '/policy.wasm') {
+export function usePolicyEvaluator(wasmUrl = `${import.meta.env.BASE_URL}policy.wasm`) {
   const policyRef = useRef<PolicyProvider<Decision> | null>(null)
   const [status, setStatus] = useState<PolicyStatus>({ phase: 'loading' })
 

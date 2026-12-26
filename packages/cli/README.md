@@ -2,7 +2,7 @@
 
 Fail-closed policy gate and receipt sealing for AI agent tool calls. Local only: no network, no model.
 
-Patent pending. Licensed under Apache-2.0. Documentation: <https://airlock-protocol.netlify.app/>
+Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydriveventures.com/airlock/>
 
 ```sh
 airlock gate --hook pre-tool-use --fail-closed    # hook payload on stdin

@@ -33,7 +33,7 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
   { id: 'privacy', title: 'Does anything leave my computer?', body: <p>AirLock sends nothing to us or anyone else. The policy, the signing key and the receipts all stay on your device. Your agent still talks to its own provider as usual.</p> },
 ]
 
-export function GuidePanel({ onConnect }: { onConnect: () => void }) {
+export function GuidePanel({ onConnect, onDocs }: { onConnect: () => void; onDocs: () => void }) {
   return (
     <div className="flex flex-col gap-8">
       <ViewHeading kicker="Guide" title={<>Short answers, <em className="signature">real commands.</em></>}>
@@ -47,7 +47,10 @@ export function GuidePanel({ onConnect }: { onConnect: () => void }) {
           </section>
         ))}
       </div>
-      <button type="button" onClick={onConnect} className="self-start rounded-[10px] bg-white px-6 py-4 text-[15px] font-medium text-black hover:bg-mint">Connect your agent</button>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" onClick={onConnect} className="rounded-[10px] bg-white px-6 py-4 text-[15px] font-medium text-black hover:bg-mint">Connect your agent</button>
+        <button type="button" onClick={onDocs} className="rounded-[10px] border border-white px-6 py-4 text-[15px] font-medium text-white hover:bg-white hover:text-black">Read the full docs</button>
+      </div>
     </div>
   )
 }

@@ -1103,7 +1103,7 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
               >
                 <Download size={13} /> Download {file === 'maps' ? `${bundle?.maps.length ?? 0} maps` : 'file'}
               </Btn>
-              <a href="/policy.wasm" download="policy.wasm" className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-[12.5px] font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50">
+              <a href={`${import.meta.env.BASE_URL}policy.wasm`} download="policy.wasm" className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-[12.5px] font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50">
                 <Download size={13} /> policy.wasm
               </a>
             </div>

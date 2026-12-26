@@ -15,8 +15,12 @@
 // (WASM + ECDSA + OPFS ledger) keeps working with zero network; only the
 // cross-origin Google Fonts request is out of scope and falls back to the
 // system font.
-const CACHE_NAME = 'airlock-cache-v2'
-const PRECACHE_URLS = ['/index.html', '/policy.wasm', '/favicon.svg']
+const CACHE_NAME = 'airlock-cache-v3'
+// The folder this worker is served from: '/' locally, '/airlock/' on the public site.
+const BASE = new URL('./', self.location.href).pathname
+// The shell is cached as BASE, never as index.html: the public host redirects index.html to its folder, and
+// browsers refuse a redirected response as the answer to a navigation, which would break offline loading.
+const PRECACHE_URLS = [BASE, `${BASE}policy.wasm`, `${BASE}favicon.svg`]
 
 self.addEventListener('install', (event) => {
   // Per-URL, not a single cache.addAll(): addAll is all-or-nothing, so one
@@ -50,7 +54,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith('airlock-cache-') && key !== CACHE_NAME).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   )
 })
@@ -63,7 +67,7 @@ self.addEventListener('activate', (event) => {
 // emits), so cache-first on it would silently pin a returning visitor to a
 // stale compiled policy forever -- the one class of bug this project can
 // least afford. Only genuinely content-hashed assets are safe to cache-first.
-const MUTABLE_URLS = new Set(['/', '/index.html', '/policy.wasm'])
+const MUTABLE_URLS = new Set([BASE, `${BASE}index.html`, `${BASE}policy.wasm`])
 
 function isMutableRequest(request, url) {
   return request.mode === 'navigate' || MUTABLE_URLS.has(url.pathname)
@@ -77,7 +81,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return // cross-origin (fonts): network-only, not cached
 
   if (isMutableRequest(request, url)) {
-    const cacheKey = request.mode === 'navigate' ? '/index.html' : url.pathname
+    const cacheKey = request.mode === 'navigate' ? BASE : url.pathname
     event.respondWith(
       fetch(request)
         .then((response) => {

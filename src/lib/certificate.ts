@@ -43,7 +43,7 @@ export interface SignedCertificate {
 let policyHashPromise: Promise<string> | null = null
 
 /** SHA-256 of the policy.wasm bytes this page actually loaded (fetched once, cached). */
-export function policyWasmSha256(url = '/policy.wasm'): Promise<string> {
+export function policyWasmSha256(url = `${import.meta.env.BASE_URL}policy.wasm`): Promise<string> {
   if (!policyHashPromise) {
     policyHashPromise = fetch(url)
       .then((r) => {

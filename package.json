@@ -25,7 +25,7 @@
     "vendor:check": "node scripts/vendor-lock.mjs --check",
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:public": "tsc -b && cross-env VITE_PUBLIC_DEMO=true vite build",
+    "build:public": "tsc -b && cross-env VITE_PUBLIC_DEMO=true vite build --base=/airlock/ --outDir=dist-public --emptyOutDir",
     "test": "vitest run",
     "test:rego": "opa test policies -v",
     "test:e2e": "playwright test",

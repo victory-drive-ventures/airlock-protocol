@@ -39,7 +39,7 @@ describe('airlock gate: exit codes', () => {
       const r = await w.gate({ ...call('Bash', id), ...tainted })
       expect(r.code).toBe(2)
       expect(r.stdout).toBe('')
-      expect(r.stderr).toMatch(/^airlock \[airlock\.devops\.code\.shell_and_deploy_gate\.deny\] DENY: Shell/)
+      expect(r.stderr).toMatch(/^airlock \[airlock\.devops\.code\.shell_and_deploy_gate\.deny\] DENY: Blocked because this session has read outside content/)
     }
     expect((await w.gate(call('no_such_tool'))).stderr).toContain('[airlock.default_deny_unmatched_action]')
   })

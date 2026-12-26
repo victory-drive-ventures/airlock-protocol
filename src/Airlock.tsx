@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { lazy, Suspense, useRef, useState } from 'react'
+import { Suspense, useRef, useState } from 'react'
 import { AlertTriangle, Download, Gauge, KeyRound, Loader2, Lock, ShieldCheck, WifiOff } from 'lucide-react'
 import { usePolicyEvaluator, type PolicyStatus } from './hooks/usePolicyEvaluator'
 import { useSigningKey } from './hooks/useSigningKey'
@@ -23,11 +23,14 @@ import {
 } from './lib/airlock'
 import { truncateMiddle } from './lib/airlockUi'
 import { AGENTS } from './lib/agents'
+import { lazyPage } from './lib/lazyPage'
+import { PageError } from './components/PageError'
+import type { DocTopic } from './components/DocsPanel'
 
-type View = 'agents' | 'use-cases' | 'guide' | 'experiences' | 'connect' | 'lab' | 'proof'
+type View = 'agents' | 'use-cases' | 'guide' | 'docs' | 'experiences' | 'connect' | 'lab' | 'proof'
 
-// VITE_PUBLIC_DEMO=true (set only by `npm run build:public`, and in
-// netlify.toml for the deployed site) omits every raw, copy-paste-ready
+// VITE_PUBLIC_DEMO=true (set only by `npm run build:public`, which
+// builds the deployed site) omits every raw, copy-paste-ready
 // source artifact -- the Rego policy text, the MCP proxy script, the Envoy
 // filter snippet -- prior to the provisional patent filing. The raw
 // artifacts are replaced by a plain-English Policy Overview instead of just
@@ -41,17 +44,18 @@ const IS_PUBLIC_DEMO = import.meta.env.VITE_PUBLIC_DEMO === 'true'
 // policies/airlock.rego and scripts/airlock-mcp-proxy.mjs.
 const LazyDropInArtifactsPanel = IS_PUBLIC_DEMO
   ? null
-  : lazy(() => import('./components/DropInArtifactsPanel').then((m) => ({ default: m.DropInArtifactsPanel })))
+  : lazyPage(() => import('./components/DropInArtifactsPanel').then((m) => ({ default: m.DropInArtifactsPanel })))
 
 // Only the consumer experience renders on first paint; the other workspaces load on demand.
-const ConnectMcpPanel = lazy(() => import('./components/ConnectMcpPanel').then((m) => ({ default: m.ConnectMcpPanel })))
-const AgentsPanel = lazy(() => import('./components/AgentsPanel').then((m) => ({ default: m.AgentsPanel })))
-const UseCasesPanel = lazy(() => import('./components/UseCasesPanel').then((m) => ({ default: m.UseCasesPanel })))
-const GuidePanel = lazy(() => import('./components/GuidePanel').then((m) => ({ default: m.GuidePanel })))
-const BusinessExperience = lazy(() =>
+const ConnectMcpPanel = lazyPage(() => import('./components/ConnectMcpPanel').then((m) => ({ default: m.ConnectMcpPanel })))
+const AgentsPanel = lazyPage(() => import('./components/AgentsPanel').then((m) => ({ default: m.AgentsPanel })))
+const UseCasesPanel = lazyPage(() => import('./components/UseCasesPanel').then((m) => ({ default: m.UseCasesPanel })))
+const GuidePanel = lazyPage(() => import('./components/GuidePanel').then((m) => ({ default: m.GuidePanel })))
+const DocsPanel = lazyPage(() => import('./components/DocsPanel').then((m) => ({ default: m.DocsPanel })))
+const BusinessExperience = lazyPage(() =>
   import('./components/experience/BusinessExperience').then((m) => ({ default: m.BusinessExperience })),
 )
-const InstitutionExperience = lazy(() =>
+const InstitutionExperience = lazyPage(() =>
   import('./components/experience/InstitutionExperience').then((m) => ({ default: m.InstitutionExperience })),
 )
 
@@ -59,6 +63,7 @@ const VIEWS: { id: View; label: string }[] = [
   { id: 'agents', label: 'Connect' },
   { id: 'use-cases', label: 'Use cases' },
   { id: 'guide', label: 'Guide' },
+  { id: 'docs', label: 'Docs' },
   { id: 'experiences', label: 'Demo' },
   { id: 'connect', label: 'Check MCP tools' },
   { id: 'lab', label: 'Policy Lab' },
@@ -121,14 +126,14 @@ export function Airlock() {
   function go(next: View, tool?: string) {
     setView(next)
     if (tool) setAgentId(tool)
-    remember({ view: next, tool: next === 'agents' ? (tool ?? agentId) : null })
+    remember({ view: next, tool: next === 'agents' ? (tool ?? agentId) : null, topic: null })
     // The demo sits under the home page's introduction; every other view is a page of its own.
     requestAnimationFrame(() => (next === 'experiences' ? workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : window.scrollTo(0, 0)))
   }
 
   function home() {
     setView('experiences')
-    remember({ view: null, tool: null })
+    remember({ view: null, tool: null, topic: null })
     requestAnimationFrame(() => window.scrollTo(0, 0))
   }
 
@@ -191,6 +196,7 @@ export function Airlock() {
         )}
 
         <div ref={workspaceRef} className={`flex scroll-mt-28 flex-col gap-8 ${view === 'experiences' ? '' : 'pt-12 sm:pt-16'}`}>
+          <PageError key={`${view}:${lens}`}>
           <Suspense fallback={<div className="glass h-96 animate-pulse rounded-3xl" />}>
           {view === 'experiences' && (
             <>
@@ -250,7 +256,16 @@ export function Airlock() {
 
           {view === 'use-cases' && <UseCasesPanel onGo={(next) => go(next)} />}
 
-          {view === 'guide' && <GuidePanel onConnect={() => go('agents')} />}
+          {view === 'guide' && <GuidePanel onConnect={() => go('agents')} onDocs={() => go('docs')} />}
+
+          {view === 'docs' && (
+            <DocsPanel
+              topic={new URLSearchParams(window.location.search).get('topic') as DocTopic | null}
+              onTopic={(topic) => remember({ view: 'docs', topic })}
+              onGuide={() => go('guide')}
+              onConnect={() => go('agents')}
+            />
+          )}
 
           {view === 'connect' && <ConnectMcpPanel status={status} evaluate={evaluate} signingKey={signingKey} />}
 
@@ -315,6 +330,7 @@ export function Airlock() {
             </div>
           )}
           </Suspense>
+          </PageError>
         </div>
       </main>
 

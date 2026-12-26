@@ -4,7 +4,7 @@
   "description": "Fail-closed policy gate and receipt sealing for AI agent tool calls.",
   "license": "Apache-2.0",
   "author": "Victory Drive Ventures LLC",
-  "homepage": "https://airlock-protocol.netlify.app/",
+  "homepage": "https://victorydriveventures.com/airlock/",
   "type": "module",
   "bin": {
     "airlock": "dist/index.js"

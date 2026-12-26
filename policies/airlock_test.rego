@@ -635,6 +635,8 @@ test_devops_gate_denied_after_untrusted_github_content if {
         "limit": 0,
     }
     not d.allow
+    # The message must state the real cause, not guess at secrets or a source the agent never touched.
+    startswith(d.reason, "Blocked because this session has read outside content")
     d.blast_radius == "CRITICAL"
 }
 

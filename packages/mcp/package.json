@@ -1,10 +1,10 @@
 {
   "name": "@victorydriveventures/airlock-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Connect AirLock to your AI agent with one command: it checks every tool call against a local policy and signs a receipt.",
   "license": "Apache-2.0",
   "author": "Victory Drive Ventures LLC",
-  "homepage": "https://airlock-protocol.netlify.app/",
+  "homepage": "https://victorydriveventures.com/airlock/",
   "type": "module",
   "bin": {
     "airlock-mcp": "dist/index.js"

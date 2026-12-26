@@ -13,7 +13,7 @@ createRoot(document.getElementById('root')!).render(
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js')
+      .register(`${import.meta.env.BASE_URL}sw.js`)
       .then((registration) => {
         // Build assets are content-hashed -- sw.js can't know their names
         // ahead of time, and on a visitor's very first load the SW isn't
