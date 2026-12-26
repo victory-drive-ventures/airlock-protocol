@@ -71,6 +71,12 @@ describe('airlock gate: exit codes', () => {
     expect((await w.gate({ tool_name: 'Bash', tool_input: {}, session_id: 'c' })).code).toBe(2)
   })
 
+  it('lets Claude Code show its recap in the cloud, also after a web read', async () => {
+    const w = world()
+    for (const t of ['WebSearch', 'WrapUp']) expect((await w.gate(call(t))).code).toBe(0)
+    expect((await w.gate(call('Bash'))).code).toBe(2)
+  })
+
   it('carries taint from a Grok Build subagent to its root session', async () => {
     const w = world()
     const sub = (tool_name: string, transcript_path?: string) => w.gate({ tool_name, tool_input: {}, session_id: 'sub', subagentType: 'general', transcript_path })

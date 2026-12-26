@@ -24,6 +24,8 @@ const DEFAULTS = table([
   [READ, 'read grep glob rg view notebook_read get_output todo_write update_todo update_plan ask_user ask_user_question exit_plan_mode skill read_subagent mcp_list_servers mcp_list_tools read_file list_resources'],
   [READ, 'view_image list_mcp_resources list_mcp_resource_templates message_user ask_question read_powershell list_powershell read_bash list_bash'],
   [READ, 'view_file list_dir find_by_name grep_search command_status wait wait_5_seconds finish ask_permission ask_custom_permission list_permissions GetDynamicTools collaborationwait_agent collaborationlist_agents'],
+  // Claude Code in the cloud: shows a recap at the end of a turn.
+  [READ, 'WrapUp'],
   // AirLock's own two read-only tools, under each client's naming scheme.
   [READ, OWN_TOOLS],
   [WEB, 'WebFetch WebSearch webfetch web_fetch web_search search_web webrun read_url_content read_resource mcp_read_resource read_mcp_resource'],

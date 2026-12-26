@@ -14,6 +14,10 @@ npx @victorydriveventures/airlock-mcp connect devin    # in your project folder;
 npx runs from a cache that can be cleared, so this first keeps a copy in `~/.airlock/app`, proves that it blocks, and
 connects the agent to that copy. It never overwrites a file that holds something else. Run it again to update.
 
+AirLock is local first: all of this runs on your own device. Optionally, for Claude Code cloud sessions,
+`connect claude-code --cloud` adds AirLock to a repository instead. What it covers and what
+it does not is in [`packages/mcp/README.md`](../packages/mcp/README.md#optional-claude-code-in-the-cloud).
+
 ## Build and install from this repository
 
 These source folders are templates. Build the ready-to-load copies first:

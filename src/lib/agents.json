@@ -52,7 +52,7 @@
       "scope": "Every project",
       "mcp": "account",
       "testedOn": "Windows and Ubuntu",
-      "ifHookFails": "Blocked on a crash, may go through on a timeout or if Node is missing",
+      "ifHookFails": "Blocked on a crash, may go through on a timeout",
       "connectNote": "Blocking works without MCP. On some accounts GitHub turns off third-party MCP servers, and then the AirLock check tool is not available.",
       "steps": [
         {

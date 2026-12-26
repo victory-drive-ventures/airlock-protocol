@@ -111,12 +111,97 @@ describe('connect.mjs', () => {
   })
 })
 
+describe('connect claude-code --cloud', () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+  const repo = (settings?: unknown) => {
+    const dir = project()
+    git(dir, 'init', '-q')
+    if (settings !== undefined) {
+      mkdirSync(join(dir, '.claude'))
+      writeFileSync(join(dir, '.claude/settings.json'), typeof settings === 'string' ? settings : JSON.stringify(settings))
+    }
+    return dir
+  }
+  const cloud = (dir: string) => connect('claude-code', '--cloud', '--project', dir)
+
+  it('adds AirLock to the repository, keeps other settings and hooks, and can run twice', () => {
+    const other = { matcher: 'Bash', hooks: [{ type: 'command', command: './mine.sh' }] }
+    const dir = repo({ model: 'opus', hooks: { PreToolUse: [other], SessionStart: [other] } })
+    for (let i = 0; i < 2; i++) {
+      const r = cloud(dir)
+      expect([r.status, r.stderr]).toEqual([0, ''])
+      expect(r.stdout).toContain('Self-test passed')
+    }
+    const settings = json(dir, '.claude/settings.json')
+    expect([settings.model, settings.hooks.SessionStart]).toEqual(['opus', [other]])
+    expect([settings.hooks.PreToolUse.length, settings.hooks.PreToolUse[0], settings.hooks.Stop.length]).toEqual([2, other, 1])
+    const hook = settings.hooks.PreToolUse[1].hooks[0]
+    expect([hook.command, hook.onFailure, settings.hooks.PreToolUse[1].matcher]).toEqual(['node', 'block', '*'])
+    // Nothing in the repository may point at this computer.
+    expect(JSON.stringify(settings)).not.toMatch(/[A-Z]:[\\/]|\/(home|Users)\/|CLAUDE_PLUGIN_ROOT/)
+  })
+
+  it('works from a fresh clone, byte for byte, even when git converts line endings', () => {
+    const dir = repo()
+    expect(cloud(dir).status).toBe(0)
+    git(dir, 'add', '.claude/settings.json', '.claude/airlock')
+    git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x')
+    const clone = join(tempDir(), 'clone')
+    git(dir, 'clone', '-q', '-c', 'core.autocrlf=true', dir, clone)
+    for (const f of ['airlock.mjs', 'policy.wasm']) expect(readFileSync(join(clone, '.claude/airlock', f)).equals(readFileSync(join(dir, '.claude/airlock', f)))).toBe(true)
+    const { command, args } = json(clone, '.claude/settings.json').hooks.PreToolUse[0].hooks[0]
+    const env = { ...process.env, AIRLOCK_STATE_DIR: tempDir() }
+    const gate = (tool_name: string) => spawnSync(command, args.map((a: string) => a.replace('${CLAUDE_PROJECT_DIR}', clone)), { input: JSON.stringify({ tool_name, tool_input: {}, session_id: 's' }), encoding: 'utf8', env })
+    expect(['Bash', 'WebSearch', 'Bash'].map((t) => gate(t).status)).toEqual([0, 0, 2])
+  }, 30_000)
+
+  it('writes nothing when it could not work', () => {
+    const ignoring = repo()
+    writeFileSync(join(ignoring, '.gitignore'), '.claude/\n')
+    const mixed = repo({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PROJECT_DIR}/.claude/airlock/airlock.mjs'] }, { type: 'command', command: './mine.sh' }] }] } })
+    for (const [dir, why] of [
+      [project(), 'not the top folder of a git repository'],
+      [ignoring, 'git ignores .claude/settings.json'],
+      [repo('{ // mine'), 'not valid JSON'],
+      [repo([]), 'usual form'],
+      [repo({ hooks: [] }), 'usual form'],
+      [repo({ hooks: { PreToolUse: {} } }), 'not a list'],
+      [repo({ disableAllHooks: true }), 'disableAllHooks'],
+      [mixed, 'its own group'],
+    ] as const) {
+      const file = join(dir, '.claude/settings.json')
+      const before = existsSync(file) && readFileSync(file, 'utf8')
+      const r = cloud(dir)
+      expect([r.status, r.stderr]).toEqual([1, expect.stringContaining(why)])
+      expect(existsSync(file) && readFileSync(file, 'utf8')).toBe(before)
+      expect(existsSync(join(dir, '.claude/airlock'))).toBe(false)
+    }
+    expect(connect('devin', '--cloud', '--project', repo()).stderr).toContain('only for claude-code')
+  }, 60_000)
+
+  it('does not put an older AirLock over a newer one', () => {
+    const dir = repo()
+    expect(cloud(dir).status).toBe(0)
+    writeFileSync(join(dir, '.claude/airlock/VERSION'), '99.0.0\n')
+    expect(cloud(dir).stderr).toContain('connect claude-code --cloud')
+  })
+})
+
 describe('npx @victorydriveventures/airlock-mcp connect', () => {
   let entry = ''
   beforeAll(() => {
     entry = buildPackage('mcp')
   }, 60_000)
   const npx = (home: string, cwd: string, ...args: string[]) => spawnSync(process.execPath, [entry, 'connect', ...args], { cwd, encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home } })
+
+  it('adds the packaged AirLock to a repository without touching the home folder', () => {
+    const [home, dir] = [tempDir(), project()]
+    execFileSync('git', ['init', '-q'], { cwd: dir })
+    const r = npx(home, dir, 'claude-code', '--cloud')
+    expect([r.status, r.stderr]).toEqual([0, ''])
+    expect(readFileSync(join(dir, '.claude/airlock/airlock.mjs')).equals(readFileSync(entry))).toBe(true)
+    expect(existsSync(join(home, '.airlock'))).toBe(false)
+  }, 60_000)
 
   it('connects the current project to a copy that outlives the npx cache', () => {
     const [home, dir] = [tempDir(), project()]

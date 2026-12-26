@@ -3,6 +3,7 @@
 // Connects AirLock to one agent. It needs only Node, and runs in two places:
 //   npx @victorydriveventures/airlock-mcp connect <agent>     from the npm package
 //   node connect.mjs <agent> [--project <folder>]             in an AirLock folder (build-plugins.mjs)
+// `claude-code --cloud` puts AirLock in a repository instead, because a cloud session gets nothing but its clone.
 // npx runs from a cache that can be cleared, and a hook whose file is gone may let calls through. So from npm it
 // first keeps a copy in ~/.airlock/app, and connects the agent to that copy.
 // It first proves that the gate blocks, then runs the agent's own installer or adds project files.
@@ -21,19 +22,26 @@ const stop = (message) => {
   process.exit(1)
 }
 
-/** Keeps the package's plugins in a folder that stays. Each file is replaced in one step, so a running agent never reads half of one. */
-function keepCopy() {
+/** Replaces a file in one step, so a running agent never reads half of one. */
+function put(to, data) {
+  mkdirSync(dirname(to), { recursive: true })
+  writeFileSync(`${to}.new`, data)
+  renameSync(`${to}.new`, to)
+}
+
+/** Never puts an older AirLock over a newer one. */
+function notOlder(version, marker) {
   const parts = (v) => v.trim().split(/[.-]/).slice(0, 3).map(Number)
-  const version = readFileSync(join(source, 'plugins/VERSION'), 'utf8')
-  const marker = join(here, 'VERSION')
   const [now, had] = [parts(version), existsSync(marker) ? parts(readFileSync(marker, 'utf8')) : [0, 0, 0]]
   const differs = now.findIndex((n, i) => n !== had[i])
-  if (differs >= 0 && now[differs] < had[differs]) stop(`AirLock ${had.join('.')} is already installed, and this is the older ${now.join('.')}. Run: npx @victorydriveventures/airlock-mcp@latest connect ${name}`)
-  const put = (to, data) => {
-    mkdirSync(dirname(to), { recursive: true })
-    writeFileSync(`${to}.new`, data)
-    renameSync(`${to}.new`, to)
-  }
+  if (differs >= 0 && now[differs] < had[differs]) stop(`AirLock ${had.join('.')} is already installed, and this is the older ${now.join('.')}. Run: npx @victorydriveventures/airlock-mcp@latest connect ${name}${cloud ? ' --cloud' : ''}`)
+}
+
+/** Keeps the package's plugins in a folder that stays. */
+function keepCopy() {
+  const version = readFileSync(join(source, 'plugins/VERSION'), 'utf8')
+  const marker = join(here, 'VERSION')
+  notOlder(version, marker)
   const plugins = join(source, 'plugins')
   try {
     for (const e of readdirSync(plugins, { withFileTypes: true })) {
@@ -97,6 +105,46 @@ function addFiles(project, hookFile, hooks, mcpFile, server) {
   }
 }
 
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+const CLOUD = '.claude/airlock'
+const gateFile = () => (packaged ? join(source, 'index.js') : join(source, 'claude/scripts/airlock.mjs'))
+
+/** Puts AirLock and its hooks in a repository. Checks everything before writing anything. */
+function addToRepository(repo) {
+  const from = packaged ? join(source, 'plugins') : source
+  const [settingsPath, folder] = [join(repo, '.claude/settings.json'), join(repo, CLOUD)]
+  if (!existsSync(join(repo, '.git'))) stop(`${repo} is not the top folder of a git repository. A cloud session starts there and reads the hooks from there.`)
+  const ignored = spawnSync('git', ['check-ignore', '.claude/settings.json', `${CLOUD}/airlock.mjs`, `${CLOUD}/policy.wasm`], { cwd: repo, encoding: 'utf8' })
+  if (ignored.status === 0) stop(`git ignores ${ignored.stdout.trim().split(/\r?\n/).join(' and ')}, so a cloud session would run without AirLock. Change your ignore rules first.`)
+  const settings = existsSync(settingsPath) ? readJson(settingsPath) : {}
+  if (!isObject(settings) || !(settings.hooks === undefined || isObject(settings.hooks))) stop(`${settingsPath} does not hold settings in the usual form, so it was left alone.`)
+  if (settings.disableAllHooks) stop(`${settingsPath} has "disableAllHooks", so no hook would run. Remove it first.`)
+  const version = readJson(join(from, 'claude/.claude-plugin/plugin.json')).version
+  notOlder(version, join(folder, 'VERSION'))
+  // Everyone else's hooks stay as they are. Only the ones that run this folder's file are replaced.
+  const ours = (group) => JSON.stringify(group).includes(`/${CLOUD}/airlock.mjs`)
+  const hooks = { ...settings.hooks }
+  const wanted = JSON.parse(readFileSync(join(from, 'claude/hooks/hooks.json'), 'utf8').replaceAll('${CLAUDE_PLUGIN_ROOT}/scripts/', `\${CLAUDE_PROJECT_DIR}/${CLOUD}/`)).hooks
+  for (const [event, groups] of Object.entries(wanted)) {
+    const had = hooks[event] ?? []
+    if (!Array.isArray(had)) stop(`the ${event} hooks in ${settingsPath} are not a list, so it was left alone.`)
+    if (had.some((g) => ours(g) && g.hooks?.length > 1)) stop(`${settingsPath} has AirLock's ${event} hook in a group with another hook. Move the other one to its own group first.`)
+    hooks[event] = [...had.filter((g) => !ours(g)), ...groups]
+  }
+  try {
+    put(join(folder, 'airlock.mjs'), readFileSync(gateFile()))
+    put(join(folder, 'policy.wasm'), readFileSync(join(dirname(gateFile()), 'policy.wasm')))
+    for (const f of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES']) put(join(folder, f), readFileSync(join(from, f)))
+    // Git must not change line endings in here.
+    put(join(folder, '.gitattributes'), '* -text\n')
+    put(join(folder, 'VERSION'), `${version}\n`)
+    put(settingsPath, text({ ...settings, hooks }))
+  } catch (e) {
+    stop(`could not write to ${repo} (${e.message}).`)
+  }
+  console.log(`  wrote ${folder}\n  wrote ${settingsPath}`)
+}
+
 /** The AirLock hooks that Codex's own settings switch off. Only reads: enabling and approving a hook is the person's decision. */
 function codexHooksOff() {
   let config
@@ -137,9 +185,12 @@ const AGENTS = {
 
 const argv = process.argv.slice(2)
 if (argv[0] === 'connect') argv.shift()
+const cloud = argv.includes('--cloud')
+if (cloud) argv.splice(argv.indexOf('--cloud'), 1)
 const [name, flag, folder, ...extra] = argv
 const agent = Object.hasOwn(AGENTS, name ?? '') ? AGENTS[name] : undefined
-if (!agent || extra.length || (flag !== undefined && (flag !== '--project' || !folder))) stop(`usage: ${packaged ? 'npx @victorydriveventures/airlock-mcp connect' : 'node connect.mjs'} <${Object.keys(AGENTS).join(' | ')}> [--project <folder>]`)
+if (!agent || extra.length || (flag !== undefined && (flag !== '--project' || !folder))) stop(`usage: ${packaged ? 'npx @victorydriveventures/airlock-mcp connect' : 'node connect.mjs'} <${Object.keys(AGENTS).join(' | ')}> [--project <folder>]\n       connect claude-code --cloud [--project <folder>]`)
+if (cloud && name !== 'claude-code') stop('--cloud is only for claude-code.')
 // npx starts in the folder the person is in. A home folder or a drive is not a project.
 const cwd = process.cwd()
 // Without its own Node, WSL runs the Windows npx. That would connect the Windows side, in C:\Windows, not the agent in Linux.
@@ -148,12 +199,13 @@ if (agent.project && !folder && (!packaged || cwd === homedir() || cwd === dirna
 if (!agent.project && folder) stop(`${name} is connected for every project, so leave out --project.`)
 const project = agent.project && resolve(folder ?? cwd)
 if (project && !(existsSync(project) && statSync(project).isDirectory())) stop(`there is no folder ${project}`)
-if (packaged) keepCopy()
-if (!existsSync(entry(agent.folder))) stop('the plugins are missing. Run this from the AirLock folder.')
+if (packaged && !cloud) keepCopy()
+const gate = cloud ? gateFile() : entry(agent.folder)
+if (!existsSync(gate)) stop('the plugins are missing. Run this from the AirLock folder.')
 
 // Prove the gate before installing it: a shell command in a session that has read the web must be refused.
 const state = mkdtempSync(join(tmpdir(), 'airlock-connect-'))
-const probe = spawnSync(process.execPath, [entry(agent.folder), 'gate', '--hook', 'pre-tool-use', '--fail-closed'], {
+const probe = spawnSync(process.execPath, [gate, 'gate', '--hook', 'pre-tool-use', '--fail-closed'], {
   input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'echo selftest' }, session_id: 'connect-selftest', _meta: { airlock: { taint_lineage: ['UNTRUSTED_EXTERNAL'] } } }),
   env: { ...process.env, AIRLOCK_STATE_DIR: state },
   encoding: 'utf8',
@@ -164,6 +216,22 @@ if (probe.status !== 2 || !probe.stderr.includes('shell_and_deploy_gate.deny')) 
 console.log('Self-test passed: AirLock refused an unsafe command.')
 
 if (project) console.log(`Project: ${project}`)
+if (cloud) {
+  addToRepository(project)
+  console.log(`
+AirLock is in the repository. Next: commit it, push it, and start a cloud session with only this repository.
+  git add .claude/settings.json ${CLOUD}
+  git commit -m "Add AirLock"
+
+Good to know:
+- In a cloud session AirLock runs on Anthropic's computer, not on your device. To protect this device's agents, leave out --cloud.
+- It covers cloud sessions that start with this one repository. Slack, cloud threads in Projects, and sessions with
+  several repositories do not run a repository's hooks.
+- It also applies to everyone who opens this repository in Claude Code. Without Node.js 20.19 or later, every tool call is refused.
+- Receipts stay on the cloud computer and are lost when it is discarded.
+- To update, run the same command again and commit.`)
+  process.exit(0)
+}
 agent.connect(project)
 console.log(`\nConnected. Next: ${agent.next}`)
 const warning = agent.warn?.()

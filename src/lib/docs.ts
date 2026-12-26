@@ -12,6 +12,9 @@ export const DEFAULT_RULES: { what: string; tool: string; before: 'Allowed' | 'R
   { what: 'A tool nobody has classified', tool: 'mcp__tracker__get_issue', before: 'Refused', after: 'Refused' },
 ]
 
+/** Opt-in: puts AirLock in a repository instead of on this device. */
+export const CLOUD_COMMAND = `${NPM} connect claude-code --cloud`
+
 export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} connect <agent>`, does: 'Keeps a copy of AirLock in ~/.airlock/app, checks that it refuses an unsafe command, then connects your agent to that copy. Run it again to update.' },
   { command: `${NPM} gate --hook pre-tool-use --fail-closed`, does: 'Decides one tool call, read as JSON from standard input. Your agent runs this for you.' },
@@ -19,6 +22,7 @@ export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} receipt seal --ledger opfs`, does: 'Adds waiting receipts to the chain, signs it, and prints its newest hash.' },
   { command: `${NPM} receipt verify --ledger opfs`, does: 'Recomputes the chain and checks every signature. Prints the newest hash, or the first problem.' },
   { command: `${NPM} session reset --session <id>`, does: 'Clears what one session has read, so shell commands and file edits work again.' },
+  { command: CLOUD_COMMAND, does: 'Optional, for Claude Code cloud sessions: adds AirLock to the current repository instead of this device.' },
   { command: `${NPM} --stdio`, does: 'Starts the MCP server for a local client.' },
   { command: `${NPM} --http <port>`, does: 'Starts the MCP server on 127.0.0.1 only. Needs AIRLOCK_HTTP_TOKEN.' },
 ]

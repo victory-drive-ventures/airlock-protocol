@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import { AGENTS, NPM, startOf, stepsOf, TEST_PROMPT, TESTED, TRADEMARKS } from '../lib/agents'
 import { AgentIcon } from './AgentIcon'
 import { Command } from './Command'
+import { OptIns } from './OptIns'
 import { ViewHeading } from './ViewHeading'
 
 /** Pick a tool, copy its setup, prove that it blocks. */
@@ -94,6 +95,7 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
           </dl>
         </aside>
       </div>
+      <OptIns />
       <p className="max-w-3xl text-[13px] leading-snug text-zinc-400">{TESTED} {TRADEMARKS}</p>
     </div>
   )

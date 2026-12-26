@@ -6,6 +6,8 @@ Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydrivev
 
 ## Connect your agent
 
+AirLock is local first: it runs on your own device, with no AirLock account and no server.
+
 ```sh
 npx @victorydriveventures/airlock-mcp connect codex          # also: copilot, antigravity
 npx @victorydriveventures/airlock-mcp connect claude-code    # in your project folder; also: devin, grok-build
@@ -62,3 +64,26 @@ A refusal is the JSON-RPC error `-32001` of AIRLOCK-WIRE-v1. Over HTTP, a reques
 
 The same file also runs `gate`, `receipt` and `session` from [`@victorydriveventures/airlock-cli`](../cli), so a plugin needs one
 entrypoint.
+
+## Optional: Claude Code in the cloud
+
+AirLock is local first: everything above runs on your own device, and nothing here is needed for that. This is only for people
+who also use Claude Code's cloud sessions.
+
+A cloud session gets nothing but its clone of your repository, so AirLock has to be in there. In the repository's top folder:
+
+```sh
+npx @victorydriveventures/airlock-mcp connect claude-code --cloud
+```
+
+This puts AirLock in `.claude/airlock` and adds its hooks to `.claude/settings.json`, keeping your other settings and
+hooks. Commit both and push. Run it again to update.
+
+- **Covered:** cloud sessions that start with this one repository. AirLock then runs inside that session, on Anthropic's
+  computer, not on your device. It uses no server of ours in either case.
+- **Not covered:** Claude in Slack, cloud threads in Claude Code Projects, and sessions with several repositories. They do not run a
+  repository's hooks.
+- **Receipts do not last:** they stay on the cloud computer and are lost when it is discarded.
+- **It applies to everyone** who opens the repository in Claude Code, also on their own computer. Without Node.js 20.19 or
+  later there, every tool call is refused.
+- An agent that may edit files can also edit these. Review changes to `.claude/` like any other code.

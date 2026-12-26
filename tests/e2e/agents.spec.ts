@@ -79,6 +79,27 @@ test('choosing a tool by keyboard moves focus to its steps, and all text meets 4
   }
 })
 
+test('cloud and Slack are opt-in: closed at first, below the steps for this device', async ({ page, context }, info) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?view=agents')
+  const area = page.getByRole('region', { name: 'Beyond your device' })
+  const [cloud, slack] = [area.getByRole('button', { name: /^Claude Code in the cloud/ }), area.getByRole('button', { name: /^Claude in Slack/ })]
+  for (const b of [cloud, slack]) await expect(b).toHaveAttribute('aria-expanded', 'false')
+  await expect(area.locator('pre')).toHaveCount(0)
+  // Slack is not supported, so it says so without being opened, and offers no command.
+  await expect(slack).toContainText('Not supported yet')
+  await slack.click()
+  await expect(area.getByText('There is nothing to turn on today.')).toBeVisible()
+  await expect(area.locator('pre')).toHaveCount(0)
+  await cloud.click()
+  await expect(area.getByText('not on your device')).toBeVisible()
+  await area.getByRole('button', { name: 'Copy: Add AirLock to a repository' }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${data.npm} connect claude-code --cloud`)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+  await area.screenshot({ path: info.outputPath('opt-ins.png') })
+})
+
 test('docs: the contents, a shared link and the guide all lead to the right section', async ({ page }) => {
   await page.goto('/?view=docs')
   const contents = page.getByRole('navigation', { name: 'Docs contents' })
