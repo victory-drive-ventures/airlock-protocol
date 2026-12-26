@@ -109,10 +109,77 @@ test('it names the agent and filters by it, and says when an older receipt has n
   await expect(page.locator('.row[open] dl')).toContainText('AgentNot recorded')
 })
 
+test('it counts the agents of a swarm, names the one that was stopped, and never guesses', async ({ page }) => {
+  const dir = copy()
+  const swarm = (tool: string, agent_id?: string) => airlock(dir, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], JSON.stringify({ session_id: 'swarm', tool_name: tool, tool_input: {}, agent_id }))
+  await open(page, dir)
+  await expect(page.locator('#status')).toContainText('Verified')
+  await expect(page.locator('#swarm')).toBeHidden()
+  await swarm('Read')
+  for (const id of ['a', 'b', 'c']) await swarm('Read', id)
+  await swarm('mcp__x__send', 'c')
+  await swarm('mcp__x__send', 'c')
+  await seal(dir)
+  await open(page, dir)
+  await expect(page.locator('#status')).toContainText('Verified')
+  await expect(page.locator('#swarm')).toHaveText("4 agents seen, including 3 helpers. They made 6 checked actions; 2 were stopped, all from one agent. For 4 other actions, the agent wasn't reported.")
+  await page.locator('.row > summary').first().click()
+  await expect(page.locator('.row[open] dl')).toContainText(/Made byHelper agent [0-9a-f]{12}/)
+  await page.getByRole('combobox', { name: 'Agent' }).selectOption('Not recorded')
+  await expect(page.locator('#swarm')).toBeHidden()
+})
+
+test('it says what happened after an allow, and when permission questions were off', async ({ page }) => {
+  const dir = copy()
+  await open(page, dir)
+  await expect(page.locator('#ran')).toBeHidden()
+  const payload = (tool_use_id: string, more = {}) => JSON.stringify({ session_id: 'r', tool_name: 'Read', tool_input: {}, tool_use_id, permission_mode: 'bypassPermissions', model: 'some-model', ...more })
+  for (const id of ['a', 'b', 'c']) await airlock(dir, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], payload(id))
+  const after = (id: string, hook_event_name: string) => airlock(dir, ['observe', '--hook', 'post-tool-use', '--agent', 'claude-code'], payload(id, { hook_event_name, duration_ms: 1400 }))
+  await after('a', 'PostToolUse')
+  await after('b', 'PostToolUseFailure')
+  await seal(dir)
+  await open(page, dir)
+  await expect(page.locator('#status')).toContainText('Verified')
+  await expect(page.locator('#gaps')).toBeHidden()
+  await expect(page.locator('#ran')).toHaveText("After AirLock allowed 3 actions: 1 ran; 1 returned an error; 1 had no result, so it may have been declined, stopped partway or still running. The app's own permission questions were off for 3 actions.")
+  const details = page.locator('.row')
+  for (const [i, result] of ['None seen', 'Returned an error, 1.4 seconds', 'Ran, 1.4 seconds'].entries()) {
+    await details.nth(i).locator(':scope > summary').click()
+    await expect(details.nth(i).locator('dl')).toContainText(result)
+    await expect(details.nth(i).locator('dl')).toContainText('App permissionsNever asksModelsome-model')
+  }
+})
+
+test('a tool that ran unchecked is an alert, and never counts as allowed, blocked or stopped', async ({ page }) => {
+  const dir = copy()
+  await open(page, dir)
+  await expect(page.locator('#gaps')).toBeHidden()
+  const found = await airlock(dir, ['observe', '--hook', 'post-tool-use', '--agent', 'claude-code'], JSON.stringify({ session_id: 's', tool_name: 'Bash', tool_input: {}, tool_use_id: 'never-checked' }))
+  expect(found.stdout).toContain('systemMessage')
+  await seal(dir)
+  await open(page, dir)
+  await expect(page.locator('#status')).toContainText('Verified')
+  await expect(page.locator('#gaps')).toHaveText('1 tool call ran without AirLock\'s approval. Search for "ran" to see it.')
+  await expect(page.locator('#totals button')).toHaveText(['4Actions checked', '2Allowed', '2Blocked', '0Needs approval'])
+  await expect(page.getByRole('heading', { name: 'AirLock stopped 2 actions' })).toBeVisible()
+  await expect(page.locator('#count')).not.toContainText('advisory')
+  await page.getByRole('combobox', { name: 'Agent' }).selectOption('Claude Code')
+  await expect(page.getByRole('heading', { name: 'AirLock stopped nothing it checked' })).toBeVisible()
+  await page.getByRole('combobox', { name: 'Agent' }).selectOption('All agents')
+  await page.getByRole('searchbox').fill('ran')
+  await expect(page.locator('.row')).toHaveCount(1)
+  await expect(page.locator('.row')).toContainText('Not stopped')
+  await page.locator('.row > summary').click()
+  await expect(page.locator('.row dl')).toContainText('no record of checking it first')
+})
+
 test('every kind of change the command catches, the viewer catches too', async ({ page }) => {
   const cases: [string, (dir: string) => void][] = [
     ['decision', (d) => editEntry(d, 2, (e) => (e.unmapped.receipt.decision.status = 'ALLOW'))],
     ['OCSF status', (d) => editEntry(d, 2, (e) => (e.status = 'ALLOW'))],
+    ['context agent', (d) => editEntry(d, 2, (e) => (e.unmapped.context.agent = 'main'))],
+    ['swapped context', (d) => editEntry(d, 2, (e) => (e.unmapped.context.receipt_sha256 = '0'.repeat(64)))],
     ['time', (d) => editEntry(d, 0, (e) => (e.time -= 1000))],
     ['removed last receipt', (d) => writeFileSync(join(d, LEDGER), readFileSync(join(d, LEDGER), 'utf8').trim().split('\n').slice(0, -1).join('\n') + '\n')],
     ['damaged line', (d) => writeFileSync(join(d, LEDGER), readFileSync(join(d, LEDGER), 'utf8').replace('{', '['))],
@@ -177,6 +244,23 @@ test('one command writes a page that opens with the receipts already checked', a
   // It only reads the record: nothing sealed, nothing changed, and no half-written page left behind.
   expect(readFileSync(join(dir, LEDGER), 'utf8')).toBe(before)
   expect(readdirSync(join(dir, 'view'))).toEqual(['receipts.html'])
+})
+
+test('the page says when the fingerprint was last saved, and warns when the record no longer matches', async ({ page }) => {
+  const dir = copy()
+  const folder = tempDir()
+  expect((await airlock(dir, ['receipt', 'backup', '--folder', folder])).code).toBe(0)
+  await receipts(dir, '--no-open')
+  await page.goto(pathToFileURL(pageOf(dir)).href)
+  await expect(page.locator('#backup')).toContainText('Fingerprint backup: last saved')
+  const [file] = readdirSync(folder)
+  writeFileSync(join(folder, file!), `saved_at,receipts,fingerprint\n2026-12-24T00:00:00.000Z,1,${'a'.repeat(64)}\n`)
+  await seal(dir)
+  await receipts(dir, '--no-open')
+  await page.goto(pathToFileURL(pageOf(dir)).href)
+  await expect(page.locator('#status')).toContainText('Verified')
+  await expect(page.locator('#backup')).toContainText('may have been replaced or shortened')
+  await expect(page.locator('#backup')).toHaveClass('DENY')
 })
 
 test('the live page updates itself, keeps the chosen filter, and says when updates stop', async ({ page }) => {

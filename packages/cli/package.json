@@ -1,29 +1,14 @@
 {
-  "name": "@victorydriveventures/airlock-cli",
+  "private": true,
   "version": "0.1.0",
-  "description": "Fail-closed policy gate and receipt sealing for AI agent tool calls.",
+  "description": "Source of the airlock commands that ship in @victorydriveventures/airlock-mcp. Not a package of its own.",
   "license": "Apache-2.0",
   "author": "Victory Drive Ventures LLC",
-  "homepage": "https://victorydriveventures.com/airlock/",
   "type": "module",
-  "bin": {
-    "airlock": "dist/index.js"
-  },
-  "files": [
-    "dist",
-    "LICENSE",
-    "NOTICE",
-    "THIRD_PARTY_LICENSES",
-    "README.md"
-  ],
   "engines": {
     "node": ">=20.19"
   },
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
-    "build": "node ../../scripts/build-package.mjs cli",
-    "prepublishOnly": "node ../../scripts/daybreak-gate.mjs"
+    "build": "node ../../scripts/build-package.mjs cli"
   }
 }

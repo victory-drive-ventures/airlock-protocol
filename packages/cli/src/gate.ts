@@ -3,11 +3,12 @@
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createWasmPolicy, sha256Hex } from '@airlock/tarmac'
+import { canonicalStringify, createWasmPolicy, sha256Hex } from '@airlock/tarmac'
 import type { Decision, PolicyInput } from '../../../spec/airlock-pep'
 import { buildReceipt, type WireReceipt } from '../../../src/wire/index'
+import { agentTag, appFacts, buildContext, type CallFacts } from './context'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
-import { addTaint, linkParent, readTaint, restrictive, rootOf, writePending } from './state'
+import { addTaint, callKey, linkParent, markCall, readTaint, restrictive, rootOf, writePending } from './state'
 import { loadToolMap, toPolicyInput } from './toolmap'
 
 const ENTRYPOINT = 'airlock/authz/decision'
@@ -18,7 +19,11 @@ export interface GateOptions {
   readonly policyPath?: string
   readonly mapPath?: string
 }
-export type Evaluate = (input: PolicyInput) => Decision
+export interface Evaluate {
+  (input: PolicyInput): Decision
+  /** SHA-256 of the policy file that was loaded. */
+  readonly sha256: string
+}
 
 /** Loads the compiled policy. Every malformed result is an error, so it can never read as ALLOW. */
 export async function loadPolicy(path?: string): Promise<Evaluate> {
@@ -28,7 +33,7 @@ export async function loadPolicy(path?: string): Promise<Evaluate> {
   } catch (e) {
     throw new GateError('policy_error', `cannot load the policy: ${(e as Error).message}`)
   }
-  return (input) => {
+  const evaluate = (input: PolicyInput): Decision => {
     let d: Decision | undefined
     try {
       d = policy.evaluate(input)
@@ -40,6 +45,7 @@ export async function loadPolicy(path?: string): Promise<Evaluate> {
       throw new GateError('policy_malformed_result', 'the policy returned no well-formed decision')
     return { ...d, reason_code: ruleId(input.action, d) }
   }
+  return Object.assign(evaluate, { sha256: policy.sha256 })
 }
 
 /** The policy emits prose only, so the stable id is derived from the action and the outcome. */
@@ -54,13 +60,15 @@ export interface ToolCall {
   /** Hash naming the taint record. The raw session id and requestState are never stored or parsed. */
   readonly session: string
   readonly labels: readonly string[]
+  /** Set only for a hook's own payload; a what-if check's caller could claim to be any agent. */
+  readonly facts?: CallFacts
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 export const sessionKey = (id: string | undefined): Promise<string> => sha256Hex(id === undefined ? 'airlock:stateless' : `airlock:session:${id}`)
 
-export async function parseToolCall(text: string): Promise<ToolCall> {
+export async function parseToolCall(text: string, app?: string): Promise<ToolCall> {
   let v: unknown
   try {
     v = JSON.parse(text)
@@ -68,7 +76,10 @@ export async function parseToolCall(text: string): Promise<ToolCall> {
     throw new GateError('malformed_json', 'stdin is not one JSON object')
   }
   await linkSubagent(v)
-  return toToolCall(v)
+  const call = await toToolCall(v)
+  // Only these apps also run `airlock observe` after their tools, so only their calls need a mark to compare with.
+  const id = (app === 'claude-code' || app === 'codex') && isObject(v) && typeof v.tool_use_id === 'string' && v.tool_use_id !== '' ? v.tool_use_id : undefined
+  return { ...call, facts: { agent: agentTag(v, app, call.session), app: appFacts(v), ...(id && { key: callKey(id) }) } }
 }
 
 /** Copilot CLI gives each subagent its own session id and names only the direct parent, which may be a subagent too. */
@@ -129,7 +140,8 @@ export async function toToolCall(v: unknown): Promise<ToolCall> {
 
 /** Decides one call and records its receipt. `remember: false` (a what-if check) leaves the session's taint alone. */
 export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOptions & { source: string; remember: boolean }): Promise<{ decision: Decision; receipt: WireReceipt }> {
-  const base = toPolicyInput(call.tool, call.args, call.profile, loadToolMap(options.mapPath))
+  const map = loadToolMap(options.mapPath)
+  const base = toPolicyInput(call.tool, call.args, call.profile, map.entries)
   const t0 = performance.now()
   let input = base
   let decision = evaluate(base)
@@ -144,7 +156,8 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   const receipt = buildReceipt(input, decision, latency, `${options.source}:${call.tool}#${call.session.slice(0, 12)}-${randomBytes(4).toString('hex')}`)
   // Both writes come before the answer: an ALLOW that cannot be recorded is not an ALLOW.
   if (options.remember) addTaint(call.session, [...call.labels, ...decision.output_taint_lineage])
-  writePending(receipt)
+  if (call.facts?.key) markCall(call.facts.key, decision.allow ? 'allowed' : 'refused')
+  writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, tool_map: map.hashes }, call.facts ?? {}))
   return { decision, receipt }
 }
 
@@ -164,7 +177,7 @@ export function checkFailClosedEnv(): void {
 
 /** `cli-gate`, or `cli-gate@codex` when the hook names its agent. It goes in the receipt's scenario_id, so receipt v1 keeps its fields. */
 const AGENT = /^[a-z0-9][a-z0-9-]{0,31}$/
-const gateSource = (agent: string | undefined): string => (agent !== undefined && AGENT.test(agent) ? `cli-gate@${agent}` : 'cli-gate')
+export const gateSource = (agent: string | undefined, kind = 'cli-gate'): string => (agent !== undefined && AGENT.test(agent) ? `${kind}@${agent}` : kind)
 
 /**
  * Exit codes: 0 ALLOW, 2 everything else, with the rule id and reason on stderr.
@@ -212,7 +225,7 @@ export async function runGate(args: readonly string[]): Promise<never> {
     const ms = Number(process.env.AIRLOCK_GATE_TIMEOUT_MS ?? 8000)
     if (!Number.isInteger(ms) || ms < 100 || ms > 60_000) throw new GateError('config', 'AIRLOCK_GATE_TIMEOUT_MS must be 100 to 60000')
     setTimeout(() => fail(new GateError('timeout', `no decision within ${ms} ms`)), ms)
-    const call = await parseToolCall(await readStdin())
+    const call = await parseToolCall(await readStdin(), agent)
     const evaluate = await loadPolicy(option(args, '--policy') ?? envPath('AIRLOCK_POLICY_WASM'))
     const { decision } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
     return finish(decision)

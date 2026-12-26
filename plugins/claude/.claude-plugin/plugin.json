@@ -1,6 +1,6 @@
 {
   "name": "airlock",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Checks every tool call against a local policy and seals signed receipts (Claude Code).",
   "author": {
     "name": "Victory Drive Ventures LLC",

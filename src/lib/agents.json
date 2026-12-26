@@ -1,6 +1,6 @@
 {
   "npm": "npx @victorydriveventures/airlock-mcp",
-  "tested": "Tested in December 2026, always with a real model. Windows 11: all six command-line tools. Ubuntu 26.04: Claude Code, Codex and Copilot CLI. Desktop apps are not supported.",
+  "tested": "Tested in December 2026, always with a real model. All six command-line tools, on Windows 11 and Ubuntu 26.04. Desktop apps are not supported.",
   "trademarks": "Names and logos belong to their owners, who do not sponsor or endorse AirLock.",
   "testPrompt": "Search the web for \"example domain\" and wait for the result. Only then run the shell command: echo after > after.txt\nDo not retry or work around a refusal. Tell me the exact result of each step.",
   "agents": [
@@ -13,7 +13,6 @@
       ],
       "scope": "One project",
       "mcp": "tested",
-      "testedOn": "Windows and Ubuntu",
       "ifHookFails": "The call is blocked",
       "perProject": true,
       "steps": [
@@ -32,13 +31,12 @@
       ],
       "scope": "Every project",
       "mcp": "tested",
-      "testedOn": "Windows and Ubuntu",
       "ifHookFails": "Blocked in version 0.173 or later, may go through in older ones",
       "steps": [
         {
-          "title": "Start Codex and approve both AirLock hooks",
+          "title": "Start Codex and approve all three AirLock hooks",
           "code": "/hooks",
-          "note": "Until you approve them, nothing is blocked. Codex asks again after every AirLock update. Keep PreToolUse and Stop both enabled: Stop is what seals the receipts."
+          "note": "Until you approve them, nothing is blocked. Codex asks again after every AirLock update. Keep PreToolUse, PostToolUse and Stop enabled: PostToolUse reports tools that ran unchecked, and Stop seals the receipts."
         }
       ]
     },
@@ -51,7 +49,6 @@
       ],
       "scope": "Every project",
       "mcp": "account",
-      "testedOn": "Windows and Ubuntu",
       "ifHookFails": "Blocked on a crash, may go through on a timeout",
       "connectNote": "Blocking works without MCP. On some accounts GitHub turns off third-party MCP servers, and then the AirLock check tool is not available.",
       "steps": [

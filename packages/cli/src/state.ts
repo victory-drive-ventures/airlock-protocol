@@ -3,18 +3,19 @@
 // directory that implements the same handle interface: the record format, the append-only log and the
 // hash chain are the browser ledger's own code (src/lib/ledger.ts), but files are ordinary files that
 // the same OS user can edit. See packages/cli/README.md, "What a receipt proves".
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { SigningIdentity } from '@airlock/tarmac'
+import type { ReceiptContext } from '../../../src/lib/ledger'
 import type { WireReceipt } from '../../../src/wire/index'
 
 /** Tags that only ever restrict. INTERNAL_VERIFIED and PRINCIPAL_SIGNED are never carried or accepted from a caller. */
 export const RESTRICTIVE = ['UNTRUSTED_EXTERNAL', 'MNPI', 'PHI'] as const
 export const restrictive = (tags: readonly string[]): string[] => RESTRICTIVE.filter((t) => tags.includes(t))
 
-const stateDir = (): string => process.env.AIRLOCK_STATE_DIR?.trim() || join(homedir(), '.airlock')
+export const stateDir = (): string => process.env.AIRLOCK_STATE_DIR?.trim() || join(homedir(), '.airlock')
 export const ledgerDir = (): string => join(stateDir(), 'ledger')
 const pendingDir = (): string => join(stateDir(), 'pending')
 const sessionDir = (key: string): string => join(stateDir(), 'sessions', key)
@@ -40,7 +41,7 @@ function ensure(dir: string): string {
   return dir
 }
 
-function writeNew(dir: string, name: string, data: string): void {
+function writeNew(dir: string, name: string, data: string | Uint8Array): void {
   const tmp = join(ensure(dir), `${name}.${randomBytes(6).toString('hex')}.tmp`)
   writeFileSync(tmp, data, { flag: 'wx', mode: 0o600 })
   renameSync(tmp, join(dir, name))
@@ -99,14 +100,83 @@ export const clearTaint = (key: string): void => rmSync(sessionDir(key), { recur
 
 // ---------------------------------------------------------------- receipts waiting to be sealed
 
-export function writePending(receipt: WireReceipt): void {
-  writeNew(pendingDir(), `${String(Date.now()).padStart(15, '0')}-${String(process.hrtime.bigint()).padStart(20, '0')}-${randomBytes(4).toString('hex')}.json`, JSON.stringify(receipt))
+/** The context has a file of its own, so an older AirLock that shares this folder can still seal the receipt. */
+const contextFile = (file: string): string => file.replace(/\.json$/, '.context')
+
+export function writePending(receipt: WireReceipt, context?: ReceiptContext): void {
+  const name = `${String(Date.now()).padStart(15, '0')}-${String(process.hrtime.bigint()).padStart(20, '0')}-${randomBytes(4).toString('hex')}.json`
+  // Context first: a seal that sees the receipt then always finds its context too.
+  if (context) writeNew(pendingDir(), contextFile(name), JSON.stringify(context))
+  writeNew(pendingDir(), name, JSON.stringify(receipt))
 }
-export function readPending(): { file: string; text: string }[] {
+export function readPending(): { file: string; text: string; context?: string }[] {
   const dir = ensure(pendingDir())
-  return readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => ({ file: join(dir, f), text: readFileSync(join(dir, f), 'utf8') }))
+  return readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => {
+    const file = join(dir, f)
+    const context = contextFile(file)
+    return { file, text: readFileSync(file, 'utf8'), ...(existsSync(context) && { context: readFileSync(context, 'utf8') }) }
+  })
 }
-export const dropPending = (file: string): void => rmSync(file, { force: true })
+export function dropPending(file: string): void {
+  rmSync(file, { force: true })
+  rmSync(contextFile(file), { force: true })
+}
+
+// ---------------------------------------------------------------- which calls the gate decided, for `airlock observe`:
+// a small marker file per decision and result, in a folder per day so that old ones go in one step.
+
+const CALL_DAYS = 7
+const callsDir = (): string => join(stateDir(), 'calls')
+const today = (): number => Math.floor(Date.now() / 864e5)
+export const callKey = (id: string): string => createHash('sha256').update(`airlock:call:${id}`).digest('hex')
+type Outcome = NonNullable<ReceiptContext['outcome']>
+export type CallMark = 'allowed' | 'refused' | 'reported' | Outcome['status']
+
+/** False when the mark was there already. Two gates can judge one call, so a refusal never replaces an ALLOW or the reverse. */
+export function markCall(key: string, mark: CallMark, data = ''): boolean {
+  try {
+    writeFileSync(join(ensure(join(callsDir(), String(today()))), `${key}.${mark}`), data, { flag: 'wx', mode: 0o600 })
+    return true
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw e
+  }
+}
+const callDays = (): string[] => (existsSync(callsDir()) ? readdirSync(callsDir()).filter((d) => /^\d+$/.test(d)) : [])
+export function callMarks(key: string): ReadonlySet<CallMark> {
+  const days = callDays()
+  return new Set((['allowed', 'refused', 'reported'] as const).filter((m) => days.some((d) => existsSync(join(callsDir(), d, `${key}.${m}`)))))
+}
+/** What `airlock observe` saw: whether the tool ran or failed, and for how long. */
+export function callOutcome(key: string): Outcome | null {
+  for (const status of ['ran', 'failed', 'finished'] as const)
+    for (const d of callDays()) {
+      const file = join(callsDir(), d, `${key}.${status}`)
+      if (!existsSync(file)) continue
+      const text = readFileSync(file, 'utf8')
+      return { status, ms: /^\d{1,12}$/.test(text) ? Number(text) : null }
+    }
+  return null
+}
+export function dropOldCalls(): void {
+  for (const d of callDays()) if (Number(d) < today() - CALL_DAYS) rmSync(join(callsDir(), d), { recursive: true, force: true })
+}
+
+// ---------------------------------------------------------------- the secret behind action hashes
+
+/** Named by its own hash, so two first calls at once can each make one and both stay usable. */
+export function actionKey(): { kid: string; key: Buffer } {
+  const dir = ensure(join(stateDir(), 'action-keys'))
+  const id = (key: Buffer): string => createHash('sha256').update(key).digest('hex').slice(0, 16)
+  for (const f of readdirSync(dir).sort()) {
+    if (!/^[0-9a-f]{16}\.key$/.test(f)) continue
+    const key = readFileSync(join(dir, f))
+    if (key.length === 32 && `${id(key)}.key` === f) return { kid: id(key), key }
+  }
+  const key = randomBytes(32)
+  writeNew(dir, `${id(key)}.key`, key)
+  return { kid: id(key), key }
+}
 
 // ---------------------------------------------------------------- keys (public halves only)
 
@@ -125,6 +195,26 @@ export function readLines(name: string): string[] {
   const text = readFileSync(file, 'utf8')
   return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter((l) => l.length > 0)
 }
+
+// ---------------------------------------------------------------- where fingerprints are backed up to
+
+export interface Backup {
+  folder: string
+  id: string
+  /** Receipts in the ledger at the last good save, and when that was. */
+  count: number
+  at?: string
+  problem?: string
+}
+export function readBackup(): Backup | undefined {
+  const file = join(stateDir(), 'backup.json')
+  if (!existsSync(file)) return
+  const b = JSON.parse(readFileSync(file, 'utf8')) as Backup
+  if (typeof b?.folder !== 'string' || !/^[0-9a-f]{8}$/.test(b.id) || !Number.isInteger(b.count)) throw new Error('backup.json is damaged; set the backup up again')
+  return b
+}
+export const writeBackup = (b: Backup): void => writeNew(stateDir(), 'backup.json', JSON.stringify(b))
+export const dropBackup = (): void => rmSync(join(stateDir(), 'backup.json'), { force: true })
 
 /** Installs a file-backed `navigator.storage.getDirectory()` so src/lib/ledger.ts runs unchanged in Node. */
 export function installOpfs(): void {

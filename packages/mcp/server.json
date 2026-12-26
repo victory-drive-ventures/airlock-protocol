@@ -3,14 +3,14 @@
   "name": "com.victorydriveventures/airlock",
   "title": "AirLock",
   "description": "Checks AI agent tool calls against a local Rego policy and verifies signed receipts.",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "websiteUrl": "https://victorydriveventures.com/airlock/",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@victorydriveventures/airlock-mcp",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

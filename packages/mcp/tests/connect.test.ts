@@ -72,7 +72,7 @@ describe('connect.mjs', () => {
       const env = { ...process.env, [path]: `${bin}${delimiter}${process.env[path]}`, CODEX_HOME: home }
       const r = spawnSync(process.execPath, [join(share, 'connect.mjs'), 'codex'], { encoding: 'utf8', env })
       expect(r.status).toBe(0)
-      expect(r.stdout).toContain('check that both are enabled')
+      expect(r.stdout).toContain('check that they are enabled')
       if (config !== undefined) expect(readFileSync(join(home, 'config.toml'), 'utf8')).toBe(config)
       return r.stderr
     }
@@ -80,8 +80,22 @@ describe('connect.mjs', () => {
     expect(codex(state('pre_tool_use', true) + state('stop', true) + state('stop', false, 'other@place') + '[plugins."x"]\r\nenabled = false\r\n')).toBe('')
     expect(codex(state('stop', true) + state('pre_tool_use', false))).toContain('switched off in Codex: PreToolUse. AirLock blocks nothing until you enable it')
     expect(codex(state('stop', false) + state('pre_tool_use', true))).toContain('switched off in Codex: Stop. Receipts are not sealed')
+    expect(codex(state('post_tool_use', false) + state('stop', true))).toContain('switched off in Codex: PostToolUse. AirLock cannot report tools that ran unchecked')
     expect(codex(state('stop', false) + state('pre_tool_use', false))).toContain('PreToolUse and Stop. AirLock blocks nothing until you enable them')
   }, 30_000)
+
+  it('says what to do when Codex still has the installed plugin open', () => {
+    // What Codex 0.180.0 prints on Windows while its background process runs.
+    const bin = tempDir()
+    const said = 'Error: failed to detach plugin cache entry: Access is denied. (os error 5)'
+    writeFileSync(join(bin, 'codex.cmd'), `@if "%2"=="add" (echo ${said.replace(/[()]/g, '^$&')} 1>&2 & exit /b 1)\r\n@exit /b 0\r\n`)
+    writeFileSync(join(bin, 'codex'), `#!/bin/sh\n[ "$2" = add ] && { echo "${said}" >&2; exit 1; }\nexit 0\n`, { mode: 0o755 })
+    const path = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+    const r = spawnSync(process.execPath, [join(share, 'connect.mjs'), 'codex'], { encoding: 'utf8', env: { ...process.env, [path]: `${bin}${delimiter}${process.env[path]}`, CODEX_HOME: tempDir() } })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('codex app-server daemon stop')
+    expect(r.stdout).not.toContain('Connected.')
+  })
 
   it('updates its own hooks from before 0.1.4, which did not name the agent', () => {
     for (const [agent, file] of [['devin', '.devin/hooks.v1.json'], ['grok-build', '.grok/hooks/airlock.json']] as const) {

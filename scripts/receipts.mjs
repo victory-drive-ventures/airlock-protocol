@@ -36,8 +36,9 @@ function snapshot(name, extra, since = 0) {
   if (since && ledger && !ledger.split('\n').some((l) => l && recent(l))) return null
   const waiting = list('pending').filter((f) => f.endsWith('.json')).length
   const keys = Object.fromEntries(list('.well-known', 'airlock', 'keys').filter((f) => /^[\w-]{43}\.jwk$/.test(f)).map((f) => [f, read('.well-known', 'airlock', 'keys', f)]))
+  const backup = (() => { try { const { at, problem } = JSON.parse(read('backup.json')); return { at, problem } } catch { return undefined } })()
   // Escaping "<" keeps ledger text from ending the data block, so it can never become markup or script.
-  const data = JSON.stringify({ at: Date.now(), waiting, ledger, seals, keys, ...extra }).replaceAll('<', '\\u003c')
+  const data = JSON.stringify({ at: Date.now(), waiting, ledger, seals, keys, backup, ...extra }).replaceAll('<', '\\u003c')
   const page = readFileSync(new URL('./receipts.html', import.meta.url), 'utf8').split('<!--SNAPSHOT-->')
   if (page.length !== 2) throw new Error('the viewer page is damaged; install AirLock again')
   const dir = join(state, 'view')

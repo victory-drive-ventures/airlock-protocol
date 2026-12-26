@@ -27,7 +27,7 @@ code{font:14px Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
 #status.warn{background:light-dark(#ffd98a,#ffc861);color:#2b1a00}
 #totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
 #totals button{text-align:left;padding:12px 16px;background:var(--panel);height:auto}
-#totals b{display:block;font-size:34px;line-height:1.1}#totals [aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+#swarm,#ran,#gaps,#backup{margin:12px 0 0}#gaps{font-weight:600}#why .one{display:block}#totals b{display:block;font-size:34px;line-height:1.1}#totals [aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
 .ALLOW{color:var(--seal)}.DENY{color:var(--bad)}.CHALLENGE_REQUIRED{color:var(--hold)}
 #why{list-style:none;margin:0;padding:0}#why li{display:grid;grid-template-columns:56px 1fr;gap:4px 12px;padding:12px 0;border-top:1px solid var(--line)}#why b.n{font-size:26px;line-height:1.1}
 #filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}#q{flex:1 1 240px}
@@ -68,6 +68,10 @@ footer{padding:36px 0 48px;font-size:14px}
 <p id="asof" class="soft" hidden></p>
 <div id="status" role="status"><h2></h2><p></p></div>
 <div id="totals" role="group" aria-label="Show by decision"></div>
+<p id="swarm" class="soft" hidden></p>
+<p id="backup" class="soft" hidden></p>
+<p id="ran" class="soft" hidden></p>
+<p id="gaps" class="DENY" role="alert" hidden></p>
 <h2 id="whyh"></h2><ul id="why"></ul>
 <h2>Timeline</h2>
 <div id="filters"><input id="q" type="search" placeholder="Search by agent, tool or action" aria-label="Search by agent, tool or action">
@@ -110,6 +114,7 @@ async function verify(ledger, seals, readKey) {
     let u
     try { u = JSON.parse(line).unmapped } catch { throw new Error(`Receipt ${i + 1} is damaged.`) }
     if (!u || u.seq !== i + 1 || u.prev_hash !== heads[i] || u.entry_hash !== await sha(heads[i] + canonical(u.receipt))) throw new Error(`Receipt ${i + 1} was changed, moved or removed.`)
+    if (u.context !== undefined && u.context?.receipt_sha256 !== await sha(canonical(u.receipt))) throw new Error(`Receipt ${i + 1} has details that belong to another receipt.`)
     heads.push(u.entry_hash)
     logs.push(await sha(logs[i] + line))
   }
@@ -143,6 +148,7 @@ const ACTIONS = {
   'workspace.gws.personal_vault': 'Read a personal workspace', 'travel.booking.kyc_interlock': 'Book travel',
   'insurance.claims.policy_interlock': 'Release insurance information', 'gaming.assets.trade_and_wager': 'Place a wager or trade',
   'commerce.merchant.fashion_drop': 'Buy a product', 'airlock.gate.error': 'Make a request AirLock couldn\'t check',
+  'airlock.receipt.missing': 'Ran without an AirLock check', 'airlock.refusal.ignored': 'Ran after AirLock refused it',
 }
 const LABEL = { ALLOW: 'Allowed', DENY: 'Blocked', CHALLENGE_REQUIRED: 'Needs approval' }
 const AGENTS = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', antigravity: 'Antigravity', devin: 'Devin', 'grok-build': 'Grok Build' }
@@ -151,8 +157,9 @@ const toRow = (line) => {
   const [, kind = '', agent = '', tool = String(r.scenario_id), session = ''] = /^([^:@]+)(?:@([a-z0-9-]+))?:(.*)#([0-9a-f]+)(?:-[^#]*)?$/.exec(r.scenario_id) ?? []
   const unknown = String(r.action).startsWith('mcp.unmapped.')
   const outside = d.status === 'DENY' && r.taint_lineage?.includes('UNTRUSTED_EXTERNAL')
-  const next = d.status === 'CHALLENGE_REQUIRED' ? 'AirLock held this action. If it should happen, a person needs to do it another way.' : d.status !== 'DENY' ? '' : unknown ? 'If you don\'t recognize this tool, leave it blocked. If you trust it, whoever manages AirLock can add a rule for it.' : outside ? 'Nothing, if you didn\'t need this action. To carry on, start a new agent session, which begins without the outside content.' : 'Check the reason above with whoever manages AirLock.'
-  return { e, next, seq: e.unmapped.seq, at: Date.parse(r.issued_at), status: d.status, session, advisory: kind === 'mcp-check', agent: Object.hasOwn(AGENTS, agent) ? AGENTS[agent] : agent,
+  const gap = kind === 'cli-observe'
+  const next = gap ? 'Check what this tool did. Then make sure AirLock\'s hooks are on, and start a new agent session.' : d.status === 'CHALLENGE_REQUIRED' ? 'AirLock held this action. If it should happen, a person needs to do it another way.' : d.status !== 'DENY' ? '' : unknown ? 'If you don\'t recognize this tool, leave it blocked. If you trust it, whoever manages AirLock can add a rule for it.' : outside ? 'Nothing, if you didn\'t need this action. To carry on, start a new agent session, which begins without the outside content.' : 'Check the reason above with whoever manages AirLock.'
+  return { e, next, seq: e.unmapped.seq, who: e.unmapped.context?.agent ?? null, app: e.unmapped.context?.app, seen: Boolean(e.unmapped.context?.call), outcome: e.unmapped.context?.outcome, at: Date.parse(r.issued_at), status: d.status, session, gap, advisory: kind === 'mcp-check', agent: Object.hasOwn(AGENTS, agent) ? AGENTS[agent] : agent,
     tool: r.action === 'airlock.gate.error' ? 'Unknown tool' : tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool,
     what: unknown ? 'Use a tool AirLock has no rule for' : ACTIONS[r.action] ?? String(r.action),
     why: d.status === 'ALLOW' ? 'Within the rules.' : unknown ? 'No rule covers this tool, and unknown tools are blocked.' : outside ? 'The agent had already read outside content, which could carry hidden instructions.' : String(d.reason) }
@@ -160,7 +167,7 @@ const toRow = (line) => {
 const TOOLS = [[/^(bash|powershell|exec|shell|run_command|run_terminal_command|run_program)$/i, 'Command line'], [/^(web_?search|web_?fetch|web_?run|search_web|read_url_content)$/i, 'Web'], [/^(edit|write|multiedit|notebookedit|apply_patch|write_file|edit_file|write_to_file)$/i, 'File change'], [/^(read|grep|glob|ls|read_file|view_file)$/i, 'Files']]
 const toolName = (t) => { const f = TOOLS.find(([re]) => re.test(t)); return f ? `${f[1]} (${t})` : t }
 const MARK = { ALLOW: '\u2713', DENY: '\u2715', CHALLENGE_REQUIRED: '!' }
-const pill = (r) => el('span', { className: `pill ${r.status}` }, Object.assign(el('span', { textContent: MARK[r.status] ?? '?' }), { ariaHidden: 'true' }), (LABEL[r.status] ?? r.status) + (r.advisory ? ' (advisory)' : ''))
+const pill = (r) => r.gap ? el('span', { className: 'pill DENY', textContent: '! Not stopped' }) : el('span', { className: `pill ${r.status}` }, Object.assign(el('span', { textContent: MARK[r.status] ?? '?' }), { ariaHidden: 'true' }), (LABEL[r.status] ?? r.status) + (r.advisory ? ' (advisory)' : ''))
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
 const day = (t) => {
   const d = new Date(t), n = new Date(), y = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1)
@@ -169,6 +176,28 @@ const day = (t) => {
 }
 const time = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
 const many = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`
+
+// Agents that made a checked call. One that made none, or that its app does not identify, can't be counted.
+function swarm(live) {
+  const known = live.filter((r) => typeof r.who === 'string' && r.session)
+  const id = (r) => `${r.session}:${r.who}`, seen = new Set(known.map(id))
+  const helpers = new Set(known.filter((r) => r.who !== 'main').map(id)).size
+  if (!helpers) return ''
+  const stops = known.filter((r) => r.status !== 'ALLOW'), from = new Set(stops.map(id)).size, rest = live.length - known.length
+  return `${many(seen.size, 'agent')} seen, including ${many(helpers, 'helper')}. They made ${many(known.length, 'checked action')}; ${stops.length ? `${stops.length.toLocaleString()} ${stops.length === 1 ? 'was' : 'were'} stopped${stops.length === 1 ? '' : from === 1 ? ', all from one agent' : `, from ${from} agents`}` : 'none were stopped'}.${rest ? ` For ${many(rest, 'other action')}, the agent wasn't reported.` : ''}`
+}
+
+// "Allowed" is AirLock's answer, not proof that the tool ran. Only apps that report back can be summed up here.
+function ran(live) {
+  const known = live.filter((r) => r.status === 'ALLOW' && r.seen)
+  if (!known.length) return ''
+  const n = (s) => known.filter((r) => (r.outcome?.status ?? '') === s).length, [ok, bad, done, none] = [n('ran'), n('failed'), n('finished'), n('')]
+  const parts = [ok && `${ok.toLocaleString()} ran`, bad && `${bad.toLocaleString()} returned an error`, done && `${done.toLocaleString()} finished, and the app didn't say if ${done === 1 ? 'it' : 'any'} failed`, none && `${none.toLocaleString()} had no result, so ${none === 1 ? 'it' : 'they'} may have been declined, stopped partway or still running`].filter(Boolean)
+  const free = live.filter((r) => r.app?.mode === 'bypassPermissions').length
+  return `After AirLock allowed ${many(known.length, 'action')}: ${parts.join('; ')}.${free ? ` The app's own permission questions were off for ${many(free, 'action')}.` : ''}`
+}
+const RESULT = (r) => !r.outcome ? 'None seen. It may have been declined, stopped partway or still running.' : ({ failed: 'Returned an error', finished: 'Finished. The app didn\'t say if it failed' }[r.outcome.status] ?? 'Ran') + (Number.isFinite(r.outcome.ms) ? `, ${(r.outcome.ms / 1000).toLocaleString([], { maximumFractionDigits: 1 })} seconds` : '')
+const MODES = { default: 'Asks when needed', acceptEdits: 'File changes accepted automatically', plan: 'Planning only', bypassPermissions: 'Never asks' }
 
 // ---- Example: made here and signed with a throwaway key, so it goes through the same checks ----
 async function example() {
@@ -203,20 +232,26 @@ function draw() {
   const q = $('q').value.trim().toLowerCase(), days = Number($('when').value), since = days ? Date.now() - days * 864e5 : 0
   const who = $('agent').value
   const base = rows.filter((r) => r.at >= since && (!who || r.agent === who.slice(1)))
-  const live = base.filter((r) => !r.advisory)
+  const live = base.filter((r) => !r.advisory && !r.gap), gaps = base.filter((r) => r.gap)
   const n = (s) => live.filter((r) => r.status === s).length
   $('totals').replaceChildren(...[['', 'Actions checked', live.length], ...Object.keys(LABEL).map((s) => [s, LABEL[s], n(s)])].map(([s, label, count]) => {
     const b = el('button', { type: 'button', onclick: () => { decision = s; limit = PAGE; draw(); $('totals').querySelector('[aria-pressed=true]').focus() } }, el('b', { className: s, textContent: count.toLocaleString() }), label)
     b.setAttribute('aria-pressed', decision === s)
     return b
   }))
+  $('swarm').textContent = swarm(live)
+  $('swarm').hidden = !$('swarm').textContent
+  $('ran').textContent = ran(live)
+  $('ran').hidden = !$('ran').textContent
+  $('gaps').textContent = gaps.length ? `${many(gaps.length, 'tool call')} ran without AirLock's approval. Search for "ran" to see ${gaps.length === 1 ? 'it' : 'them'}.` : ''
+  $('gaps').hidden = !gaps.length
   const stopped = live.length - n('ALLOW')
-  $('whyh').textContent = stopped ? `AirLock stopped ${many(stopped, 'action')}` : 'Nothing needed stopping'
+  $('whyh').textContent = stopped ? `AirLock stopped ${many(stopped, 'action')}` : gaps.length ? 'AirLock stopped nothing it checked' : 'Nothing needed stopping'
   const why = new Map()
   for (const r of live) if (r.status !== 'ALLOW') { const k = r.status + r.what + r.why; why.set(k, { r, n: (why.get(k)?.n ?? 0) + 1 }) }
-  $('why').replaceChildren(...(why.size ? [...why.values()].sort((a, b) => b.n - a.n).map(({ r, n }) => el('li', {}, el('b', { className: `n ${r.status}`, textContent: n }), el('div', {}, el('b', { textContent: r.what }), el('div', { className: 'soft', textContent: r.why })))) : [el('li', {}, '', live.length ? 'Every action shown here was within the rules.' : 'No agent actions match these filters.')]))
-  const show = base.filter((r) => (!decision || (r.status === decision && !r.advisory)) && (!q || `${r.agent} ${toolName(r.tool)} ${r.what} ${LABEL[r.status]}`.toLowerCase().includes(q))).reverse()
-  const extra = base.length - live.length
+  $('why').replaceChildren(...(why.size ? [...why.values()].sort((a, b) => b.n - a.n).map(({ r, n }) => el('li', {}, el('b', { className: `n ${r.status}`, textContent: n }), el('div', {}, el('b', { textContent: r.what }), el('div', { className: 'soft', textContent: r.why })))) : [el('li', { className: 'one' }, live.length ? 'Every action AirLock checked was within the rules.' : 'No agent actions match these filters.')]))
+  const show = base.filter((r) => (!decision || (r.status === decision && !r.advisory && !r.gap)) && (!q || `${r.agent} ${toolName(r.tool)} ${r.what} ${r.gap ? '' : LABEL[r.status]}`.toLowerCase().includes(q))).reverse()
+  const extra = base.length - live.length - gaps.length
   $('count').textContent = `${many(show.length, 'receipt')}${who ? (who === '=' ? ' with no agent recorded' : ` from ${who.slice(1)}`) : ''}, newest first.${extra && !decision ? ` Includes ${many(extra, 'advisory check')}, which can't block anything and aren't in the totals.` : ''}`
   let last = ''
   $('rows').replaceChildren(...show.slice(0, limit).flatMap((r) => {
@@ -233,7 +268,7 @@ function draw() {
 function detail(r) {
   // What the same agent session did just before, so a block makes sense at a glance.
   const story = r.session ? rows.filter((x) => x.session === r.session && x.seq <= r.seq).slice(-5) : [r]
-  const facts = [['Agent', r.agent || 'Not recorded'], ['Why', r.why], ...(r.next ? [['What to do', r.next]] : []), ...(r.advisory ? [['Note', 'Advisory check only. It looked up a decision and couldn\'t block anything.']] : []), ['Receipt', `Number ${r.seq}, ${time(r.at)}`]]
+  const facts = [['Agent', r.agent || 'Not recorded'], ['Made by', r.who === 'main' ? 'The lead agent' : r.who ? `Helper agent ${r.who}` : 'Not reported'], ...(r.seen && (r.status === 'ALLOW' || r.gap) ? [['Result', RESULT(r)]] : []), ...(r.app?.mode ? [['App permissions', Object.hasOwn(MODES, r.app.mode) ? MODES[r.app.mode] : r.app.mode]] : []), ...(r.app?.model ? [['Model', r.app.model]] : []), ['Why', r.why], ...(r.next ? [['What to do', r.next]] : []), ...(r.advisory ? [['Note', 'Advisory check only. It looked up a decision and couldn\'t block anything.']] : []), ['Receipt', `Number ${r.seq}, ${time(r.at)}`]]
   return el('div', { className: 'body' },
     ...(story.length > 1 ? [el('h4', { textContent: 'What happened in this session' }), el('ol', { className: 'steps' }, ...story.map((x) => el('li', {}, el('span', { className: 't', textContent: clock(x.at) }), el('span', { className: 'g', textContent: x.what }), pill(x))))] : []),
     el('dl', {}, ...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })])),
@@ -267,7 +302,7 @@ async function open(files, example = false) {
   $('head').textContent = heads.at(-1) ?? 'Not available, because the record didn\'t pass every check.'
   $('fpform').hidden = $('copy').hidden = !heads.length
   $('sample').hidden = !example
-  $('asof').hidden = true
+  $('asof').hidden = $('backup').hidden = true
   $('start').hidden = true; for (const id of ['report', 'save', 'again']) $(id).hidden = false
   draw()
 }
@@ -295,6 +330,12 @@ if ($('snapshot')) {
     const stopped = s.live && Date.now() - s.at > 45e3
     $('asof').textContent = (stopped ? `Live updates stopped at ${time(s.at)}. Run the command again to restart them.` : s.live ? `Live. Updated ${time(s.at)}. Updates wait while you have a receipt open.` : s.days ? `Daily summary: your last 24 hours, as of ${time(s.at)}. Choose "All dates" to see everything.` : `As of ${time(s.at)}. To see newer receipts, run the command again.`) + (s.waiting ? ` ${many(s.waiting, 'more action')} will appear once the agent finishes its turn.` : '')
     $('asof').hidden = $('report').hidden
+    if (s.backup) {
+      const bad = typeof s.backup.problem === 'string'
+      $('backup').textContent = bad ? `Fingerprint backup: ${s.backup.problem}` : `Fingerprint backup: last saved ${time(s.backup.at)}. Your receipts still contained the one before it.`
+      $('backup').className = bad ? 'DENY' : 'soft'
+      $('backup').hidden = $('report').hidden
+    }
     if (s.days) { $('when').value = String(s.days); draw() }
     if (!s.live) return
     // The command rewrites this file, so reloading it is the update. Keep what the reader had chosen.

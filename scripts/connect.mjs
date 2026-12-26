@@ -76,6 +76,9 @@ function run(command, args, { cwd, replace } = {}) {
     return run(command, args, { cwd })
   }
   if (r.error?.code === 'ETIMEDOUT') stop(`"${line}" did not finish within 60 seconds.`)
+  // Codex keeps running in the background after its window closes, with AirLock's MCP server inside the plugin folder,
+  // and Windows does not replace a folder in use. Stopping it could interrupt someone's work, so that is theirs to do.
+  if (command === 'codex' && /plugin cache/i.test(said) && /denied|os error (5|32)\b/i.test(said)) stop(`Codex is still using the AirLock you have now, so it was not updated.\nClose Codex, run this, and then run connect again:\n  codex app-server daemon stop\nThat also stops any Codex work still running in the background.`)
   stop(/not recognized|not found/i.test(said) && said.length < 400 ? `the "${command}" command was not found. Install it, or open a new terminal, and try again.` : `"${line}" failed.\n${said}`)
 }
 
@@ -158,7 +161,7 @@ function codexHooksOff() {
   const off = new Set()
   let hook
   for (const line of config.split(/\r?\n/)) {
-    if (/^\s*\[/.test(line)) hook = { pre_tool_use: 'PreToolUse', stop: 'Stop' }[line.match(/^\s*\[hooks\.state\."airlock@airlock-local:[^"]*:(pre_tool_use|stop):\d+:\d+"\]/)?.[1]]
+    if (/^\s*\[/.test(line)) hook = { pre_tool_use: 'PreToolUse', post_tool_use: 'PostToolUse', stop: 'Stop' }[line.match(/^\s*\[hooks\.state\."airlock@airlock-local:[^"]*:(pre_tool_use|post_tool_use|stop):\d+:\d+"\]/)?.[1]]
     else if (hook && /^\s*enabled\s*=\s*false\b/.test(line)) off.add(hook)
   }
   return [...off].sort()
@@ -169,12 +172,12 @@ const AGENTS = {
     run('claude', ['plugin', 'marketplace', 'add', here, '--scope', 'local'], { cwd })
     run('claude', ['plugin', 'install', 'airlock@airlock-local', '--scope', 'local'], { cwd })
   } },
-  codex: { folder: 'codex', next: 'Start Codex, type /hooks, approve both AirLock hooks (PreToolUse and Stop), and check that both are enabled. Do this again after every update: until then nothing is blocked.', connect() {
+  codex: { folder: 'codex', next: 'Start Codex, type /hooks, approve all three AirLock hooks (PreToolUse, PostToolUse and Stop), and check that they are enabled. If /hooks lists fewer than three, close Codex and start it again. Do this again after every update: until then nothing is blocked.', connect() {
     run('codex', ['plugin', 'marketplace', 'add', here], { replace: ['plugin', 'marketplace', 'remove', 'airlock-local'] })
     run('codex', ['plugin', 'add', 'airlock@airlock-local'])
   }, warn() {
     const off = codexHooksOff()
-    if (off.length) return `switched off in Codex: ${off.join(' and ')}. ${off.includes('PreToolUse') ? 'AirLock blocks nothing' : 'Receipts are not sealed'} until you enable ${off.length > 1 ? 'them' : 'it'} in /hooks. A hook can be trusted and still be off.`
+    if (off.length) return `switched off in Codex: ${off.join(' and ')}. ${off.includes('PreToolUse') ? 'AirLock blocks nothing' : off.includes('Stop') ? 'Receipts are not sealed' : 'AirLock cannot report tools that ran unchecked'} until you enable ${off.length > 1 ? 'them' : 'it'} in /hooks. A hook can be trusted and still be off.`
   } },
   copilot: { folder: 'copilot', next: 'Start Copilot CLI in any project.', connect() {
     run('copilot', ['plugin', 'marketplace', 'add', here], { replace: ['plugin', 'marketplace', 'remove', 'airlock-local', '--force'] })

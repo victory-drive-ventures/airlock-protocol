@@ -38,6 +38,46 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "{{AIRLOCK_ENTRY}}",
+              "observe",
+              "--hook",
+              "post-tool-use",
+              "--agent",
+              "claude-code"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "{{AIRLOCK_ENTRY}}",
+              "observe",
+              "--hook",
+              "post-tool-use",
+              "--agent",
+              "claude-code"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

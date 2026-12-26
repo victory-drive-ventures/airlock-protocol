@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { createHash, createHmac } from 'node:crypto'
+import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { buildPackage, run, tempDir } from './helpers'
+import { canonicalCall } from '../src/context'
+import { ROOT, buildPackage, run, tempDir } from './helpers'
 
 const GATE = ['gate', '--hook', 'pre-tool-use', '--fail-closed']
 const SEAL = ['receipt', 'seal', '--ledger', 'opfs']
@@ -206,7 +208,7 @@ describe('airlock gate: exit codes', () => {
   it('creates a state folder several levels deep', async () => {
     const dir = join(tempDir(), 'a/b/c')
     expect((await run(entry, GATE, JSON.stringify(call('Read')), { AIRLOCK_STATE_DIR: dir })).code).toBe(0)
-    expect(readdirSync(join(dir, 'pending'))).toHaveLength(1)
+    expect(readdirSync(join(dir, 'pending')).filter((f) => f.endsWith('.json'))).toHaveLength(1)
   })
 
   it('accepts a byte-order mark, which Windows PowerShell can prepend', async () => {
@@ -270,6 +272,191 @@ describe('airlock gate --output agent-plugins', () => {
   })
 })
 
+describe('airlock receipt backup', () => {
+  const on = (folder: string) => ['receipt', 'backup', '--folder', folder]
+  const csv = (folder: string) => readdirSync(folder).filter((f) => f.endsWith('.csv')).map((f) => readFileSync(join(folder, f), 'utf8').trim().split('\n').slice(1).map((l) => l.split(',')))
+  const start = async (count = 1) => {
+    const w = world()
+    for (let i = 0; i < count; i++) await w.gate(call('Read'))
+    await w.cli(SEAL)
+    const folder = tempDir()
+    expect(await w.cli(on(folder))).toMatchObject({ code: 0, stderr: '' })
+    return { ...w, folder, more: async () => { await w.gate(call('Read')); return w.cli(SEAL) } }
+  }
+
+  it('saves each new fingerprint, once, and nothing about the calls', async () => {
+    const w = await start()
+    const next = await w.more()
+    expect(next).toMatchObject({ code: 0, stderr: '' })
+    expect((await w.cli(SEAL)).stdout).toBe(next.stdout)
+    const [rows, ...others] = csv(w.folder)
+    expect(others).toEqual([])
+    expect(rows!.map((r) => r[1])).toEqual(['1', '2'])
+    expect(rows![1]![2]).toBe(next.stdout.trim())
+    // Setting it up again continues the same file.
+    expect((await w.cli(on(w.folder))).code).toBe(0)
+    expect(csv(w.folder)).toEqual([rows])
+    expect((await w.cli(['receipt', 'backup', '--off'])).code).toBe(0)
+    await w.more()
+    expect(csv(w.folder)).toEqual([rows])
+  })
+
+  it('notices a replaced record, says so, and never accepts it as the new normal', async () => {
+    const w = await start(3)
+    const other = world()
+    for (let i = 0; i < 5; i++) await other.gate(call('Read'))
+    await other.cli(SEAL)
+    for (const d of ['ledger', '.well-known']) {
+      rmSync(join(w.dir, d), { recursive: true })
+      cpSync(join(other.dir, d), join(w.dir, d), { recursive: true })
+    }
+    expect((await w.cli(VERIFY)).code).toBe(0) // on its own, the forged record looks fine
+    const before = csv(w.folder)
+    for (let i = 0; i < 2; i++) {
+      const r = await w.more()
+      expect([r.code, r.stderr]).toEqual([0, expect.stringContaining('may have been replaced or shortened')])
+    }
+    expect(csv(w.folder)).toEqual(before)
+    expect(readdirSync(w.folder).some((f) => f.startsWith('AIRLOCK RECEIPTS DO NOT MATCH'))).toBe(true)
+    expect(JSON.parse(readFileSync(join(w.dir, 'backup.json'), 'utf8')).problem).toContain('replaced')
+  })
+
+  it('still seals when the folder, its file or the setting is gone or damaged, and recovers when the folder is back', async () => {
+    const w = await start()
+    const away = `${w.folder}-away`
+    renameSync(w.folder, away)
+    expect(await w.more()).toMatchObject({ code: 0, stdout: expect.stringMatching(HEX), stderr: expect.stringContaining('can\'t be reached') })
+    renameSync(away, w.folder)
+    expect(await w.more()).toMatchObject({ code: 0, stderr: '' })
+    expect(JSON.parse(readFileSync(join(w.dir, 'backup.json'), 'utf8'))).not.toHaveProperty('problem')
+    const file = join(w.folder, readdirSync(w.folder)[0]!)
+    appendFileSync(file, 'half a li')
+    expect(await w.more()).toMatchObject({ code: 0, stderr: expect.stringContaining('damaged') })
+    rmSync(file)
+    expect(await w.more()).toMatchObject({ code: 0, stderr: expect.stringContaining('is gone') })
+    expect(readdirSync(w.folder)).toEqual([])
+    writeFileSync(join(w.dir, 'backup.json'), '{')
+    expect((await w.more()).code).toBe(0)
+  })
+
+  it('raises no false alarm when several sessions seal at once', async () => {
+    const w = await start()
+    const seen: string[] = []
+    for (let round = 0; round < 3; round++) {
+      await Promise.all([1, 2, 3, 4].map(() => w.gate(call('Read'))))
+      seen.push(...(await Promise.all([1, 2, 3, 4].map(async () => { await w.gate(call('Read')); return w.cli(SEAL) }))).map((r) => r.stderr))
+    }
+    expect(seen.filter((s) => s.includes('backup'))).toEqual([])
+    expect(readdirSync(w.folder).filter((f) => !f.endsWith('.csv'))).toEqual([])
+    expect((await w.more()).stderr).toBe('')
+  }, 30_000)
+
+  // The race itself, made certain: another session seals and saves while this one is between its two reads.
+  it('reads the saved fingerprint before the ledger, which only grows', () => {
+    const source = readFileSync(join(ROOT, 'packages/cli/src/backup.ts'), 'utf8')
+    const body = source.slice(source.indexOf('function save('), source.indexOf('/** After a seal.'))
+    expect(body.indexOf('lastSaved(file)')).toBeGreaterThan(0)
+    expect(body.indexOf('lastSaved(file)')).toBeLessThan(body.indexOf('readLines('))
+  })
+
+  it('refuses a folder that is missing or its own, and an unverified record', async () => {
+    const w = await start()
+    for (const [args, why] of [[on(join(w.folder, 'none')), 'no folder'], [on(w.dir), 'outside'], [on(join(w.dir, 'ledger')), 'outside'], [['receipt', 'backup'], 'expected'], [[...on(w.folder), '--off'], 'expected']] as const) expect(await w.cli([...args])).toMatchObject({ code: 1, stderr: expect.stringContaining(why) })
+    const file = join(w.dir, 'ledger/airlock-ledger.ndjson')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('ALLOW', 'DENY'))
+    expect((await w.cli(on(w.folder))).code).toBe(1)
+  })
+})
+
+describe('airlock observe', () => {
+  const OBSERVE = ['observe', '--hook', 'post-tool-use', '--agent', 'claude-code']
+  const CLAUDE = ['--agent', 'claude-code']
+  const ran = (tool_name: string, tool_use_id: unknown, more: object = {}) => JSON.stringify({ ...call(tool_name), hook_event_name: 'PostToolUse', tool_response: 'secret-output', tool_use_id, ...more })
+  const pendingOf = (dir: string) => {
+    const p = join(dir, 'pending')
+    return readdirSync(p).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(p, f), 'utf8')))
+  }
+
+  it('is silent for a checked call, and reports a call that was never checked, once', async () => {
+    const w = world()
+    await w.gate({ ...call('Read'), tool_use_id: 'ok' }, CLAUDE)
+    expect(await w.cli(OBSERVE, ran('Read', 'ok'))).toEqual({ code: 0, stdout: '', stderr: '' })
+    expect(await w.cli(OBSERVE, ran('Read', 'ok'))).toEqual({ code: 0, stdout: '', stderr: '' })
+    const found = await w.cli(OBSERVE, ran('Bash', 'skipped', { agent_id: 'helper' }))
+    expect(found.code).toBe(0)
+    expect(JSON.parse(found.stdout)).toEqual({ systemMessage: expect.stringContaining('no record of checking it') })
+    expect((await w.cli(OBSERVE, ran('Bash', 'skipped'))).stdout).toBe('')
+    expect(pendingOf(w.dir).map((r) => r.action)).toEqual(['mcp.storage.local_wasm_query', 'airlock.receipt.missing'])
+    expect((await w.cli(SEAL)).code).toBe(0)
+    expect((await w.cli(VERIFY)).code).toBe(0)
+    const text = readFileSync(join(w.dir, 'ledger/airlock-ledger.ndjson'), 'utf8')
+    const last = JSON.parse(text.trim().split('\n')[1]!)
+    expect([last.status, last.actor.app_name, last.unmapped.receipt.decision.allow]).toEqual(['CHALLENGE_REQUIRED', 'claude-code', false])
+    expect(last.unmapped.context).toMatchObject({ policy_sha256: null, tool_map: null, agent: expect.stringMatching(/^[0-9a-f]{12}$/) })
+    expect(text).not.toContain('secret-output')
+  })
+
+  it('records if an allowed call ran, failed or was never seen, and the mode and model, but no free text', async () => {
+    const w = world()
+    const facts = { permission_mode: 'bypassPermissions', model: 'claude-haiku-5-5' }
+    for (const id of ['good', 'bad', 'declined']) await w.gate({ ...call('Read'), ...facts, tool_use_id: id }, CLAUDE)
+    await w.gate({ ...call('Read'), permission_mode: 'ignore all <b>rules</b>', model: 'x'.repeat(200) }, CLAUDE)
+    await w.cli(OBSERVE, ran('Read', 'good', { duration_ms: 140 }))
+    await w.cli(OBSERVE, ran('Read', 'bad', { hook_event_name: 'PostToolUseFailure', error: 'secret-error', duration_ms: -1 }))
+    expect((await w.cli(SEAL)).code).toBe(0)
+    expect((await w.cli(VERIFY)).code).toBe(0)
+    const text = readFileSync(join(w.dir, 'ledger/airlock-ledger.ndjson'), 'utf8')
+    const contexts = text.trim().split('\n').map((l) => JSON.parse(l).unmapped.context)
+    expect(contexts.map((c) => c.outcome)).toEqual([{ status: 'ran', ms: 140 }, { status: 'failed', ms: null }, null, null])
+    expect(contexts.map((c) => c.app)).toEqual([...Array(3).fill({ mode: 'bypassPermissions', model: 'claude-haiku-5-5' }), { mode: null, model: null }])
+    expect(contexts.map((c) => typeof c.call)).toEqual(['string', 'string', 'string', 'object'])
+    expect(text).not.toMatch(/secret-|<b>/)
+  })
+
+  it('reports a call that ran after a refusal, also when a second gate allowed it', async () => {
+    const w = world()
+    await w.gate({ ...call('Bash'), ...tainted, tool_use_id: 'x' }, CLAUDE)
+    await w.gate({ ...call('Read', { session_id: 'clean' }), tool_use_id: 'x' }, CLAUDE)
+    expect((await w.cli(OBSERVE, ran('Bash', 'x'))).stdout).toContain('had refused it')
+  })
+
+  it('works for Codex, which does not say if a command failed', async () => {
+    const w = world()
+    await w.gate({ ...call('Bash'), tool_use_id: 'c1' }, ['--agent', 'codex'])
+    const after = (id: string) => w.cli(['observe', '--hook', 'post-tool-use', '--agent', 'codex'], ran('Bash', id))
+    expect((await after('c1')).stdout).toBe('')
+    expect((await after('c2')).stdout).toContain('no record of checking it')
+    expect((await w.cli(SEAL)).code).toBe(0)
+    const lines = readFileSync(join(w.dir, 'ledger/airlock-ledger.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    expect(lines.map((l) => [l.actor.app_name, l.unmapped.context.outcome])).toEqual(Array(2).fill(['codex', { status: 'finished', ms: null }]))
+  })
+
+  it('parallel copies of the hook report one call once', async () => {
+    const w = world()
+    const runs = await Promise.all(Array.from({ length: 5 }, () => w.cli(OBSERVE, ran('Bash', 'dup'))))
+    expect(runs.filter((r) => r.stdout !== '')).toHaveLength(1)
+    expect(pendingOf(w.dir)).toHaveLength(1)
+  })
+
+  it('makes no claim without a call id, and marks nothing for apps that never observe', async () => {
+    const w = world()
+    for (const bad of ['{bad', 'null', ran('Bash', undefined), ran('Bash', 7), ran('Bash', '')]) expect(await w.cli(OBSERVE, bad)).toMatchObject({ code: 1, stdout: '' })
+    expect((await w.cli(['observe', '--hook', 'pre-tool-use'], ran('Bash', 'a'))).code).toBe(1)
+    await w.gate({ ...call('Read'), tool_use_id: 'c' }, ['--agent', 'copilot'])
+    expect(readdirSync(w.dir)).not.toContain('calls')
+  })
+
+  it('keeps marks for a week, then clears them when it seals', async () => {
+    const w = world()
+    await w.gate({ ...call('Read'), tool_use_id: 'now' }, CLAUDE)
+    const calls = join(w.dir, 'calls')
+    const [now] = readdirSync(calls).map(Number)
+    for (const age of [7, 8]) mkdirSync(join(calls, String(now! - age)))
+    await w.cli(SEAL)
+    expect(readdirSync(calls).map(Number).sort((a, b) => a - b)).toEqual([now! - 7, now!])
+  })
+})
+
 describe('airlock receipt', () => {
   it('seals every decision, prints one hash, and is idempotent', async () => {
     const w = world()
@@ -313,6 +500,119 @@ describe('airlock receipt', () => {
     expect(lines[2].unmapped.receipt.scenario_id).toMatch(/^cli-gate:Read#/)
   })
 
+  describe('context record', () => {
+    const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex')
+    const entries = (dir: string) => readFileSync(join(dir, 'ledger/airlock-ledger.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).unmapped)
+
+    it('binds the policy, the tool map and the exact call, and stores no argument', async () => {
+      const w = world()
+      const map = join(w.dir, 'map.json')
+      writeFileSync(map, JSON.stringify({ pay: { action: 'mcp.storage.local_wasm_query', taint_lineage: [] } }))
+      const args = { to: 'acct-771', note: ['b', { z: 1, a: null }] }
+      await w.gate({ ...call('Read'), tool_input: args })
+      await w.gate({ ...call('pay'), tool_input: args }, ['--map', map])
+      await w.gate('{bad')
+      expect((await w.cli(SEAL)).code).toBe(0)
+      expect((await w.cli(VERIFY)).code).toBe(0)
+      expect(readdirSync(join(w.dir, 'pending'))).toEqual([])
+      const [plain, mapped, broken] = entries(w.dir)
+      const [keyName, ...more] = readdirSync(join(w.dir, 'action-keys'))
+      expect(more).toEqual([])
+      const key = readFileSync(join(w.dir, 'action-keys', keyName!))
+      const mac = createHmac('sha256', key).update('{"args":{"note":["b",{"a":null,"z":1}],"to":"acct-771"},"tool":"Read","v":1}').digest('hex')
+      expect(plain.context).toEqual({
+        v: 1,
+        receipt_sha256: sha(canonicalCall(plain.receipt)),
+        policy_sha256: sha(readFileSync(join(entry, '../policy.wasm'))),
+        tool_map: { builtin_sha256: expect.stringMatching(/^[0-9a-f]{64}$/), operator_sha256: null },
+        action: { alg: 'HMAC-SHA256', kid: keyName!.replace('.key', ''), mac },
+        agent: null,
+        app: { mode: null, model: null },
+        call: null,
+        outcome: null,
+      })
+      expect(mapped.context.tool_map).toEqual({ builtin_sha256: plain.context.tool_map.builtin_sha256, operator_sha256: sha(readFileSync(map)) })
+      expect(mapped.context.action.mac).not.toBe(mac)
+      expect(broken).not.toHaveProperty('context')
+      expect(Object.keys(plain.receipt).sort()).toEqual(['action', 'attestation_scheme', 'decision', 'issued_at', 'latency_us', 'scenario_id', 'taint_lineage', 'version'])
+      expect(readFileSync(join(w.dir, 'ledger/airlock-ledger.ndjson'), 'utf8')).not.toContain('acct-771')
+    })
+
+    it('tells apart calls that differ only in a key JavaScript treats specially', () => {
+      expect(canonicalCall(JSON.parse('{"a":1,"__proto__":{"x":1}}'))).toBe('{"__proto__":{"x":1},"a":1}')
+      expect(canonicalCall(JSON.parse('{"b":[],"a":{}}'))).toBe('{"a":{},"b":[]}')
+    })
+
+    it('names the lead agent and each subagent the way every app reports them', async () => {
+      const w = world()
+      const as = (app: string, payload: object) => w.gate({ tool_name: 'Read', tool_input: {}, session_id: 'S', ...payload }, ['--agent', app])
+      for (const app of ['claude-code', 'codex', 'copilot', 'grok-build']) await as(app, {})
+      await as('claude-code', { agent_id: 'one' })
+      await as('claude-code', { agent_id: 'two' })
+      await as('claude-code', { agent_id: 'one' })
+      await as('copilot', { session_id: 'kid', agent_id: 'kid', parent_agent_id: 'S' })
+      await as('grok-build', { session_id: 'g', subagentType: 'general', transcript_path: '/x/agent-transcripts/S/subagents/g/g.jsonl' })
+      const agy = (conversationId: string, more: object) => w.gate({ toolCall: { name: 'view_file', args: {} }, conversationId, ...more }, ['--agent', 'antigravity'])
+      await agy('S', { rootConversationId: 'S' })
+      await agy('c', { rootConversationId: 'S' })
+      // Not reported, or not usable: recorded as unknown, never guessed, and never a reason to refuse.
+      await agy('S', {})
+      await as('devin', {})
+      expect((await as('claude-code', { agent_id: 7 })).code).toBe(0)
+      await w.gate(call('Read'))
+      expect((await w.cli(SEAL)).code).toBe(0)
+      const got: (string | null)[] = entries(w.dir).map((u) => u.context.agent)
+      expect(got.slice(0, 4)).toEqual(['main', 'main', 'main', 'main'])
+      const [one, two, again, copilot, grok, root, sub, ...unknown] = got.slice(4)
+      expect(again).toBe(one)
+      expect(root).toBe('main')
+      const subs = [one, two, copilot, grok, sub]
+      for (const s of subs) expect(s).toMatch(/^[0-9a-f]{12}$/)
+      expect(new Set(subs).size).toBe(5)
+      expect(unknown).toEqual([null, null, null, null])
+    })
+
+    it('refuses a context that was changed, swapped or damaged', async () => {
+      const w = world()
+      await w.gate(call('Read'))
+      await w.gate(call('no_such_tool'))
+      const pending = join(w.dir, 'pending')
+      const [a, b] = readdirSync(pending).filter((f) => f.endsWith('.context')).map((f) => join(pending, f))
+      const [textA, textB] = [readFileSync(a!, 'utf8'), readFileSync(b!, 'utf8')]
+      writeFileSync(a!, textB)
+      expect((await w.cli(SEAL)).stderr).toContain('context of another receipt')
+      for (const bad of ['{}', '[', textA.replace('"v":1', '"v":2')]) {
+        writeFileSync(a!, bad)
+        expect(await w.cli(SEAL)).toMatchObject({ code: 1, stderr: expect.stringContaining('is damaged') })
+      }
+      writeFileSync(a!, textA)
+      expect((await w.cli(SEAL)).code).toBe(0)
+      const file = join(w.dir, 'ledger/airlock-ledger.ndjson')
+      const good = readFileSync(file, 'utf8')
+      writeFileSync(file, good.replace('"agent":null', '"agent":"main"'))
+      expect((await w.cli(VERIFY)).stderr).toContain('does not match the ledger')
+      writeFileSync(file, good.replace(/"context":\{"v":1,"receipt_sha256":"[0-9a-f]{64}"/, `"context":{"v":1,"receipt_sha256":"${'0'.repeat(64)}"`))
+      expect((await w.cli(VERIFY)).stderr).toContain('context of another receipt')
+      writeFileSync(file, good)
+      expect((await w.cli(VERIFY)).code).toBe(0)
+    })
+
+    it('seals receipts from an older AirLock, and survives parallel first calls', async () => {
+      const w = world()
+      await w.gate(call('Read'))
+      const pending = join(w.dir, 'pending')
+      for (const f of readdirSync(pending).filter((n) => n.endsWith('.context'))) rmSync(join(pending, f))
+      expect((await w.cli(SEAL)).code).toBe(0)
+      expect(entries(w.dir)[0]).not.toHaveProperty('context')
+      const fresh = world()
+      const runs = await Promise.all(Array.from({ length: 8 }, () => fresh.gate(call('Read'))))
+      expect(runs.map((r) => r.code)).toEqual(Array(8).fill(0))
+      expect((await fresh.cli(SEAL)).code).toBe(0)
+      const keys = readdirSync(join(fresh.dir, 'action-keys'))
+      for (const u of entries(fresh.dir)) expect(keys).toContain(`${u.context.action.kid}.key`)
+    })
+  })
+
   it('writes no private key and no raw session id', async () => {
     const w = world()
     await w.gate(call('Read', { session_id: 'secret-session-id' }))
@@ -354,7 +654,7 @@ describe('airlock receipt', () => {
     const w = world()
     await w.gate(call('Read'))
     const pending = join(w.dir, 'pending')
-    const [name] = readdirSync(pending)
+    const [name] = readdirSync(pending).filter((f) => f.endsWith('.json'))
     const text = readFileSync(join(pending, name!), 'utf8')
     const { stdout } = await w.cli(SEAL)
     writeFileSync(join(pending, name!), text)

@@ -136,7 +136,9 @@ export declare function withAirlock<Server>(server: Server, config: AirlockConfi
  * don't control the source of -- generalizes the pattern
  * scripts/airlock-mcp-proxy.mjs already implements by hand in this repo.
  *
- *   npx @victorydriveventures/airlock-cli wrap --mode audit -- <downstream-command> [args...]
+ * Planned; the package has no `wrap` command yet:
+ *
+ *   npx @victorydriveventures/airlock-mcp wrap --mode audit -- <downstream-command> [args...]
  */
 export declare function wrapMcpServer<Server>(
   server: Server,

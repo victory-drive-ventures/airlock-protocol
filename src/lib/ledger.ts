@@ -42,7 +42,33 @@ export interface LedgerEntry {
     prev_hash: string
     entry_hash: string
     receipt: ContestabilityReceipt
+    /** Written by the local gate. A seal's `log` hash covers it; `entry_hash` covers only the receipt. */
+    context?: ReceiptContext
   }
+}
+
+/** What a v1 receipt has no field for. See packages/cli/README.md, "The context record". */
+export interface ReceiptContext {
+  v: 1
+  /** SHA-256 of the canonical receipt this record belongs to. */
+  receipt_sha256: string
+  /** SHA-256 of the compiled policy file that decided, or null for what `airlock observe` found: no policy decided that. */
+  policy_sha256: string | null
+  /** The built-in tool classification, and the operator's map file, or null when there is none. */
+  tool_map: { builtin_sha256: string; operator_sha256: string | null } | null
+  /** Keyed, because a plain hash of a short argument can be guessed. The key never leaves the state folder. */
+  action: { alg: 'HMAC-SHA256'; kid: string; mac: string }
+  /** `main`, a short hash naming one subagent of the session, or null when the app does not say. */
+  agent: string | null
+  /** What the app said about itself, as it said it: its permission mode and model. */
+  app: { mode: string | null; model: string | null }
+  /** SHA-256 naming the app's own id for this call; only where `airlock observe` also runs. */
+  call: string | null
+  /**
+   * What happened next, as known when sealed. `finished`: it ended, and the app does not say if it failed.
+   * Null: no result was seen, so it may have been declined, stopped partway or still running.
+   */
+  outcome: { status: 'ran' | 'failed' | 'finished'; ms: number | null } | null
 }
 
 const SEVERITY_ID: Record<BlastRadius, number> = {
@@ -106,14 +132,14 @@ export async function getLedgerHead(): Promise<{ head: string; seq: number }> {
 let appendQueue: Promise<unknown> = Promise.resolve()
 
 /** Appends one decision receipt to the hash-chained OPFS ledger. Never mutates or removes prior lines -- only ever extends the file. Safe to call concurrently. */
-export function appendToLedger(receipt: ContestabilityReceipt, actor = 'airlock-browser-session', app?: string): Promise<{ head: string; seq: number }> {
-  const next = appendQueue.then(() => appendNow(receipt, actor, app))
+export function appendToLedger(receipt: ContestabilityReceipt, actor = 'airlock-browser-session', app?: string, context?: ReceiptContext): Promise<{ head: string; seq: number }> {
+  const next = appendQueue.then(() => appendNow(receipt, actor, app, context))
   // Keep the queue alive past a failed append; the caller still sees the rejection.
   appendQueue = next.catch(() => undefined)
   return next
 }
 
-async function appendNow(receipt: ContestabilityReceipt, actor: string, app?: string): Promise<{ head: string; seq: number }> {
+async function appendNow(receipt: ContestabilityReceipt, actor: string, app?: string, context?: ReceiptContext): Promise<{ head: string; seq: number }> {
   const lines = await readLedgerLines()
   const prevHash = lastEntryHash(lines)
   const seq = lines.length + 1
@@ -141,7 +167,7 @@ async function appendNow(receipt: ContestabilityReceipt, actor: string, app?: st
     actor: { user: { name: actor }, ...(app && { app_name: app }) },
     user: { name: actor },
     privileges: [receipt.action],
-    unmapped: { seq, prev_hash: prevHash, entry_hash: entryHash, receipt },
+    unmapped: { seq, prev_hash: prevHash, entry_hash: entryHash, receipt, ...(context && { context }) },
   }
 
   await (await ledgerLog()).append(JSON.stringify(entry))

@@ -69,19 +69,22 @@ After moving the folder, build again or run `connect.mjs` again.
 | Devin CLI 3000.18.2 | Live session with a real model, project files | Blocks, MCP answers, receipts sealed. **Plugin install not tested** |
 | Grok Build CLI 2.0.25 | Live sessions with a real model, folder trusted with `--trust` | Blocks (also after a web search, after a subagent's web read, and when the hook is broken), MCP answers, receipts sealed |
 
-On Linux (2026-12-23, Ubuntu 26.04 in WSL2, Node 24.19), Claude Code 2.1.357, Codex 0.180.0 and GitHub Copilot CLI
-1.0.129 were run with a stand-in model, not a live one: each ran a first command, refused the command after a web read,
-and sealed a ledger that verifies. All three also passed a signed-in check with a real model on the published 0.1.6. Antigravity 1.6.3 was checked by calling its installed
-hook, not in a session. Devin and Grok Build have not been run on Linux.
+On Linux (2026-12-24, Ubuntu 26.04 in WSL2, Node 24.19), all six passed live sessions with a real model on the AirLock 0.1.9
+build: a first command ran, the command after a web read was refused, and a command was refused when the hook could not
+find `node`. Versions: Claude Code 2.1.357, Codex 0.180.0, GitHub Copilot CLI 1.0.129, Antigravity 1.6.3, Devin 3000.18.2 and
+Grok Build 1.0.116. Grok Build had no web search tool there, so it read a web page instead. Devin ran with
+`--respect-workspace-trust false` in a throwaway folder; start it once in your own project to trust it.
+
+For 0.1.10 (2026-12-24, Codex 0.180.0, Windows 11 and Ubuntu 26.04), an update from 0.1.9 was run in interactive Codex with a
+stand-in model: all three hooks approved on its own screens, a first command ran, the command after outside content was refused,
+and the receipts verified. On Ubuntu a real model also ran subagents and a web search with the same hooks.
 
 On macOS (2026-12-23, AirLock 0.1.5, GitHub-hosted Macs), the same three CLIs passed the same test with a stand-in model on
 macOS 15 with Apple silicon. On macOS 26 with Intel, Claude Code and Codex passed, and Copilot CLI 1.0.129 did not start:
 that is a fault in Copilot CLI (github/copilot-cli#5782). The other three have not been run on macOS.
 
-A hook that cannot find `node` must block. Checked on 2026-12-23 in live sessions: Claude Code 2.1.357 and Codex
-0.180.0 on Linux, Devin 3000.18.2 and Antigravity 1.6.3 on Windows. Copilot CLI 1.0.129 blocks on both
-since its hooks moved from the Agent Plugins format to Copilot's own; up to AirLock 0.1.6 it logged `spawn node ENOENT`
-and ran the command.
+A hook that cannot find `node` must block. All six do, checked in live sessions on Windows and Ubuntu. Up to AirLock 0.1.6,
+Copilot CLI logged `spawn node ENOENT` and ran the command; its hooks have used Copilot's own format since.
 
 In WSL, install Node.js inside Linux: `which node` must not start with `/mnt/`.
 
@@ -179,6 +182,5 @@ listens on 127.0.0.1 only and answers requests without the token with a 401 chal
 
 ## npm
 
-`@victorydriveventures/airlock-mcp` is the package that `connect` runs from. `@victorydriveventures/airlock-cli` is not
-published: the first package has the same commands. Every release waits for `Daybreak — Morning Human Release Gate` (`gate: daybreak`): `npm publish`
+`@victorydriveventures/airlock-mcp` is the only package. `connect` runs from it, and it has every `airlock` command. Every release waits for `Daybreak — Morning Human Release Gate` (`gate: daybreak`): `npm publish`
 refuses unless a person sets the release phrase for that exact version.

@@ -101,6 +101,8 @@ test('cloud is opt-in: closed at first, below the steps for this device, and the
 test('docs: the contents, a shared link and the guide all lead to the right section', async ({ page }) => {
   await page.goto('/?view=docs')
   const contents = page.getByRole('navigation', { name: 'Docs contents' })
+  // allInnerTexts does not wait: before the page has rendered it returns nothing, and no link would be tested.
+  await expect(contents.getByRole('button').first()).toBeVisible()
   for (const name of await contents.getByRole('button').allInnerTexts()) {
     await contents.getByRole('button', { name, exact: true }).click()
     const title = page.getByRole('heading', { level: 3, name, exact: true })

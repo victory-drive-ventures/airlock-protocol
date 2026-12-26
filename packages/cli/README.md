@@ -1,4 +1,7 @@
-# @victorydriveventures/airlock-cli
+# The airlock commands
+
+These ship in [`@victorydriveventures/airlock-mcp`](../mcp). Run them with `npx @victorydriveventures/airlock-mcp <command>`,
+for example `npx @victorydriveventures/airlock-mcp receipt verify --ledger opfs`. Below, `airlock` stands for that.
 
 Fail-closed policy gate and receipt sealing for AI agent tool calls. Local only: no network, no model.
 
@@ -6,8 +9,12 @@ Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydrivev
 
 ```sh
 airlock gate --hook pre-tool-use --fail-closed    # hook payload on stdin
+airlock observe --hook post-tool-use              # after a tool: was it checked?
 airlock receipt seal --ledger opfs                # prints the ledger hash
 airlock receipt verify --ledger opfs
+airlock receipt backup (--folder <path> | --off)
+airlock commit sign --base <branch>               # a signed summary for one Git commit
+airlock commit verify --base <rev> --allowed-signers <file>
 airlock session reset (--session <id> | --stateless)
 ```
 
@@ -29,9 +36,52 @@ Copilot shows the agent no other text.
 `--agent <name>` puts the agent's name in the receipt: `cli-gate@codex:...` in `scenario_id`, and `actor.app_name` in
 the ledger's OCSF envelope. The plugins set it. It says which agent's hook ran the gate; nothing proves it.
 
+### The context record
+
+Receipt v1 has no room for these facts, so the gate writes them beside it. In the ledger they are `unmapped.context`:
+
+| Field | What it is |
+|---|---|
+| `receipt_sha256` | SHA-256 of the canonical receipt it belongs to |
+| `policy_sha256` | SHA-256 of the policy file that decided, or `null` when none did |
+| `tool_map` | `builtin_sha256` for AirLock's own tool classification, `operator_sha256` for the bytes of your `--map` file, or `null` without one |
+| `action` | HMAC-SHA256 of the exact call: the RFC 8785 form of `{"args":...,"tool":...,"v":1}`. `kid` names the key |
+| `agent` | `main` for the lead agent, a short hash for each subagent, or `null` when the app does not say |
+| `app` | The `mode` (permission mode) and `model` the app reported, or `null` |
+| `call` | A hash of the app's own id for the call, where `observe` also runs; otherwise `null` |
+| `outcome` | `ran` or `failed`, with milliseconds, as known when sealed. `finished` from Codex, which does not say if a command failed. `null` when no result was seen |
+
+An ALLOW is AirLock's answer, not proof that the tool ran: the person may still decline it in the app. With no `outcome`, it was declined, stopped partway or still running.
+It never holds what a tool returned.
+
+The arguments themselves are not stored. The key is `action-keys/<kid>.key` in `AIRLOCK_STATE_DIR`. Keep it private: with it,
+short arguments can be guessed. To prove what a call was, show the call and the key to someone you trust.
+
+`agent`, `app` and `outcome` are what the app reported; nothing proves them. Claude Code, Codex, Copilot, Grok Build and Antigravity mark their
+subagents. For Devin it is `null` unless its payload has an `agent_id`. Only agents that made a checked call appear, so a count
+is "agents seen", not "agents started". A failed check (`airlock.gate.error`) and receipts from older versions have no context record.
+
 `requestState` is treated as opaque and attacker-controlled: it is never parsed or stored. A caller can add
 restrictive taint labels in `_meta.airlock.taint_lineage`. It cannot claim `INTERNAL_VERIFIED`,
 `PRINCIPAL_SIGNED` or an attestation.
+
+## `observe`
+
+Runs after a tool, with the app's post-tool payload on stdin. It notes whether the tool ran or failed, for the receipt's `outcome`,
+and compares its `tool_use_id` with the calls the gate decided.
+The Claude Code and Codex plugins set it up. It adds a receipt when a tool ran but should not have:
+
+| `action` | Meaning |
+|---|---|
+| `airlock.receipt.missing` | The gate has no record of the call |
+| `airlock.refusal.ignored` | The gate refused the call, and it ran anyway |
+
+These receipts have the status `CHALLENGE_REQUIRED`, because a person should look; nothing was blocked. Their context record
+has no policy or tool map, because no policy decided. The app also shows a warning. Exit 0 means it looked, 1 that it could not.
+
+It finds a gate that was skipped, not a computer where every AirLock hook is off: then nothing runs to notice. An ALLOW with
+no later event proves nothing either, because the person may have declined the call. AirLock keeps small marker files for each
+call for 7 days, so a call that takes longer is reported as missing. So is a call that was running during an AirLock update.
 
 ## `receipt seal`
 
@@ -43,6 +93,24 @@ head hash. Exit 1 means nothing was sealed, for example because the ledger was c
 - Node has no Origin Private File System. `--ledger opfs` uses the browser ledger's code and record format
   over ordinary files in `AIRLOCK_STATE_DIR`.
 - Each seal uses a new non-extractable key that ends with the process. Only the public key is kept.
-- Changing a sealed entry breaks verification. Someone who controls the same OS account can still delete
+- Changing a sealed entry, or its context record, breaks verification. Someone who controls the same OS account can still delete
   waiting receipts, or replace the whole folder, ledger and keys together. To detect that, keep the printed
-  hash somewhere that account cannot write.
+  hash somewhere that account cannot write, or let `receipt backup` do it.
+
+## `receipt backup`
+
+`--folder <path>` saves the ledger's fingerprint in that folder after every seal: one line with the time, the number of
+receipts and the hash, and nothing about what your agents did. Before each save it checks that the ledger still contains
+the last saved fingerprint. If not, it saves nothing more, writes a notice in the folder, and the receipts page shows it.
+After you have looked, running the command again starts a new file and keeps the old one.
+
+A problem with the folder never stops a seal. AirLock sends nothing: if the folder is synced, your sync app does that.
+
+**The folder decides what this is worth.** Someone who controls your account can edit a plain local folder too, or switch the
+backup off. Use one that keeps old versions or that someone else controls, and look now and then that new lines still arrive.
+
+## `commit`
+
+`commit sign` signs a short summary of your receipts for one Git commit, with your own SSH key. `commit verify` checks it, for
+example in CI. Both, the GitHub workflow and what the summary cannot prove are described in the
+[airlock-mcp README](../mcp/README.md#check-the-record-before-a-merge).

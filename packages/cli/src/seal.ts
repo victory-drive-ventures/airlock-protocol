@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// `airlock receipt seal` and `airlock receipt verify`.
+// `airlock receipt seal`, `airlock receipt verify` and `airlock receipt backup`.
 import { canonicalStringify, createSigningIdentity, jwkThumbprint, openAppendLog, sha256Hex, signText, verifyText } from '@airlock/tarmac'
 import type { ContestabilityReceipt } from '../../../src/lib/airlock'
-import { appendToLedger, type LedgerEntry } from '../../../src/lib/ledger'
+import { appendToLedger, type LedgerEntry, type ReceiptContext } from '../../../src/lib/ledger'
+import { backupAfterSeal, setUpBackup } from './backup'
+import { parseContext } from './context'
 import { err, GateError, option, out, rejectUnknown } from './io'
-import { dropPending, installOpfs, publishKey, readKey, readLines, readPending, withLock } from './state'
+import { callOutcome, dropOldCalls, dropPending, installOpfs, publishKey, readKey, readLines, readPending, withLock } from './state'
 
 const LEDGER = 'airlock-ledger.ndjson'
 const SEALS = 'airlock-seals.ndjson'
@@ -48,7 +50,9 @@ export async function verifyLedger(): Promise<LedgerState> {
     if (!u || u.seq !== i + 1 || u.prev_hash !== heads[i] || u.entry_hash !== (await sha256Hex(heads[i] + canonical))) throw new Error(`${at} breaks the hash chain`)
     heads.push(u.entry_hash)
     logs.push(await sha256Hex(logs[i] + line))
-    rids.add(await sha256Hex(canonical))
+    const rid = await sha256Hex(canonical)
+    if (u.context !== undefined && u.context?.receipt_sha256 !== rid) throw new Error(`${at} has the context of another receipt`)
+    rids.add(rid)
   }
   let lastSeal = GENESIS
   let sealed = 0
@@ -82,17 +86,25 @@ function parseReceipt(file: string, text: string): ContestabilityReceipt {
   throw new Error(`pending receipt ${file} is damaged`)
 }
 
+function readContext(file: string, text: string): ReceiptContext {
+  const context = parseContext(text)
+  if (!context) throw new Error(`the context of pending receipt ${file} is damaged`)
+  return context
+}
+
 export function seal(): Promise<LedgerState> {
   return withLock(async () => {
     const before = await verifyLedger()
     installOpfs()
     let { count, head } = before
     const pending = readPending()
-    const receipts = pending.map((p) => parseReceipt(p.file, p.text))
-    for (const receipt of receipts) {
+    const parsed = pending.map((p) => ({ receipt: parseReceipt(p.file, p.text), context: p.context === undefined ? undefined : readContext(p.file, p.context) }))
+    for (const { receipt, context } of parsed) {
+      const rid = await sha256Hex(canonicalStringify(receipt))
+      if (context && context.receipt_sha256 !== rid) throw new Error('a pending receipt has the context of another receipt')
       // Already appended by a run that stopped before it could clear the pending file.
-      if (before.rids.has(await sha256Hex(canonicalStringify(receipt)))) continue
-      ;({ seq: count, head } = await appendToLedger(receipt, 'airlock-cli', /^cli-gate@([a-z0-9-]+):/.exec(receipt.scenario_id)?.[1]))
+      if (before.rids.has(rid)) continue
+      ;({ seq: count, head } = await appendToLedger(receipt, 'airlock-mcp', /^cli-(?:gate|observe)@([a-z0-9-]+):/.exec(receipt.scenario_id)?.[1], context?.call ? { ...context, outcome: callOutcome(context.call) } : context))
     }
     if (count > before.sealed) {
       let { log: digest } = before
@@ -105,6 +117,7 @@ export function seal(): Promise<LedgerState> {
       await log.close()
     }
     for (const p of pending) dropPending(p.file)
+    dropOldCalls()
     return { ...before, count, head, sealed: count }
   })
 }
@@ -113,11 +126,19 @@ export function seal(): Promise<LedgerState> {
 export async function runReceipt(args: readonly string[]): Promise<number> {
   try {
     const [verb, ...rest] = args
+    if (verb === 'backup') {
+      if (!rest.includes('--off')) {
+        const s = await verifyLedger()
+        if (s.sealed !== s.count) throw new Error('some receipts are not sealed yet; run "airlock receipt seal --ledger opfs" first')
+      }
+      return setUpBackup(rest)
+    }
     rejectUnknown(rest, ['--ledger', '--output'], [])
     if ((verb !== 'seal' && verb !== 'verify') || option(rest, '--ledger') !== 'opfs') throw new GateError('usage', 'expected: airlock receipt <seal|verify> --ledger opfs')
     const output = option(rest, '--output')
     if (output !== undefined && output !== 'agent-plugins' && output !== 'exit-code') throw new GateError('usage', '--output must be exit-code or agent-plugins')
     const s = verb === 'seal' ? await seal() : await verifyLedger()
+    if (verb === 'seal') backupAfterSeal()
     if (s.count === 0) {
       err('airlock: no receipts yet\n')
       return 0

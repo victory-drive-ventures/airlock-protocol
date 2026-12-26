@@ -91,7 +91,7 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
           </div>
           <dl className="flex flex-col gap-4 rounded-[10px] bg-haze p-6 text-[15px] leading-snug text-navy">
             <Fact label="Covers" value={agent.scope} />
-            <Fact label="Blocks unsafe calls" value={`Tested on ${agent.testedOn ?? 'Windows'} with a real model`} />
+            <Fact label="Blocks unsafe calls" value={`Tested on ${agent.testedOn ?? 'Windows and Ubuntu'} with a real model`} />
             <Fact label="Check tool (MCP)" value={agent.mcp === 'tested' ? 'Tested on Windows with a real model' : 'Depends on your GitHub account'} />
             <Fact label="If the hook itself fails" value={agent.ifHookFails} />
           </dl>

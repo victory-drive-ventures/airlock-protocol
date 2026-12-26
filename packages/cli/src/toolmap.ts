@@ -5,6 +5,8 @@
 import { readFileSync } from 'node:fs'
 import { validateToolMap, type ProxyToolMap } from '../../../src/lib/mcpImport'
 import type { PolicyInput } from '../../../spec/airlock-pep'
+import type { ReceiptContext } from '../../../src/lib/ledger'
+import { sha256 } from './context'
 import { GateError } from './io'
 
 type Entry = ProxyToolMap[string]
@@ -44,17 +46,25 @@ const PROFILES = table([
   [WEB, 'web.fetch web.search'],
 ])
 
-export function loadToolMap(path: string | undefined): ReadonlyMap<string, Entry> {
-  if (!path) return new Map()
+export interface ToolMap {
+  readonly entries: ReadonlyMap<string, Entry>
+  readonly hashes: ReceiptContext['tool_map']
+}
+
+export function loadToolMap(path: string | undefined): ToolMap {
+  const builtin_sha256 = sha256(JSON.stringify([[...DEFAULTS], [...PROFILES], OWN_TOOLS]))
+  if (!path) return { entries: new Map(), hashes: { builtin_sha256, operator_sha256: null } }
   let raw: unknown
+  let bytes: Buffer
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'))
+    bytes = readFileSync(path)
+    raw = JSON.parse(bytes.toString('utf8'))
   } catch (e) {
     throw new GateError('config', `cannot read tool map: ${(e as Error).message}`)
   }
   const problems = validateToolMap(raw)
   if (problems.length) throw new GateError('config', `invalid tool map: ${problems.join('; ')}`)
-  return new Map(Object.entries(raw as ProxyToolMap))
+  return { entries: new Map(Object.entries(raw as ProxyToolMap)), hashes: { builtin_sha256, operator_sha256: sha256(bytes) } }
 }
 
 export function toPolicyInput(tool: string, args: unknown, profile: string | undefined, operator: ReadonlyMap<string, Entry>): PolicyInput {

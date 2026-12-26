@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// @victorydriveventures/airlock-mcp: the MCP server, plus the same `gate` / `receipt` commands as @victorydriveventures/airlock-cli (shared code),
+// @victorydriveventures/airlock-mcp: the MCP server, plus the same `gate` / `receipt` commands the hooks use (shared code in packages/cli),
 // so one entrypoint can serve both a plugin's MCP wiring and its hooks.
 import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
