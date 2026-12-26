@@ -137,6 +137,19 @@ describe('airlock gate: exit codes', () => {
     expect(r.stderr).toContain('[airlock.gate.state_unavailable]')
   })
 
+  it.runIf(process.platform === 'linux')('refuses at once, and does not hang, where Linux allows no new folder', async () => {
+    const t0 = Date.now()
+    const r = await run(entry, GATE, JSON.stringify(call('Read')), { AIRLOCK_STATE_DIR: '/proc/airlock/state' })
+    expect([r.code, r.stderr]).toEqual([2, expect.stringContaining('[airlock.gate.state_unavailable]')])
+    expect(Date.now() - t0).toBeLessThan(8000)
+  })
+
+  it('creates a state folder several levels deep', async () => {
+    const dir = join(tempDir(), 'a/b/c')
+    expect((await run(entry, GATE, JSON.stringify(call('Read')), { AIRLOCK_STATE_DIR: dir })).code).toBe(0)
+    expect(readdirSync(join(dir, 'pending'))).toHaveLength(1)
+  })
+
   it('accepts a byte-order mark, which Windows PowerShell can prepend', async () => {
     expect((await world().gate('\ufeff' + JSON.stringify(call('Read')))).code).toBe(0)
   })

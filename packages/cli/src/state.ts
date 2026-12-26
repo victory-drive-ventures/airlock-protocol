@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { SigningIdentity } from '@airlock/tarmac'
 import type { WireReceipt } from '../../../src/wire/index'
 
@@ -18,7 +18,27 @@ const stateDir = (): string => process.env.AIRLOCK_STATE_DIR?.trim() || join(hom
 export const ledgerDir = (): string => join(stateDir(), 'ledger')
 const pendingDir = (): string => join(stateDir(), 'pending')
 const sessionDir = (key: string): string => join(stateDir(), 'sessions', key)
-const ensure = (dir: string): string => (mkdirSync(dir, { recursive: true, mode: 0o700 }), dir)
+/**
+ * Not `recursive: true`: on Linux, Node retries that forever where a parent exists but refuses new folders with
+ * ENOENT (/proc). It blocks the thread, so the gate's own deadline cannot fire. This tries each level at most twice.
+ */
+function ensure(dir: string): string {
+  const make = (): void => {
+    try {
+      mkdirSync(dir, { mode: 0o700 })
+    } catch (e) {
+      if (!existsSync(dir)) throw e
+    }
+  }
+  try {
+    make()
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(dir) === dir) throw e
+    ensure(dirname(dir))
+    make()
+  }
+  return dir
+}
 
 function writeNew(dir: string, name: string, data: string): void {
   const tmp = join(ensure(dir), `${name}.${randomBytes(6).toString('hex')}.tmp`)

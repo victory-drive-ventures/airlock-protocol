@@ -89,7 +89,8 @@ describe('connect.mjs', () => {
       expect(connect(agent, '--project', dir).status).toBe(0)
       const now = readFileSync(join(dir, file), 'utf8')
       expect(now).toContain(` --agent ${agent}`)
-      writeFileSync(join(dir, file), now.replace(` --agent ${agent}`, ''))
+      // Before 0.1.6, Devin's hook did not refuse when node was missing.
+      writeFileSync(join(dir, file), now.replace(` --agent ${agent}`, '').replace(' || exit 2', ''))
       expect(connect(agent, '--project', dir).status).toBe(0)
       expect(readFileSync(join(dir, file), 'utf8')).toBe(now)
     }
@@ -149,6 +150,13 @@ describe('npx @victorydriveventures/airlock-mcp connect', () => {
     writeFileSync(join(home, '.airlock/app/VERSION'), '99.0.0\n')
     expect(npx(home, project(), 'devin').stderr).toContain('AirLock 99.0.0 is already installed')
     expect(readdirSync(join(home, '.airlock/app'))).toEqual(['VERSION'])
+  })
+
+  it.runIf(process.platform === 'win32')('refuses to run as Windows Node started from a WSL folder, before it writes anything', () => {
+    const home = tempDir()
+    const r = spawnSync(process.execPath, [entry, 'connect', 'codex'], { cwd: project(), encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home, INIT_CWD: '\\\\wsl.localhost\\Ubuntu\\home\\me\\project' } })
+    expect([r.status, r.stderr]).toEqual([1, expect.stringContaining('Install Node.js inside Linux')])
+    expect(existsSync(join(home, '.airlock'))).toBe(false)
   })
 })
 

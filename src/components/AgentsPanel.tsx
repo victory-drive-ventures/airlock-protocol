@@ -78,7 +78,7 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
               </li>
             ))}
           </ol>
-          <p className="mt-7 text-[14px] text-slate-600">Commands are for PowerShell on Windows, where they were tested.</p>
+          <p className="mt-7 text-[14px] text-slate-600">Use the same commands in PowerShell on Windows, Bash on Ubuntu, and Bash or zsh on Mac.</p>
         </section>
 
         <aside aria-label={`About ${agent.name}`} className="flex flex-col gap-3">
@@ -88,8 +88,8 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
           </div>
           <dl className="flex flex-col gap-4 rounded-[10px] bg-haze p-6 text-[15px] leading-snug text-navy">
             <Fact label="Covers" value={agent.scope} />
-            <Fact label="Blocks unsafe calls" value="Tested with a real model" />
-            <Fact label="Check tool (MCP)" value={agent.mcp === 'tested' ? 'Tested with a real model' : 'Depends on your GitHub account'} />
+            <Fact label="Blocks unsafe calls" value="Tested on Windows with a real model" />
+            <Fact label="Check tool (MCP)" value={agent.mcp === 'tested' ? 'Tested on Windows with a real model' : 'Depends on your GitHub account'} />
             <Fact label="If the hook itself fails" value={agent.ifHookFails} />
           </dl>
         </aside>

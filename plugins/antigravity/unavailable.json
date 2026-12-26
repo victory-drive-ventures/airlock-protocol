@@ -1,0 +1,1 @@
+{"decision":"deny","reason":"AirLock [airlock.gate.unavailable] DENY: AirLock could not run, so nothing is allowed. Check that Node.js is installed and that 'node' is on the PATH, then connect AirLock again."}

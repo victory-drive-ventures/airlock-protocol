@@ -5,7 +5,8 @@ import { Command } from './Command'
 import { ReceiptsPreview } from './ReceiptsPreview'
 import { ViewHeading } from './ViewHeading'
 
-// Every command here was run on Windows 11 against the published package. Say so when that changes.
+// Every command here was run on Windows 11 against the published package. On Ubuntu and macOS, `receipts --no-open` and
+// `receipt verify` were run too (2026-12-23); opening the browser was not. Say so when that changes.
 const SHORTCUTS: { title: string; body: ReactNode; code: string; note?: ReactNode }[] = [
   { title: 'Open your receipts', body: 'Search them, filter by agent, open a block to see what led to it, or save the page as a PDF.', code: `${NPM} receipts` },
   { title: 'Watch them live', body: 'Keep the page open while your agents work. It updates itself about every 10 seconds.', code: `${NPM} receipts --watch`, note: 'New receipts appear when an agent finishes its turn. Press Ctrl+C in the terminal to stop.' },
@@ -52,7 +53,7 @@ export function ReceiptsPanel({ onConnect }: { onConnect: () => void }) {
         </ul>
       </section>
       <div>
-        <p className="text-[14px] text-zinc-300">Needs AirLock connected to your agent, and Node.js 20.19 or later. Tested on Windows 11.</p>
+        <p className="text-[14px] text-zinc-300">Needs AirLock connected to your agent, and Node.js 20.19 or later. Works on Windows, Ubuntu and Mac. If the page doesn’t open by itself, open the file the command names.</p>
         <button type="button" onClick={onConnect} className="mt-4 rounded-[10px] bg-white px-6 py-4 text-[15px] font-medium text-black hover:bg-mint">Connect your agent</button>
       </div>
     </div>

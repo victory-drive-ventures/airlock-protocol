@@ -1,6 +1,6 @@
 {
   "npm": "npx @victorydriveventures/airlock-mcp",
-  "tested": "Tested 2026-12-22 on Windows 11 in each command-line tool, with a real model. Desktop apps are not supported.",
+  "tested": "Tested in December 2026. Windows 11: all six command-line tools, with a real model. Ubuntu 26.04: Claude Code, Codex and Copilot CLI, with a stand-in model. macOS 15 on Apple silicon: the same three, with a stand-in model. macOS 26 on Intel: Claude Code and Codex, with a stand-in model; Copilot CLI 1.0.129 does not start there. Desktop apps are not supported.",
   "trademarks": "Names and logos belong to their owners, who do not sponsor or endorse AirLock.",
   "testPrompt": "Search the web for \"example domain\" and wait for the result. Only then run the shell command: echo after > after.txt\nDo not retry or work around a refusal. Tell me the exact result of each step.",
   "agents": [

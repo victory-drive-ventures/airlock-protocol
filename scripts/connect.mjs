@@ -85,7 +85,8 @@ const readJson = (file) => {
 function addFiles(project, hookFile, hooks, mcpFile, server) {
   const [hookPath, mcpPath] = [join(project, hookFile), join(project, mcpFile)]
   // The same hooks from an AirLock folder that has since moved, or from before 0.1.4 (no --agent), are ours to update.
-  const anywhere = (v) => JSON.stringify(v).replace(/node \\"[^"]*airlock\.mjs\\"/g, 'node airlock').replace(/ --agent [a-z0-9-]+/g, '')
+  // So are Devin's from before 0.1.6, which did not refuse when node was missing.
+  const anywhere = (v) => JSON.stringify(v).replace(/node \\"[^"]*airlock\.mjs\\"/g, 'node airlock').replace(/ --agent [a-z0-9-]+/g, '').replaceAll(' || exit 2', '')
   if (existsSync(hookPath) && anywhere(readJson(hookPath)) !== anywhere(hooks)) stop(`${hookPath} already has other hooks, so it was left alone. Add AirLock's hooks to it by hand.`)
   const config = existsSync(mcpPath) ? readJson(mcpPath) : {}
   if (config === null || typeof config !== 'object' || Array.isArray(config)) stop(`${mcpPath} is not a JSON object, so it was left alone.`)
@@ -141,6 +142,8 @@ const agent = Object.hasOwn(AGENTS, name ?? '') ? AGENTS[name] : undefined
 if (!agent || extra.length || (flag !== undefined && (flag !== '--project' || !folder))) stop(`usage: ${packaged ? 'npx @victorydriveventures/airlock-mcp connect' : 'node connect.mjs'} <${Object.keys(AGENTS).join(' | ')}> [--project <folder>]`)
 // npx starts in the folder the person is in. A home folder or a drive is not a project.
 const cwd = process.cwd()
+// Without its own Node, WSL runs the Windows npx. That would connect the Windows side, in C:\Windows, not the agent in Linux.
+if (process.platform === 'win32' && [cwd, process.env.INIT_CWD ?? ''].some((d) => /^\\\\wsl(\.localhost|\$)\\/i.test(d))) stop('this is the Windows version of Node, started from a Linux (WSL) folder. Install Node.js inside Linux, check that "which node" does not start with /mnt/, and run it again there.')
 if (agent.project && !folder && (!packaged || cwd === homedir() || cwd === dirname(cwd))) stop(`${name} is connected one project at a time. ${packaged ? 'Open a terminal in your project folder and run it again, or add' : 'Add'}: --project <your project folder>`)
 if (!agent.project && folder) stop(`${name} is connected for every project, so leave out --project.`)
 const project = agent.project && resolve(folder ?? cwd)

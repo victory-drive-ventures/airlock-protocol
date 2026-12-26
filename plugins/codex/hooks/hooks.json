@@ -6,7 +6,8 @@
           {
             "type": "command",
             "command": "node \"${PLUGIN_ROOT}/scripts/airlock.mjs\" gate --hook pre-tool-use --fail-closed --agent codex",
-            "timeout": 15
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       }

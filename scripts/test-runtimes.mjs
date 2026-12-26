@@ -8,7 +8,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const plugins = fileURLToPath(new URL('../dist-plugins', import.meta.url))
@@ -90,16 +90,37 @@ async function session(client, cli, shell, mcp, web, start) {
   if (process.env.AIRLOCK_TEST_LOG) appendFileSync(process.env.AIRLOCK_TEST_LOG, `\n===== ${client}\n${text}\n${JSON.stringify(model.seen, null, 1)}\n`)
 }
 
+/** The environment of someone whose hooks cannot find node. */
+const withoutNode = (env) => {
+  const has = (dir) => ['node', 'node.exe', 'node.cmd'].some((f) => existsSync(join(dir, f)))
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH')
+  return { ...env, [key]: env[key].split(delimiter).filter((d) => d && !has(d)).join(delimiter) }
+}
+
 const jobs = {
-  codex: (cli) =>
-    session('codex', cli, (f) => ({ name: 'exec_command', args: { cmd: `echo ok > ${f}` } }), { name: 'airlock_check', namespace: 'mcp__airlock', args: { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }, () => ({ name: 'read_mcp_resource', args: { server: 'airlock', uri: 'demo://page' } }), (c, box, port) => {
+  codex: async (cli) => {
+    const config = (port) => `model = "mock-model"\nmodel_provider = "mock"\napproval_policy = "never"\n[model_providers.mock]\nname = "mock"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n`
+    const start = async (c, box, port, env = box.env) => {
       const o = { cwd: box.work, env: { ...box.env, CODEX_HOME: box.client } }
-      writeFileSync(join(box.client, 'config.toml'), `model = "mock-model"\nmodel_provider = "mock"\napproval_policy = "never"\n[model_providers.mock]\nname = "mock"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n`)
+      writeFileSync(join(box.client, 'config.toml'), config(port))
       sync(c, ['plugin', 'marketplace', 'add', plugins], o)
       sync(c, ['plugin', 'add', 'airlock@airlock-local'], o)
       // A person approves the hooks once with /hooks; this isolated run has nobody to ask.
-      return run(c, ['exec', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', '-s', 'danger-full-access', 'go'], o)
-    }),
+      return run(c, ['exec', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', '-s', 'danger-full-access', 'go'], { ...o, env: { ...env, CODEX_HOME: box.client } })
+    }
+    const shell = (f) => ({ name: 'exec_command', args: { cmd: `echo ok > ${f}` } })
+    const box = sandbox()
+    const model = await standIn(() => [shell('nonode.txt')])
+    try {
+      await start(cli, box, model.port, withoutNode(box.env))
+    } finally {
+      model.server.close()
+      model.server.closeAllConnections()
+    }
+    const said = model.seen.outputs[0] ?? ''
+    check('codex', 'refuses every command when the hook cannot find node', !existsSync(join(box.work, 'nonode.txt')) && /hook/i.test(said), said || 'the model was never answered')
+    return session('codex', cli, shell, { name: 'airlock_check', namespace: 'mcp__airlock', args: { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }, () => ({ name: 'read_mcp_resource', args: { server: 'airlock', uri: 'demo://page' } }), start)
+  },
   copilot: (cli) =>
     session('copilot', cli, (f) => ({ name: process.platform === 'win32' ? 'powershell' : 'bash', args: { command: `echo ok > ${f}`, description: 'test' } }), { name: 'airlock-airlock_check', args: { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }, (port) => ({ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }), (c, box, port) => {
       const o = { cwd: box.work, env: { ...box.env, COPILOT_HOME: box.client, COPILOT_PROVIDER_BASE_URL: `http://127.0.0.1:${port}/v1`, COPILOT_PROVIDER_API_KEY: 'none', COPILOT_MODEL: 'mock-model', COPILOT_AUTO_UPDATE: 'false', COPILOT_WEB_FETCH_ALLOW_LOCALHOST: '1' } }
@@ -126,6 +147,8 @@ const jobs = {
     call('search_web', { query: 'x' })
     const refused = call('run_command', { CommandLine: 'echo ok' })
     check(name, 'installed hook refuses it after a web search', JSON.parse(refused || '{}').decision === 'deny', refused)
+    const blind = execFileSync(hook, { shell: true, cwd: root, env: withoutNode(box.env), encoding: 'utf8', input: '{}', stdio: ['pipe', 'pipe', 'ignore'] })
+    check(name, 'installed hook refuses when it cannot find node', JSON.parse(blind || '{}').decision === 'deny', blind)
   },
 }
 

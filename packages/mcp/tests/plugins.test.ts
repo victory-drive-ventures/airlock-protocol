@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The wrappers must stay thin: wiring only, every command pointing at one entrypoint.
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { ROOT, run, tempDir } from '../../cli/tests/helpers'
@@ -28,6 +28,8 @@ const line = (c: Command) => [c.command, ...(c.args ?? [])].join(' ')
 const HOOK = 'gate --hook pre-tool-use --fail-closed'
 const AGENT: Record<string, string> = { antigravity: 'antigravity', claude: 'claude-code', codex: 'codex', copilot: 'copilot', cursor: 'grok-build', devin: 'devin' }
 const SEAL = 'receipt seal --ledger opfs'
+// What the client's shell does when node cannot run. Codex, Claude Code and Grok Build have a setting for it instead.
+const GUARD: Record<string, string> = { antigravity: ' || cat ./unavailable.json || type unavailable.json', devin: ' || exit 2' }
 
 describe('plugins/', () => {
   it('has six wrappers that hold nothing but JSON', () => {
@@ -40,7 +42,31 @@ describe('plugins/', () => {
     const object = ['antigravity', 'copilot']
     const gates = commands(PLUGINS).filter((c) => line(c).includes(' gate '))
     expect([...new Set(gates.map((c) => c.plugin))].sort()).toEqual(NAMES)
-    for (const c of gates) expect(line(c).endsWith(`${HOOK} --agent ${AGENT[c.plugin]}` + (object.includes(c.plugin) ? ' --output agent-plugins' : ''))).toBe(true)
+    for (const c of gates) expect(line(c).endsWith(`${HOOK} --agent ${AGENT[c.plugin]}` + (object.includes(c.plugin) ? ' --output agent-plugins' : '') + (GUARD[c.plugin] ?? ''))).toBe(true)
+  })
+
+  it('blocks when node is missing: by a client setting, or by the hook command itself', () => {
+    const hook = (f: string) => JSON.stringify(JSON.parse(read(PLUGINS, f)))
+    expect(hook('claude/hooks/hooks.json')).toContain('"onFailure":"block"')
+    expect(hook('codex/hooks/hooks.json')).toContain('"onFailure":"block"')
+    expect(hook('cursor/hooks.grok.json')).toContain('"failClosed":true')
+    // The default shell here is sh on Linux and macOS and cmd.exe on Windows, as Antigravity documents for its hooks.
+    // Without node on the PATH; the shell itself is found by its full path.
+    const PATH = process.platform === 'win32' ? join(process.env.SystemRoot!, 'System32') : join(tempDir(), 'bin')
+    if (process.platform !== 'win32') {
+      mkdirSync(PATH)
+      symlinkSync('/bin/cat', join(PATH, 'cat'))
+    }
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'))
+    const without = (plugin: string) => {
+      const c = commands(PLUGINS).find((x) => x.plugin === plugin && line(x).includes(' gate '))!
+      return spawnSync(line(c), { shell: true, cwd: join(PLUGINS, plugin), encoding: 'utf8', input: '{}', env: { ...env, PATH } })
+    }
+    const devin = without('devin')
+    expect([devin.status, devin.stderr]).toEqual([2, expect.stringMatching(/node/)])
+    const agy = without('antigravity')
+    expect(agy.status).toBe(0)
+    expect(JSON.parse(agy.stdout)).toEqual({ decision: 'deny', reason: expect.stringContaining('Node.js') })
   })
 
   it('declares Agent Plugins 1.1 only where the client enforces its hooks', () => {
@@ -62,7 +88,8 @@ describe('build-plugins', () => {
     for (const c of all) {
       const m = /^node (?:"([^"]+)"|(\S+)) (.*)$/.exec(line(c).replace(/\$\{(CLAUDE_)?PLUGIN_ROOT\}/, join(out, c.plugin)))!
       expect(resolve(out, c.plugin, m[1] ?? m[2]!)).toBe(resolve(out, c.plugin, 'scripts/airlock.mjs'))
-      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins`, SEAL, `${SEAL} --output agent-plugins`]).toContain(m[3])
+      const guard = GUARD[c.plugin] ?? ''
+      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}${guard}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins${guard}`, SEAL, `${SEAL} --output agent-plugins`]).toContain(m[3])
     }
     for (const n of NAMES) for (const f of ['airlock.mjs', 'policy.wasm']) expect(existsSync(join(out, n, 'scripts', f))).toBe(true)
   })

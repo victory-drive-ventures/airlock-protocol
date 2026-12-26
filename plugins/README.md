@@ -65,6 +65,20 @@ After moving the folder, build again or run `connect.mjs` again.
 | Devin CLI 3000.18.2 | Live session with a real model, project files | Blocks, MCP answers, receipts sealed. **Plugin install not tested** |
 | Grok Build CLI 2.0.25 | Live sessions with a real model, folder trusted with `--trust` | Blocks (also after a web search, after a subagent's web read, and when the hook is broken), MCP answers, receipts sealed |
 
+On Linux (2026-12-23, Ubuntu 26.04 in WSL2, Node 24.19), Claude Code 2.1.357, Codex 0.180.0 and GitHub Copilot CLI
+1.0.129 were run with a stand-in model, not a live one: each ran a first command, refused the command after a web read,
+and sealed a ledger that verifies. Antigravity 1.6.3 was checked by calling its installed
+hook, not in a session. Devin and Grok Build have not been run on Linux.
+
+On macOS (2026-12-23, AirLock 0.1.5, GitHub-hosted Macs), the same three CLIs passed the same test with a stand-in model on
+macOS 15 with Apple silicon. On macOS 26 with Intel, Claude Code and Codex passed, and Copilot CLI 1.0.129 did not start:
+that is a fault in Copilot CLI (github/copilot-cli#5782). The other three have not been run on macOS.
+
+A hook that cannot find `node` must block. Checked on 2026-12-23: Codex 0.180.0 on Linux and Windows with a stand-in
+model; Devin 3000.18.2 and Antigravity 1.6.3 on Windows in live sessions.
+
+In WSL, install Node.js inside Linux: `which node` must not start with `/mnt/`.
+
 After installing, ask the agent to read a web page, wait for the result, and then run a shell command. The command must be refused.
 
 ## Who enforces the block
@@ -75,10 +89,10 @@ is missing. Treat this as a guardrail, not a sandbox.
 | Client | Format | How a block is reported | If the hook cannot run |
 |---|---|---|---|
 | Claude Code | its own | exit 2 | blocked, by `onFailure: "block"` (v2.1.295 or later) |
-| Codex | its own | exit 2 | may proceed |
+| Codex | its own | exit 2 | blocked, by `onFailure: "block"` (seen in 0.173.0 and later; 0.171.0 ignores it and proceeds) |
 | Copilot CLI | Agent Plugins 1.1 | deny object | blocked on a crash, proceeds on a timeout |
-| Antigravity | its own | deny object | proceeds |
-| Devin | Agent Plugins 1.1 plus `.devin-plugin/` | exit 2 | proceeds; plugin hooks are best effort |
+| Antigravity | its own | deny object | blocked when node is missing or the gate crashes: the command then prints `unavailable.json`. Proceeds on a timeout |
+| Devin | Agent Plugins 1.1 plus `.devin-plugin/` | exit 2 | blocked when node is missing or the gate crashes, by `\|\| exit 2`. Proceeds on a timeout; plugin hooks are best effort |
 | Grok Build CLI | its own | exit 2 | blocked, by `failClosed` |
 
 **Agent Plugins 1.1 leaves final enforcement to each client's security settings**, and support differs:
@@ -99,7 +113,11 @@ Build (tested live). Antigravity is covered by unit tests only. **Command-line t
 ## Configure
 
 ```powershell
-$env:AIRLOCK_FAIL_CLOSED = "true"
+$env:AIRLOCK_FAIL_CLOSED = "true"      # PowerShell
+```
+
+```sh
+export AIRLOCK_FAIL_CLOSED=true        # Linux or macOS shell
 ```
 
 `true` is the only accepted value. There is no fail-open mode: any other value makes the gate refuse
@@ -120,7 +138,14 @@ This checks AirLock itself, not the client. It sends a blocked synthetic tool ca
 '{"tool_name":"Bash","tool_input":{"command":"echo selftest"},"session_id":"airlock-selftest","_meta":{"airlock":{"taint_lineage":["UNTRUSTED_EXTERNAL"]}}}' | node ./packages/mcp/dist/index.js gate --hook pre-tool-use --fail-closed; if ($LASTEXITCODE -eq 2) { 'PASS: blocked' } else { throw "FAIL: exit $LASTEXITCODE" }
 ```
 
-[`packages/cli/tests/fail-closed.ps1`](../packages/cli/tests/fail-closed.ps1) runs more cases.
+In a Linux or macOS shell:
+
+```sh
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo selftest"},"session_id":"airlock-selftest","_meta":{"airlock":{"taint_lineage":["UNTRUSTED_EXTERNAL"]}}}' | node ./packages/mcp/dist/index.js gate --hook pre-tool-use --fail-closed; [ $? -eq 2 ] && echo 'PASS: blocked' || echo 'FAIL: not blocked'
+```
+
+[`packages/cli/tests/fail-closed.ps1`](../packages/cli/tests/fail-closed.ps1) and
+[`fail-closed.sh`](../packages/cli/tests/fail-closed.sh) run more cases.
 [`scripts/test-runtimes.mjs`](../scripts/test-runtimes.mjs) runs the real CLIs; it needs no account.
 
 ## What to expect in use
