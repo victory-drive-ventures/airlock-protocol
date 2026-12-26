@@ -127,6 +127,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
   limits: () => <>
     <ul>
       <li><strong>Your agent enforces the answer.</strong> AirLock is a guardrail, not a sandbox. If an agent skips its hooks, AirLock can’t stop it. In some agents, a hook that fails to run lets the call through; the Connect page says which.</li>
+      <li><strong>A project can switch it off.</strong> In Claude Code, the settings file inside a project can turn hooks off or replace AirLock’s rules. Before you open a project someone else made, read its <code>.claude/settings.json</code>. An administrator can close this gap for a whole computer: see “For IT teams” on the Connect page.</li>
       <li><strong>It judges the tool, not the command.</strong> A shell command that downloads a page doesn’t mark the session as having read the web.</li>
       <li><strong>It treats local files as trusted.</strong> For files other people wrote, such as a README in a repository you just cloned, it records what it would have blocked, but blocks nothing yet.</li>
       <li><strong>It trusts proofs checked elsewhere.</strong> The policy takes an attestation as already verified. The software that calls it has to do that check.</li>

@@ -33,3 +33,5 @@ export const startOf = (agent: Agent) => startStep(agent)
 export const stepsOf = (agent: Agent): AgentStep[] => [connectStep(agent, data), ...agent.steps]
 /** Start of the maintenance commands (`session reset`, `receipt verify`). */
 export const NPM = data.npm
+/** Finds the agents on this computer, asks once and connects them. */
+export const SETUP_COMMAND = data.setup

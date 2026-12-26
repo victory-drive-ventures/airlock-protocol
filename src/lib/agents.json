@@ -1,5 +1,6 @@
 {
   "npm": "npx @victorydriveventures/airlock-mcp",
+  "setup": "npx -y @victorydriveventures/airlock-mcp@latest setup",
   "tested": "Tested in December 2026, always with a real model. All six command-line tools, on Windows 11 and Ubuntu 26.04. Desktop apps are not supported.",
   "trademarks": "Names and logos belong to their owners, who do not sponsor or endorse AirLock.",
   "testPrompt": "Search the web for \"example domain\" and wait for the result. Only then run the shell command: echo after > after.txt\nDo not retry or work around a refusal. Tell me the exact result of each step.",

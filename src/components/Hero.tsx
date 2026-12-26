@@ -54,7 +54,7 @@ export function Hero({
         </div>
 
         <div role="group" aria-label="Set up AirLock in your agent" className="flex flex-wrap items-center justify-center gap-2 pt-2">
-          <p className="w-full pb-1 text-[14px] text-zinc-300">Works in the command-line tool you already use: PowerShell on Windows or Bash on Ubuntu</p>
+          <p className="w-full pb-1 text-[14px] text-zinc-300">Works with the command-line agent you already use, on Windows and Ubuntu</p>
           {AGENTS.map((a) => (
             <button
               key={a.id}

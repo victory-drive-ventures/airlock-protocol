@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { CLOUD_COMMAND } from '../lib/docs'
+import { CLOUD_COMMAND, MANAGED_COMMAND } from '../lib/docs'
 import { Command } from './Command'
 
 /** Places other than the visitor's own device. Closed at first: AirLock is local first. */
@@ -12,7 +12,19 @@ export function OptIns() {
       <p className="mt-2 max-w-2xl text-[15px] leading-snug text-zinc-300">
         AirLock is local first and open source: the steps above run on your own device, and need nothing from this section.
       </p>
-      <div className="mt-4 max-w-3xl">
+      <div className="mt-4 flex max-w-3xl flex-col gap-3">
+        <OptIn name="For IT teams: every person on a computer" status="Claude Code only. Needs an administrator.">
+          <p>This runs AirLock in every project, for everyone who uses the computer. A project&rsquo;s settings, or a person&rsquo;s own, can&rsquo;t switch it off. Name the services your agents may use:</p>
+          <Command code={`${MANAGED_COMMAND} --services github,slack`} label="Set up AirLock for everyone on a computer" />
+          <ul className="mt-4 flex list-disc flex-col gap-2 pl-5">
+            <li>On Windows, open Command Prompt with &ldquo;Run as administrator&rdquo;. On Mac and Linux, run it as root.</li>
+            <li>Node.js has to be installed for the whole computer, not for one person.</li>
+            <li>You need Claude Code 2.1.295 or later. Type <code>/status</code> in it to check: it should list Enterprise managed settings.</li>
+            <li>To remove it, run the command again with <code>--remove</code>.</li>
+            <li>For many computers at once, the Demo page makes the script for Intune, Jamf or your fleet tool. Choose Institutions, then Devices &amp; rollout.</li>
+            <li>Tested as a real installation on Windows 11 and Ubuntu. On Mac, try it on one computer first.</li>
+          </ul>
+        </OptIn>
         <OptIn name="Claude Code in the cloud" status="Optional">
           <p>A cloud session gets only a copy of your repository, so AirLock has to be in it. Run this in the repository&rsquo;s top folder, then commit and push:</p>
           <Command code={CLOUD_COMMAND} label="Add AirLock to a repository" />

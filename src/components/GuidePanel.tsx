@@ -21,7 +21,7 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
     <li><strong>Tools nobody has classified,</strong> including your other MCP servers: refused until you add rules for them.</li>
   </ul> },
   { id: 'mcp', title: 'Allow one of my own MCP tools', body: <>
-    <p>AirLock has rules for 58 services, such as Notion and Slack. Add the ones you use:</p>
+    <p>AirLock has rules for 56 services, such as Notion and Slack. Add the ones you use:</p>
     <Code>{`${NPM} service add notion`}</Code>
     <p>Not one of them? List the tool in a JSON file, then set <code>AIRLOCK_TOOL_MAP</code> to that file’s path. That file is used instead of the rules you added above. This example treats a tool like reading a web page:</p>
     <Code>{'{ "mcp__tracker__get_issue": { "action": "mcp.browser.extract_dom", "taint_lineage": [] } }'}</Code>

@@ -129,9 +129,10 @@ export function Airlock() {
   function go(next: View, tool?: string) {
     setView(next)
     if (tool) setAgentId(tool)
-    remember({ view: next, tool: next === 'agents' ? (tool ?? agentId) : null, topic: null })
+    remember({ view: next, tool: tool ?? null, topic: null })
     // The demo sits under the home page's introduction; every other view is a page of its own.
-    requestAnimationFrame(() => (next === 'experiences' ? workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : window.scrollTo(0, 0)))
+    // A chosen tool brings its own steps into view.
+    if (!tool) requestAnimationFrame(() => (next === 'experiences' ? workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : window.scrollTo(0, 0)))
   }
 
   function home() {
