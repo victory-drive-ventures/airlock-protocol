@@ -5,11 +5,15 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { canonicalStringify, createWasmPolicy, sha256Hex } from '@airlock/tarmac'
 import type { Decision, PolicyInput } from '../../../spec/airlock-pep'
+import type { ReceiptContext } from '../../../src/lib/ledger'
 import { buildReceipt, type WireReceipt } from '../../../src/wire/index'
-import { agentTag, appFacts, buildContext, type CallFacts } from './context'
+import { agentTag, appFacts, buildContext, helperOf, type CallFacts } from './context'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
-import { addTaint, callKey, linkParent, markCall, readTaint, restrictive, rootOf, writePending } from './state'
-import { loadToolMap, toPolicyInput } from './toolmap'
+import { checkLease } from './lease'
+import { fromOutside, readPath } from './localfile'
+import { shippedCheck } from './policycheck'
+import { addTaint, callKey, hasLocal, keepCopies, linkParent, markCall, markLocal, readTaint, restrictive, rootOf, writePending } from './state'
+import { BUILTIN, loadToolMap, toPolicyInput } from './toolmap'
 
 const ENTRYPOINT = 'airlock/authz/decision'
 const STATUSES = ['ALLOW', 'DENY', 'CHALLENGE_REQUIRED']
@@ -23,13 +27,16 @@ export interface Evaluate {
   (input: PolicyInput): Decision
   /** SHA-256 of the policy file that was loaded. */
   readonly sha256: string
+  readonly bytes: Uint8Array
 }
 
 /** Loads the compiled policy. Every malformed result is an error, so it can never read as ALLOW. */
-export async function loadPolicy(path?: string): Promise<Evaluate> {
+export async function loadPolicy(path?: string | Uint8Array): Promise<Evaluate> {
   let policy: Awaited<ReturnType<typeof createWasmPolicy<Decision>>>
+  let bytes: Uint8Array<ArrayBuffer>
   try {
-    policy = await createWasmPolicy<Decision>(new Uint8Array(readFileSync(path ?? fileURLToPath(new URL('./policy.wasm', import.meta.url)))).buffer, ENTRYPOINT)
+    bytes = new Uint8Array(typeof path === 'object' ? path : readFileSync(path ?? fileURLToPath(new URL('./policy.wasm', import.meta.url))))
+    policy = await createWasmPolicy<Decision>(bytes.buffer, ENTRYPOINT)
   } catch (e) {
     throw new GateError('policy_error', `cannot load the policy: ${(e as Error).message}`)
   }
@@ -45,7 +52,7 @@ export async function loadPolicy(path?: string): Promise<Evaluate> {
       throw new GateError('policy_malformed_result', 'the policy returned no well-formed decision')
     return { ...d, reason_code: ruleId(input.action, d) }
   }
-  return Object.assign(evaluate, { sha256: policy.sha256 })
+  return Object.assign(evaluate, { sha256: policy.sha256, bytes })
 }
 
 /** The policy emits prose only, so the stable id is derived from the action and the outcome. */
@@ -79,7 +86,7 @@ export async function parseToolCall(text: string, app?: string): Promise<ToolCal
   const call = await toToolCall(v)
   // Only these apps also run `airlock observe` after their tools, so only their calls need a mark to compare with.
   const id = (app === 'claude-code' || app === 'codex') && isObject(v) && typeof v.tool_use_id === 'string' && v.tool_use_id !== '' ? v.tool_use_id : undefined
-  return { ...call, facts: { agent: agentTag(v, app, call.session), app: appFacts(v), ...(id && { key: callKey(id) }) } }
+  return { ...call, facts: { agent: agentTag(v, app, call.session), helper: helperOf(v, app, call.session), app: appFacts(v), cwd: isObject(v) ? v.cwd : undefined, ...(id && { key: callKey(id) }) } }
 }
 
 /** Copilot CLI gives each subagent its own session id and names only the direct parent, which may be a subagent too. */
@@ -141,7 +148,9 @@ export async function toToolCall(v: unknown): Promise<ToolCall> {
 /** Decides one call and records its receipt. `remember: false` (a what-if check) leaves the session's taint alone. */
 export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOptions & { source: string; remember: boolean }): Promise<{ decision: Decision; receipt: WireReceipt }> {
   const map = loadToolMap(options.mapPath)
-  const base = toPolicyInput(call.tool, call.args, call.profile, map.entries)
+  const plain = toPolicyInput(call.tool, call.args, call.profile, map.entries)
+  const lease = await checkLease(call.session, call.facts?.helper, call.tool, call.args, plain.action, map)
+  const base = { ...plain, ...lease?.rights }
   const t0 = performance.now()
   let input = base
   let decision = evaluate(base)
@@ -152,13 +161,34 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     const withTaint = evaluate(full)
     if (decision.allow || !withTaint.allow) [input, decision] = [full, withTaint]
   }
+  // A lease only ever takes away: what the policy refuses stays refused, with the policy's reason.
+  if (decision.allow && lease?.refused) decision = { allow: false, status: 'DENY', reason: lease.refused.reason, reason_code: lease.refused.code, blast_radius: 'HIGH', output_taint_lineage: input.taint_lineage }
   const latency = Math.round((performance.now() - t0) * 1000)
   const receipt = buildReceipt(input, decision, latency, `${options.source}:${call.tool}#${call.session.slice(0, 12)}-${randomBytes(4).toString('hex')}`)
   // Both writes come before the answer: an ALLOW that cannot be recorded is not an ALLOW.
   if (options.remember) addTaint(call.session, [...call.labels, ...decision.output_taint_lineage])
+  if (decision.allow) lease?.started?.()
   if (call.facts?.key) markCall(call.facts.key, decision.allow ? 'allowed' : 'refused')
-  writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, tool_map: map.hashes }, call.facts ?? {}))
+  keepCopies([[evaluate.sha256, evaluate.bytes], [map.hashes!.builtin_sha256, BUILTIN], ...(map.bytes ? [[map.hashes!.operator_sha256!, map.bytes] as const] : [])])
+  const local = options.remember ? localTrial(call, input, decision, evaluate) : undefined
+  const checked = shippedCheck(evaluate.sha256)
+  writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, ...(checked && { policy_check_sha256: checked }), ...(local && { local }), ...(lease?.note && { lease: lease.note }), tool_map: map.hashes }, call.facts ?? {}))
   return { decision, receipt }
+}
+
+/** Records what would change if other people's local files counted as outside content. Nothing here can affect the decision. */
+function localTrial(call: ToolCall, input: PolicyInput, decision: Decision, evaluate: Evaluate): ReceiptContext['local'] {
+  try {
+    const file = readPath(call.tool, call.args, call.facts?.cwd)
+    if (file !== undefined && fromOutside(file)) {
+      markLocal(call.session)
+      return 'read'
+    }
+    if (!decision.allow || input.taint_lineage.includes('UNTRUSTED_EXTERNAL') || !hasLocal(call.session)) return
+    return evaluate({ ...input, taint_lineage: [...input.taint_lineage, 'UNTRUSTED_EXTERNAL'].sort() }).allow ? undefined : 'would_refuse'
+  } catch {
+    return
+  }
 }
 
 function errorDecision(e: unknown): Decision {

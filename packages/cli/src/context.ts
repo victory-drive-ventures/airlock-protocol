@@ -3,6 +3,7 @@
 // call, and which agent made it. Receipt v1 keeps its fields; the record names its receipt by hash.
 import { createHash, createHmac } from 'node:crypto'
 import type { ReceiptContext } from '../../../src/lib/ledger'
+import type { Helper } from './lease'
 import { actionKey } from './state'
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -42,32 +43,44 @@ export function appFacts(payload: unknown): ReceiptContext['app'] {
 const MODE = /^[A-Za-z][\w-]{0,31}$/
 const MODEL = /^[A-Za-z0-9][\w.:/@[\]-]{0,99}$/
 
+/** Who makes this call, for leases: null when it should say and does not, undefined for apps that leases do not cover. */
+export function helperOf(payload: unknown, app: string | undefined, session: string): Helper | null | undefined {
+  if (app !== 'claude-code' || !isObject(payload)) return
+  const tag = agentTag(payload, app, session)
+  return tag === null ? null : { tag, type: text(payload.agent_type) }
+}
+
 export interface CallFacts {
+  readonly helper?: Helper | null
   readonly agent?: string | null
   readonly app?: ReceiptContext['app']
+  /** The app's working folder, for relative paths. It is not recorded. */
+  readonly cwd?: unknown
   /** The key of `airlock observe`'s marks, when the app runs it. */
   readonly key?: string
 }
 
 /** `outcome` is filled in when the receipt is sealed, because the tool has not run yet. */
-export function buildContext(receipt: string, call: { tool: string; args: unknown }, hashes: Pick<ReceiptContext, 'policy_sha256' | 'tool_map'>, facts: CallFacts): ReceiptContext {
+export function buildContext(receipt: string, call: { tool: string; args: unknown }, hashes: Pick<ReceiptContext, 'policy_sha256' | 'policy_check_sha256' | 'tool_map' | 'local' | 'lease'>, facts: CallFacts): ReceiptContext {
   const { kid, key } = actionKey()
   const mac = createHmac('sha256', key).update(canonicalCall({ v: 1, tool: call.tool, args: call.args })).digest('hex')
   return { v: 1, receipt_sha256: sha256(receipt), ...hashes, action: { alg: 'HMAC-SHA256', kid, mac }, agent: facts.agent ?? null, app: facts.app ?? { mode: null, model: null }, call: facts.key ?? null, outcome: null }
 }
 
 const HEX = /^[0-9a-f]{64}$/
+const actions = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.every((a) => typeof a === 'string' && /^[a-z0-9_.-]{1,200}$/.test(a)))
+const goodLease = (l: NonNullable<ReceiptContext['lease']>): boolean => (l.sha256 === null || HEX.test(l.sha256)) && (l.refused === undefined || /^[a-z_]{1,40}$/.test(l.refused)) && actions(l.parent) && actions(l.requested)
 /** Only the known fields come back, so nothing else in a pending file can reach the ledger. */
 export function parseContext(raw: string): ReceiptContext | null {
   try {
-    const { v, receipt_sha256, policy_sha256, tool_map, action, agent, app, call } = JSON.parse(raw) as ReceiptContext
+    const { v, receipt_sha256, policy_sha256, policy_check_sha256: check, local, lease, tool_map, action, agent, app, call } = JSON.parse(raw) as ReceiptContext
     const { alg, kid, mac } = action
     // The gate names both a policy and a map; `airlock observe` names neither.
     const decided = policy_sha256 !== null && tool_map !== null
     const map = decided ? { builtin_sha256: tool_map.builtin_sha256, operator_sha256: tool_map.operator_sha256 } : null
     const named = decided ? HEX.test(policy_sha256) && HEX.test(map!.builtin_sha256) && (map!.operator_sha256 === null || HEX.test(map!.operator_sha256)) : policy_sha256 === null && tool_map === null
-    const ok = v === 1 && named && [receipt_sha256, mac].every((h) => HEX.test(h)) && alg === 'HMAC-SHA256' && /^[0-9a-f]{16}$/.test(kid) && (agent === null || /^(main|[0-9a-f]{12})$/.test(agent)) && (app.mode === null || MODE.test(app.mode)) && (app.model === null || MODEL.test(app.model)) && (call === null || HEX.test(call))
-    return ok ? { v, receipt_sha256, policy_sha256, tool_map: map, action: { alg, kid, mac }, agent, app: { mode: app.mode, model: app.model }, call, outcome: null } : null
+    const ok = v === 1 && named && (check === undefined || (decided && HEX.test(check))) && (local === undefined || local === 'read' || local === 'would_refuse') && (lease === undefined || goodLease(lease)) && [receipt_sha256, mac].every((h) => HEX.test(h)) && alg === 'HMAC-SHA256' && /^[0-9a-f]{16}$/.test(kid) && (agent === null || /^(main|[0-9a-f]{12})$/.test(agent)) && (app.mode === null || MODE.test(app.mode)) && (app.model === null || MODEL.test(app.model)) && (call === null || HEX.test(call))
+    return ok ? { v, receipt_sha256, policy_sha256, ...(check !== undefined && { policy_check_sha256: check }), ...(local !== undefined && { local }), ...(lease !== undefined && { lease: { sha256: lease.sha256, ...(lease.refused !== undefined && { refused: lease.refused }), ...(lease.parent && lease.requested && { parent: lease.parent, requested: lease.requested }) } }), tool_map: map, action: { alg, kid, mac }, agent, app: { mode: app.mode, model: app.model }, call, outcome: null } : null
   } catch {
     return null
   }

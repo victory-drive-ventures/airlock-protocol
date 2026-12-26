@@ -36,7 +36,7 @@
         {
           "title": "Start Codex and approve all three AirLock hooks",
           "code": "/hooks",
-          "note": "Until you approve them, nothing is blocked. Codex asks again after every AirLock update. Keep PreToolUse, PostToolUse and Stop enabled: PostToolUse reports tools that ran unchecked, and Stop seals the receipts."
+          "note": "Until you approve them, nothing is blocked. Codex asks again after every AirLock update. Keep PreToolUse, PostToolUse and Stop enabled: PostToolUse reports tools that ran unchecked, and Stop seals the receipts. Connecting also stops Codex from typing into programs that are already running, because no hook checks that: it cannot answer a password prompt, for example."
         }
       ]
     },

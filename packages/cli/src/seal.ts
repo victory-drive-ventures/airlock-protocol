@@ -6,9 +6,10 @@ import { appendToLedger, type LedgerEntry, type ReceiptContext } from '../../../
 import { backupAfterSeal, setUpBackup } from './backup'
 import { parseContext } from './context'
 import { err, GateError, option, out, rejectUnknown } from './io'
-import { callOutcome, dropOldCalls, dropPending, installOpfs, publishKey, readKey, readLines, readPending, withLock } from './state'
+import { runReplay } from './replay'
+import { callOutcome, dropOldCalls, dropOldLeases, dropPending, installOpfs, publishKey, readKey, readLines, readPending, withLock } from './state'
 
-const LEDGER = 'airlock-ledger.ndjson'
+export const LEDGER = 'airlock-ledger.ndjson'
 const SEALS = 'airlock-seals.ndjson'
 const GENESIS = '0'.repeat(64)
 
@@ -118,6 +119,7 @@ export function seal(): Promise<LedgerState> {
     }
     for (const p of pending) dropPending(p.file)
     dropOldCalls()
+    dropOldLeases()
     return { ...before, count, head, sealed: count }
   })
 }
@@ -126,6 +128,7 @@ export function seal(): Promise<LedgerState> {
 export async function runReceipt(args: readonly string[]): Promise<number> {
   try {
     const [verb, ...rest] = args
+    if (verb === 'replay') return await runReplay(rest)
     if (verb === 'backup') {
       if (!rest.includes('--off')) {
         const s = await verifyLedger()

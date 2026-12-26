@@ -3,8 +3,12 @@
 import { runCommit } from './commit'
 import { runGate, sessionKey } from './gate'
 import { err, out } from './io'
+import { runLease } from './lease'
 import { runObserve } from './observe'
+import { runPin } from './pin'
+import { runPolicy } from './policycheck'
 import { runReceipt } from './seal'
+import { runService } from './service'
 import { clearTaint, rootOf } from './state'
 
 export const USAGE = `Usage:
@@ -13,8 +17,13 @@ export const USAGE = `Usage:
   airlock receipt seal --ledger opfs [--output exit-code|agent-plugins]
   airlock receipt verify --ledger opfs
   airlock receipt backup (--folder <path> | --off)
+  airlock receipt replay <number | hash>
+  airlock policy check [--json]
   airlock commit sign --base <branch> [--commit <rev>] [--key <file>]
   airlock commit verify --base <rev> --allowed-signers <file> [--commit <rev>] [--policy <sha256>]
+  airlock service (list | add <name> | remove <name>)
+  airlock lease (list | limit <helper type> --can read,web,change,agents | unlimit <helper type> | verify <hash>)
+  airlock pin (run <name> -- <server command> | show <name> [tool] | approve <name>)
   airlock session reset (--session <id> | --stateless)
 `
 
@@ -25,6 +34,10 @@ export async function dispatch(args: readonly string[]): Promise<number | null> 
   if (command === 'observe') return runObserve(rest)
   if (command === 'receipt') return runReceipt(rest)
   if (command === 'commit') return runCommit(rest)
+  if (command === 'policy') return runPolicy(rest)
+  if (command === 'lease') return runLease(rest)
+  if (command === 'pin') return runPin(rest)
+  if (command === 'service') return runService(rest)
   if (command === 'session') {
     const id = rest[0] === 'reset' && rest[1] === '--session' && rest.length === 3 && rest[2] ? rest[2] : undefined
     if (id === undefined && !(rest[0] === 'reset' && rest[1] === '--stateless' && rest.length === 2)) return null

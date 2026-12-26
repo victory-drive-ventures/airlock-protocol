@@ -46,6 +46,20 @@ describe('airlock gate: exit codes', () => {
     expect((await w.gate(call('no_such_tool'))).stderr).toContain('[airlock.default_deny_unmatched_action]')
   })
 
+  it('refuses mapped spending once the session has read the web, and allows small amounts before', async () => {
+    const map = join(tempDir(), 'map.json')
+    const entryFor = (action: string) => ({ action, taint_lineage: [], amount_arg: 'amount', limit: 500 })
+    writeFileSync(map, JSON.stringify({ create_payout: entryFor('biz.fulfillment.payout_gate'), place_bid: entryFor('commerce.auction.bid_ceiling'), pay_bill: entryFor('bills.autopay.subscription_guard'), buy: entryFor('commerce.merchant.fashion_drop') }))
+    const w = world({ AIRLOCK_TOOL_MAP: map })
+    const spend = async (tool_name: string, amount: number) => (await w.gate({ tool_name, tool_input: { amount }, session_id: 's1' })).code
+    const all = async () => [await spend('create_payout', 10), await spend('place_bid', 10), await spend('pay_bill', 10), await spend('buy', 10)]
+    expect(await all()).toEqual([0, 0, 0, 0])
+    // The purchase alone has already tainted the session.
+    expect(await spend('buy', 10)).toBe(2)
+    expect((await w.gate(call('WebFetch'))).code).toBe(0)
+    expect(await all()).toEqual([2, 2, 2, 2])
+  })
+
   it("reads Antigravity's own payload, shares taint across its subagents, and refuses a mixed one", async () => {
     const w = world()
     const agy = (name: unknown, conversationId?: string, more: object = {}) => ({ toolCall: { id: '1', name, args: {} }, hookEventName: 'PreToolUse', conversationId, ...more })
@@ -523,6 +537,7 @@ describe('airlock receipt', () => {
       expect(plain.context).toEqual({
         v: 1,
         receipt_sha256: sha(canonicalCall(plain.receipt)),
+        policy_check_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
         policy_sha256: sha(readFileSync(join(entry, '../policy.wasm'))),
         tool_map: { builtin_sha256: expect.stringMatching(/^[0-9a-f]{64}$/), operator_sha256: null },
         action: { alg: 'HMAC-SHA256', kid: keyName!.replace('.key', ''), mac },

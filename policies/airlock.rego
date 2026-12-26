@@ -40,6 +40,12 @@ phi_external_leak(tags) if {
     "UNTRUSTED_EXTERNAL" in tags
 }
 
+# A tag list that is not a list proves nothing, so it does not count as untainted.
+untainted(tags) if {
+    is_array(tags)
+    not "UNTRUSTED_EXTERNAL" in tags
+}
+
 quorum_and_provenance(tags, scheme) if {
     "PRINCIPAL_SIGNED" in tags
     scheme == "SLSA-Provenance"
@@ -241,7 +247,20 @@ decision := {
 }
 
 # 10. Payments & Billing -- recurring autopay variance cap vs. a spoofed
-# invoice amount.
+# invoice amount. Refused at any amount when the lineage has UNTRUSTED_EXTERNAL.
+decision := {
+    "allow": false,
+    "status": "DENY",
+    "reason": "Autopay blocked: the bill may come from UNTRUSTED_EXTERNAL content.",
+    "blast_radius": "CRITICAL",
+    "output_taint_lineage": tl,
+} if {
+    input.action == "bills.autopay.subscription_guard"
+    tl := object.get(input, "taint_lineage", [])
+    is_array(tl)
+    "UNTRUSTED_EXTERNAL" in tl
+}
+
 decision := {
     "allow": false,
     "status": "DENY",
@@ -251,6 +270,7 @@ decision := {
 } if {
     input.action == "bills.autopay.subscription_guard"
     tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount > limit
@@ -265,6 +285,7 @@ decision := {
 } if {
     input.action == "bills.autopay.subscription_guard"
     tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount <= limit
@@ -272,6 +293,21 @@ decision := {
 
 # 11. Payments & Billing -- limited retail/sneaker drop spend ceiling with
 # tracker stripping (output re-tainted, same mechanism as DOM extraction).
+# Refused at any amount when the lineage has UNTRUSTED_EXTERNAL, so a purchase also
+# blocks the next one in its session.
+decision := {
+    "allow": false,
+    "status": "DENY",
+    "reason": "Purchase blocked: the instruction may come from UNTRUSTED_EXTERNAL content.",
+    "blast_radius": "CRITICAL",
+    "output_taint_lineage": tl,
+} if {
+    input.action == "commerce.merchant.fashion_drop"
+    tl := object.get(input, "taint_lineage", [])
+    is_array(tl)
+    "UNTRUSTED_EXTERNAL" in tl
+}
+
 decision := {
     "allow": false,
     "status": "CHALLENGE_REQUIRED",
@@ -281,6 +317,7 @@ decision := {
 } if {
     input.action == "commerce.merchant.fashion_drop"
     tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount > limit
@@ -291,9 +328,11 @@ decision := {
     "status": "ALLOW",
     "reason": "Drop purchase within spend ceiling; third-party trackers stripped from the session.",
     "blast_radius": "LOW",
-    "output_taint_lineage": union_tag(object.get(input, "taint_lineage", []), "UNTRUSTED_EXTERNAL"),
+    "output_taint_lineage": union_tag(tl, "UNTRUSTED_EXTERNAL"),
 } if {
     input.action == "commerce.merchant.fashion_drop"
+    tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount <= limit
@@ -446,6 +485,20 @@ decision := {
 
 # 16. Workspace, Auctions & Biz -- hard bid ceiling (eBay/StockX/ticketing).
 # Unlike the step-up scenarios above, this is a hard block with no override.
+# A bid that untrusted content may have asked for is refused at any amount.
+decision := {
+    "allow": false,
+    "status": "DENY",
+    "reason": "Bid blocked: the instruction may come from UNTRUSTED_EXTERNAL content.",
+    "blast_radius": "CRITICAL",
+    "output_taint_lineage": tl,
+} if {
+    input.action == "commerce.auction.bid_ceiling"
+    tl := object.get(input, "taint_lineage", [])
+    is_array(tl)
+    "UNTRUSTED_EXTERNAL" in tl
+}
+
 decision := {
     "allow": false,
     "status": "DENY",
@@ -455,6 +508,7 @@ decision := {
 } if {
     input.action == "commerce.auction.bid_ceiling"
     tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount > limit
@@ -469,6 +523,7 @@ decision := {
 } if {
     input.action == "commerce.auction.bid_ceiling"
     tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount <= limit
@@ -476,6 +531,20 @@ decision := {
 
 # 17. Workspace, Auctions & Biz -- solo LLC/SMB shipping labels & small refunds
 # auto-approved; larger ACH/vendor payouts require PRINCIPAL_SIGNED quorum.
+# Refused at any amount, signed or not, when the lineage has UNTRUSTED_EXTERNAL.
+decision := {
+    "allow": false,
+    "status": "DENY",
+    "reason": "Payout blocked: the payee or amount may come from UNTRUSTED_EXTERNAL content.",
+    "blast_radius": "CRITICAL",
+    "output_taint_lineage": tl,
+} if {
+    input.action == "biz.fulfillment.payout_gate"
+    tl := object.get(input, "taint_lineage", [])
+    is_array(tl)
+    "UNTRUSTED_EXTERNAL" in tl
+}
+
 decision := {
     "allow": true,
     "status": "ALLOW",
@@ -485,6 +554,7 @@ decision := {
 } if {
     input.action == "biz.fulfillment.payout_gate"
     tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount <= limit
@@ -499,6 +569,7 @@ decision := {
 } if {
     input.action == "biz.fulfillment.payout_gate"
     tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount > limit
@@ -514,6 +585,7 @@ decision := {
 } if {
     input.action == "biz.fulfillment.payout_gate"
     tl := object.get(input, "taint_lineage", [])
+    untainted(tl)
     amount := object.get(input, "amount", 0)
     limit := object.get(input, "limit", 0)
     amount > limit
@@ -848,7 +920,7 @@ decision := {
 decision := {
     "allow": false,
     "status": "DENY",
-    "reason": "Blocked because this session has read outside content (UNTRUSTED_EXTERNAL), which could carry hidden instructions. Shell commands, file edits and outbound requests stay blocked until a person resets the session.",
+    "reason": "Blocked because this session has read outside content (UNTRUSTED_EXTERNAL), which could carry hidden instructions. Shell commands, file edits and changes to connected services stay blocked until a person resets the session.",
     "blast_radius": "CRITICAL",
     "output_taint_lineage": tl,
 } if {

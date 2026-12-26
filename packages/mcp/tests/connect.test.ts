@@ -57,7 +57,7 @@ describe('connect.mjs', () => {
     const gate = json(dir, hooks)
     const command = JSON.stringify(gate).match(/node \\"([^"]*airlock\.mjs)\\" gate/)
     expect(existsSync(command![1]!)).toBe(true)
-  })
+  }, 30_000)
 
   it('warns when Codex has an AirLock hook switched off, and leaves its settings alone', () => {
     // A stand-in for Codex: its installer succeeds and does nothing.
@@ -82,6 +82,27 @@ describe('connect.mjs', () => {
     expect(codex(state('stop', false) + state('pre_tool_use', true))).toContain('switched off in Codex: Stop. Receipts are not sealed')
     expect(codex(state('post_tool_use', false) + state('stop', true))).toContain('switched off in Codex: PostToolUse. AirLock cannot report tools that ran unchecked')
     expect(codex(state('stop', false) + state('pre_tool_use', false))).toContain('PreToolUse and Stop. AirLock blocks nothing until you enable them')
+  }, 30_000)
+
+  it('stops Codex from typing into running programs, and warns when Codex does not know the setting', () => {
+    const path = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+    const codex = (knows: boolean) => {
+      const [bin, home] = [tempDir(), tempDir()]
+      const code = knows ? 0 : 1
+      writeFileSync(join(bin, 'codex.cmd'), `@echo %*>>"${join(home, 'calls')}"\r\n@if "%1"=="features" exit /b ${code}\r\n@exit /b 0\r\n`)
+      writeFileSync(join(bin, 'codex'), `#!/bin/sh\necho "$*" >> "${join(home, 'calls')}"\n[ "$1" = features ] && exit ${code}\nexit 0\n`, { mode: 0o755 })
+      const r = spawnSync(process.execPath, [join(share, 'connect.mjs'), 'codex'], { encoding: 'utf8', env: { ...process.env, [path]: `${bin}${delimiter}${process.env[path]}`, CODEX_HOME: home } })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain('Connected.')
+      expect(readFileSync(join(home, 'calls'), 'utf8')).toContain('features disable unified_exec_tty')
+      return r
+    }
+    const done = codex(true)
+    expect(done.stdout).toContain('can no longer type into a running program')
+    expect(done.stderr).toBe('')
+    const old = codex(false)
+    expect(old.stdout).not.toContain('can no longer type')
+    expect(old.stderr).toContain('Codex can still type into a running program')
   }, 30_000)
 
   it('says what to do when Codex still has the installed plugin open', () => {

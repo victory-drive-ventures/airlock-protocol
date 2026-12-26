@@ -332,11 +332,11 @@ export function classifyTool(tool: Pick<ParsedTool, 'name' | 'description'>, opt
   if (has(tokens, ['bid', 'bids', 'auction'])) {
     return {
       action: 'commerce.auction.bid_ceiling',
-      taint_lineage: [],
+      taint_lineage: ue,
       amount_arg: 'amount',
       limit: opts.limit || 500,
       rule: 'auction',
-      rationale: 'Hard bid ceiling. No step-up override exists.',
+      rationale: 'Hard bid ceiling. No step-up override exists. Tainted instructions are denied.',
     }
   }
 
@@ -352,7 +352,8 @@ export function classifyTool(tool: Pick<ParsedTool, 'name' | 'description'>, opt
   }
 
   if (has(tokens, ['pay', 'payment', 'payments', 'transfer', 'payout', 'payouts', 'charge', 'checkout', 'purchase', 'remit', 'invoice'])) {
-    if (opts.context === 'business' || has(tokens, ['payout', 'payouts'])) {
+    // airlock-mcp up to 0.1.10 ignores taint in payout_gate. transfer_guard denies it there too, so an exported map is safe with either.
+    if (!opts.sessionTainted && (opts.context === 'business' || has(tokens, ['payout', 'payouts']))) {
       return {
         action: 'biz.fulfillment.payout_gate',
         taint_lineage: [],

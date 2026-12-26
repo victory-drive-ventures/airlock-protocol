@@ -472,7 +472,7 @@ Before the plates: the sanctions list must be verified (signed by a pinned publi
 its `next_update`), a counterparty in a listed jurisdiction is denied (`CRITICAL`), and when
 data-residency regions are set, egress outside them is denied.
 
-### 10.6 CNSA 2.0 hybrid receipts and key custody
+### 10.6 Hybrid post-quantum receipts and key custody
 
 Two receipt profiles, chosen by the verifier's key pin, never by the envelope:
 
@@ -481,7 +481,8 @@ Two receipt profiles, chosen by the verifier's key pin, never by the envelope:
   ML-DSA-65 signature over the same DSSE PAE must verify. Airlock ships no ML-DSA code: the
   host supplies the verifier, which `strictPqVerifier` wraps with FIPS 204 size checks
   (1952-byte public key, 3309-byte signature) and fail-closed error handling. A hybrid pin
-  refuses ES256-only envelopes.
+  refuses ES256-only envelopes. The profile name is an identifier, not a compliance claim:
+  CNSA 2.0 requires ML-DSA-87, so this profile does not meet it.
 
 Key custody: `deriveCustodyKey` turns a WebAuthn PRF extension output into a non-extractable
 AES-GCM key (HKDF-SHA-256, salted with the credential id, purpose as info), which seals the

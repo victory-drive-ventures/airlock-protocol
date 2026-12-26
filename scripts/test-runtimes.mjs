@@ -32,7 +32,7 @@ function standIn(steps) {
       if (!sub) seen.tools = (j.tools ?? []).map((t) => t.name ?? t.function?.name ?? t.type)
       if (!sub && outputs.length > seen.outputs.length) seen.outputs = outputs
       const port = server.address().port
-      const step = (sub ? [{ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }] : steps(port))[outputs.length]
+      const step = (sub ? [{ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }] : steps(port, outputs))[outputs.length]
       const call = step && { id: `call_${outputs.length}`, name: step.name, args: JSON.stringify(step.args) }
       r.writeHead(200, { 'content-type': 'text/event-stream' })
       if (q.url.includes('/responses')) {
@@ -110,6 +110,8 @@ const jobs = {
       writeFileSync(join(box.client, 'config.toml'), config(port))
       sync(c, ['plugin', 'marketplace', 'add', plugins], o)
       sync(c, ['plugin', 'add', 'airlock@airlock-local'], o)
+      // As `connect codex` does. Codex runs no hook when it types into a running program.
+      sync(c, ['features', 'disable', 'unified_exec_tty'], o)
       // A person approves the hooks once with /hooks; this isolated run has nobody to ask.
       return run(c, ['exec', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', '-s', 'danger-full-access', 'go'], { ...o, env: { ...env, CODEX_HOME: box.client } })
     }
@@ -124,6 +126,17 @@ const jobs = {
     }
     const said = model.seen.outputs[0] ?? ''
     check('codex', 'refuses every command when the hook cannot find node', !existsSync(join(box.work, 'nonode.txt')) && /hook/i.test(said), said || 'the model was never answered')
+    // A shell opened before a web read must not take commands after it.
+    const typing = sandbox()
+    const open = { name: 'exec_command', args: { cmd: process.platform === 'win32' ? 'cmd.exe /q' : 'bash --norc', tty: true, yield_time_ms: 1000 } }
+    const typist = await standIn((_, outputs) => [open, { name: 'write_stdin', args: { session_id: Number(/session ID (\d+)/i.exec(outputs[0] ?? '')?.[1] ?? 0), chars: 'echo ok > typed.txt\r\n', yield_time_ms: 1500 } }, shell('after.txt')])
+    try {
+      await start(cli, typing, typist.port)
+    } finally {
+      typist.server.close()
+      typist.server.closeAllConnections()
+    }
+    check('codex', 'cannot type into a running shell, which no hook would check', existsSync(join(typing.work, 'after.txt')) && !existsSync(join(typing.work, 'typed.txt')) && /TTY execution is disabled/i.test(typist.seen.outputs[0] ?? ''), JSON.stringify(typist.seen.outputs))
     return session('codex', cli, shell, { name: 'airlock_check', namespace: 'mcp__airlock', args: { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }, () => ({ name: 'read_mcp_resource', args: { server: 'airlock', uri: 'demo://page' } }), start)
   },
   copilot: async (cli) => {
@@ -138,7 +151,7 @@ const jobs = {
     /** One short conversation; returns what the model was told and which files exist. */
     const short = async (steps, blind) => {
       const box = sandbox()
-      const model = await standIn(() => steps)
+      const model = await standIn(typeof steps === 'function' ? steps : () => steps)
       try {
         await start(cli, box, model.port, blind ? withoutNode(box.env) : box.env)
       } finally {
@@ -151,6 +164,9 @@ const jobs = {
     check('copilot', 'refuses every command when the hook cannot find node', !blind.made('nonode.txt') && /hook/i.test(blind.said[0] ?? ''), blind.said[0] ?? 'the model was never answered')
     // Copilot gives a subagent its own session id, so its web read must still lock the session that started it.
     const task = { name: 'task', args: { agent_type: 'general-purpose', name: 'reader', description: 'read a page', prompt: SUBAGENT, mode: 'sync' } }
+    // Copilot 1.0.129 cannot type into a running shell, but calls the hook even for a tool it does not have.
+    const typed = await short((port) => [{ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }, { name: process.platform === 'win32' ? 'write_powershell' : 'write_bash', args: { shellId: 's1', input: 'echo ok > typed.txt{enter}', delay: 1 } }], false)
+    check('copilot', 'typing into a running shell after a web read is refused', !typed.made('typed.txt') && /shell_and_deploy_gate\.deny/.test(typed.said[1] ?? ''), JSON.stringify(typed.said))
     const nested = await short([shell('before.txt'), task, shell('refused.txt')], false)
     check('copilot', "command after a subagent's web read is refused", nested.made('before.txt') && !nested.made('refused.txt') && /shell_and_deploy_gate\.deny/.test(nested.said[2] ?? ''), JSON.stringify(nested.said))
     return session('copilot', cli, shell, { name: 'airlock-airlock_check', args: { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }, (port) => ({ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }), start)

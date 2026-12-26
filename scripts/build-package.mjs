@@ -3,12 +3,14 @@
 // Bundles packages/<name> into one self-contained file plus the compiled policy.
 //   node scripts/build-package.mjs <cli|mcp> [--out <dir>]
 // Nothing here publishes.
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { writePluginFiles } from './plugin-files.mjs'
+import { policyRules } from './policy-rules.mjs'
 
 const [, , name, flag, dir] = process.argv
 if (!['cli', 'mcp'].includes(name) || (flag !== undefined && (flag !== '--out' || !dir))) {
@@ -21,7 +23,9 @@ const outdir = resolve(dir ?? join(pkg, 'dist'))
 const { version } = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8'))
 
 mkdirSync(outdir, { recursive: true })
-const result = await build({
+const rules = policyRules(readFileSync(join(root, 'policies/airlock.rego'), 'utf8'))
+/** `check` is the policy check's own result, which only a finished bundle can compute. */
+const bundle = (check) => build({
   absWorkingDir: root,
   entryPoints: [join(pkg, 'src/index.ts')],
   outfile: join(outdir, 'index.js'),
@@ -32,11 +36,15 @@ const result = await build({
   legalComments: 'none',
   // yaml and sprintf-js (used by opa-wasm) are CommonJS and call require() for Node built-ins.
   banner: { js: `#!/usr/bin/env node\n// SPDX-License-Identifier: Apache-2.0\nimport { createRequire as __createRequire } from 'node:module'\nconst require = __createRequire(import.meta.url)` },
-  define: { __AIRLOCK_VERSION__: JSON.stringify(version) },
+  define: { __AIRLOCK_VERSION__: JSON.stringify(version), __AIRLOCK_POLICY_RULES__: JSON.stringify(rules), __AIRLOCK_POLICY_CHECK__: JSON.stringify(check) },
   metafile: true,
   logLevel: 'warning',
 })
 copyFileSync(join(root, 'public/policy.wasm'), join(outdir, 'policy.wasm'))
+await bundle(null)
+// A conflict, a rule nothing reaches or an unexpected allow exits 1 here, so such a policy is never packaged.
+const { policy_sha256, result_sha256 } = JSON.parse(execFileSync(process.execPath, [join(outdir, 'index.js'), 'policy', 'check', '--json'], { encoding: 'utf8' }))
+const result = await bundle({ policy_sha256, result_sha256 })
 const notices = dir ? mkdtempSync(join(tmpdir(), 'airlock-notices-')) : pkg
 for (const f of ['LICENSE', 'NOTICE']) copyFileSync(join(root, f), join(notices, f))
 // The bundle contains these packages, so their notices travel with it.
@@ -57,7 +65,9 @@ if (dir) rmSync(notices, { recursive: true, force: true })
 
 // One-way boundary, checked on what was really bundled rather than on import strings.
 const allowed = /^(packages\/(cli|mcp)\/src\/|src\/(lib|wire)\/|spec\/|node_modules\/(@open-policy-agent\/opa-wasm|sprintf-js|yaml)\/|(\.\.\/tarmac-core|node_modules\/@airlock\/tarmac)\/)/
-const stray = Object.keys(result.metafile.inputs).map((i) => i.replace(/\\/g, '/')).filter((i) => !allowed.test(i))
+// esbuild lists the values defined above as inputs too.
+const defined = ['<define:__AIRLOCK_POLICY_CHECK__>', '<define:__AIRLOCK_POLICY_RULES__>']
+const stray = Object.keys(result.metafile.inputs).map((i) => i.replace(/\\/g, '/')).filter((i) => !allowed.test(i) && !defined.includes(i))
 if (stray.length) throw new Error(`bundled files from outside the open layers: ${stray.join(', ')}`)
 // Nothing that ships may name the computer it was built on.
 const home = homedir().replace(/\\/g, '/').toLowerCase()

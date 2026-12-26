@@ -71,6 +71,7 @@ footer{padding:36px 0 48px;font-size:14px}
 <p id="swarm" class="soft" hidden></p>
 <p id="backup" class="soft" hidden></p>
 <p id="ran" class="soft" hidden></p>
+<p id="trial" class="soft" hidden></p>
 <p id="gaps" class="DENY" role="alert" hidden></p>
 <h2 id="whyh"></h2><ul id="why"></ul>
 <h2>Timeline</h2>
@@ -156,10 +157,10 @@ const toRow = (line) => {
   const e = JSON.parse(line), r = e.unmapped.receipt, d = r.decision
   const [, kind = '', agent = '', tool = String(r.scenario_id), session = ''] = /^([^:@]+)(?:@([a-z0-9-]+))?:(.*)#([0-9a-f]+)(?:-[^#]*)?$/.exec(r.scenario_id) ?? []
   const unknown = String(r.action).startsWith('mcp.unmapped.')
-  const outside = d.status === 'DENY' && r.taint_lineage?.includes('UNTRUSTED_EXTERNAL')
+  const outside = d.status === 'DENY' && !e.unmapped.context?.lease?.refused && r.taint_lineage?.includes('UNTRUSTED_EXTERNAL')
   const gap = kind === 'cli-observe'
   const next = gap ? 'Check what this tool did. Then make sure AirLock\'s hooks are on, and start a new agent session.' : d.status === 'CHALLENGE_REQUIRED' ? 'AirLock held this action. If it should happen, a person needs to do it another way.' : d.status !== 'DENY' ? '' : unknown ? 'If you don\'t recognize this tool, leave it blocked. If you trust it, whoever manages AirLock can add a rule for it.' : outside ? 'Nothing, if you didn\'t need this action. To carry on, start a new agent session, which begins without the outside content.' : 'Check the reason above with whoever manages AirLock.'
-  return { e, next, seq: e.unmapped.seq, who: e.unmapped.context?.agent ?? null, app: e.unmapped.context?.app, seen: Boolean(e.unmapped.context?.call), outcome: e.unmapped.context?.outcome, at: Date.parse(r.issued_at), status: d.status, session, gap, advisory: kind === 'mcp-check', agent: Object.hasOwn(AGENTS, agent) ? AGENTS[agent] : agent,
+  return { e, next, seq: e.unmapped.seq, who: e.unmapped.context?.agent ?? null, app: e.unmapped.context?.app, seen: Boolean(e.unmapped.context?.call), outcome: e.unmapped.context?.outcome, local: e.unmapped.context?.local, at: Date.parse(r.issued_at), status: d.status, session, gap, advisory: kind === 'mcp-check', agent: Object.hasOwn(AGENTS, agent) ? AGENTS[agent] : agent,
     tool: r.action === 'airlock.gate.error' ? 'Unknown tool' : tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool,
     what: unknown ? 'Use a tool AirLock has no rule for' : ACTIONS[r.action] ?? String(r.action),
     why: d.status === 'ALLOW' ? 'Within the rules.' : unknown ? 'No rule covers this tool, and unknown tools are blocked.' : outside ? 'The agent had already read outside content, which could carry hidden instructions.' : String(d.reason) }
@@ -197,6 +198,12 @@ function ran(live) {
   return `After AirLock allowed ${many(known.length, 'action')}: ${parts.join('; ')}.${free ? ` The app's own permission questions were off for ${many(free, 'action')}.` : ''}`
 }
 const RESULT = (r) => !r.outcome ? 'None seen. It may have been declined, stopped partway or still running.' : ({ failed: 'Returned an error', finished: 'Finished. The app didn\'t say if it failed' }[r.outcome.status] ?? 'Ran') + (Number.isFinite(r.outcome.ms) ? `, ${(r.outcome.ms / 1000).toLocaleString([], { maximumFractionDigits: 1 })} seconds` : '')
+const LOCAL = { read: 'This file looks like someone else wrote it: it came with a package, a download or a cloned repository. AirLock only notes this for now.', would_refuse: 'The agent had read a file that someone else wrote. AirLock allowed this, and would block it if such files counted as outside content.' }
+// A trial, so it reports and changes nothing.
+function trial(live) {
+  const n = (s) => live.filter((r) => r.local === s).length, [read, would] = [n('read'), n('would_refuse')]
+  return read || would ? `Trial, nothing was blocked: agents read ${many(read, 'local file')} that someone else wrote. ${would ? `${many(would, 'later action')} would have been blocked if AirLock treated those files like web pages.` : 'No later action would have been blocked because of it.'}` : ''
+}
 const MODES = { default: 'Asks when needed', acceptEdits: 'File changes accepted automatically', plan: 'Planning only', bypassPermissions: 'Never asks' }
 
 // ---- Example: made here and signed with a throwaway key, so it goes through the same checks ----
@@ -241,6 +248,8 @@ function draw() {
   }))
   $('swarm').textContent = swarm(live)
   $('swarm').hidden = !$('swarm').textContent
+  $('trial').textContent = trial(live)
+  $('trial').hidden = !$('trial').textContent
   $('ran').textContent = ran(live)
   $('ran').hidden = !$('ran').textContent
   $('gaps').textContent = gaps.length ? `${many(gaps.length, 'tool call')} ran without AirLock's approval. Search for "ran" to see ${gaps.length === 1 ? 'it' : 'them'}.` : ''
@@ -268,7 +277,7 @@ function draw() {
 function detail(r) {
   // What the same agent session did just before, so a block makes sense at a glance.
   const story = r.session ? rows.filter((x) => x.session === r.session && x.seq <= r.seq).slice(-5) : [r]
-  const facts = [['Agent', r.agent || 'Not recorded'], ['Made by', r.who === 'main' ? 'The lead agent' : r.who ? `Helper agent ${r.who}` : 'Not reported'], ...(r.seen && (r.status === 'ALLOW' || r.gap) ? [['Result', RESULT(r)]] : []), ...(r.app?.mode ? [['App permissions', Object.hasOwn(MODES, r.app.mode) ? MODES[r.app.mode] : r.app.mode]] : []), ...(r.app?.model ? [['Model', r.app.model]] : []), ['Why', r.why], ...(r.next ? [['What to do', r.next]] : []), ...(r.advisory ? [['Note', 'Advisory check only. It looked up a decision and couldn\'t block anything.']] : []), ['Receipt', `Number ${r.seq}, ${time(r.at)}`]]
+  const facts = [['Agent', r.agent || 'Not recorded'], ['Made by', r.who === 'main' ? 'The lead agent' : r.who ? `Helper agent ${r.who}` : 'Not reported'], ...(r.seen && (r.status === 'ALLOW' || r.gap) ? [['Result', RESULT(r)]] : []), ...(r.app?.mode ? [['App permissions', Object.hasOwn(MODES, r.app.mode) ? MODES[r.app.mode] : r.app.mode]] : []), ...(r.app?.model ? [['Model', r.app.model]] : []), ['Why', r.why], ...(r.next ? [['What to do', r.next]] : []), ...(Object.hasOwn(LOCAL, r.local ?? '') ? [['Trial', LOCAL[r.local]]] : []), ...(r.advisory ? [['Note', 'Advisory check only. It looked up a decision and couldn\'t block anything.']] : []), ['Receipt', `Number ${r.seq}, ${time(r.at)}`]]
   return el('div', { className: 'body' },
     ...(story.length > 1 ? [el('h4', { textContent: 'What happened in this session' }), el('ol', { className: 'steps' }, ...story.map((x) => el('li', {}, el('span', { className: 't', textContent: clock(x.at) }), el('span', { className: 'g', textContent: x.what }), pill(x))))] : []),
     el('dl', {}, ...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })])),

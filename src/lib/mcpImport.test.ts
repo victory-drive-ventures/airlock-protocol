@@ -109,6 +109,29 @@ describe('classifyTool fails closed', () => {
     expect(decide(mappingToInput(m, 10)).status).toBe('DENY')
   })
 
+  it('denies every payout from a tainted session, whatever the amount', () => {
+    for (const [name, context] of [['create_payout', 'payments'], ['create_payout', 'business'], ['pay_vendor', 'business']] as const) {
+      const m = classifyTool({ name, description: '' }, opts({ context }))
+      for (const amount of [10, 5000, undefined]) expect(decide(mappingToInput(m, amount)).status, `${name} in ${context}, ${amount}`).toBe('DENY')
+    }
+  })
+
+  it('denies a bid from a tainted session, and keeps the ceiling without taint', () => {
+    const bid = (sessionTainted: boolean, amount: number) => decide(mappingToInput(classifyTool({ name: 'place_bid', description: '' }, opts({ sessionTainted })), amount)).status
+    expect([bid(true, 10), bid(true, 5000), bid(false, 10), bid(false, 5000)]).toEqual(['DENY', 'DENY', 'ALLOW', 'DENY'])
+  })
+
+  it('denies a tainted call to payout_gate itself, as an older exported map makes it', () => {
+    expect(decide({ action: 'biz.fulfillment.payout_gate', taint_lineage: ['UNTRUSTED_EXTERNAL'], amount: 10, limit: 500 }).status).toBe('DENY')
+  })
+
+  it('keeps the payout quorum for a session without taint', () => {
+    const m = classifyTool({ name: 'create_payout', description: '' }, opts({ sessionTainted: false }))
+    expect(m.rule).toBe('payout')
+    expect(decide(mappingToInput(m, 10)).status).toBe('ALLOW')
+    expect(decide(mappingToInput(m, 5000)).status).toBe('CHALLENGE_REQUIRED')
+  })
+
   it('steps up every privileged execution', () => {
     for (const name of ['execute_command', 'merge_pull_request', 'deploy_service']) {
       const m = classifyTool({ name, description: '' }, opts())

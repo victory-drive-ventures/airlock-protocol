@@ -49,7 +49,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
   rules: () => <>
     <p>What the policy in the package answers. “After” means after the session has read anything from the web.</p>
     <Table head={['The agent wants to', 'Before', 'After']} rows={DEFAULT_RULES.map((r) => [r.what, <Verdict key="b">{r.before}</Verdict>, <Verdict key="a">{r.after}</Verdict>])} />
-    <p>Tool names differ between agents. AirLock knows the built-in ones for all six agents on the Connect page. Anything else counts as unclassified.</p>
+    <p>Tool names differ between agents. AirLock knows the built-in ones for all six agents on the Connect page. Anything else counts as unclassified, unless you added rules for it under Your own tools.</p>
   </>,
   commands: () => <>
     <p>You need Node.js 20.19 or newer.</p>
@@ -66,7 +66,11 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
     <Terms rows={SETTINGS.map((s) => [s.name, s.does])} />
   </>,
   tools: () => <>
-    <p>To use a tool AirLock doesn’t know, such as one from another MCP server, say what kind of action it is. Save this as a JSON file and set <code>AIRLOCK_TOOL_MAP</code> to its path:</p>
+    <p>AirLock refuses a connected service’s tools until you add its rules. It has rules for 58 services, such as Notion and Slack. 46 of them haven’t been tested on a real account yet:</p>
+    <Code>npx @victorydriveventures/airlock-mcp service add notion</Code>
+    <p>Run <code>service list</code> to see them all. Name the server in your agent exactly as in that list, because the rules go by its name. They were tested in Claude Code only.</p>
+    <h4>A tool that isn’t on the list</h4>
+    <p>Say what kind of action it is. Save this as a JSON file and set <code>AIRLOCK_TOOL_MAP</code> to its path:</p>
     <Code>{`{
   "mcp__tracker__get_issue": {
     "action": "mcp.browser.extract_dom",
@@ -78,7 +82,9 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
       <li><strong>action</strong> is the policy rule to apply. This one treats the tool like reading a web page, which is right for anything that returns text other people wrote.</li>
       <li><strong>taint_lineage</strong> labels the data the tool handles. Leave it empty if you aren’t sure.</li>
     </ul>
-    <p>A mistake in this file refuses every call until you fix it. Your entries replace the built-in ones, so check them carefully.</p>
+    <p>A mistake in this file refuses every call until you fix it. Your entries replace the built-in ones, so check them carefully. While <code>AIRLOCK_TOOL_MAP</code> is set, rules added with <code>service add</code> are ignored.</p>
+    <h4>When a server changes its tools</h4>
+    <p>An MCP server can change a tool’s description after you start to trust it. <code>pin run</code> puts a relay in front of one server and holds back every tool you haven’t approved, or that has changed since. A pinned server still needs rules as well.</p>
   </>,
   'mcp-server': () => <>
     <p>The MCP server lets an agent ask what the policy would say. <strong>It blocks nothing.</strong> Blocking is done by the hook that <code>connect</code> sets up.</p>
@@ -110,8 +116,9 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
     <ul>
       <li><strong>What it shows:</strong> changing a sealed receipt, or removing one from the middle, makes the check fail.</li>
       <li><strong>What it can’t show:</strong> someone using your computer account could delete receipts that aren’t sealed yet, or replace the whole folder.</li>
-      <li><strong>How to cover that:</strong> keep the hash that <code>receipt seal</code> prints somewhere that account can’t change.</li>
+      <li><strong>How to cover that:</strong> keep the hash that <code>receipt seal</code> prints somewhere that account can’t change, or let <code>receipt backup --folder</code> save it after every seal. Use a folder that keeps old versions.</li>
     </ul>
+    <p><strong>Why was this refused?</strong> <code>receipt replay 12</code> decides receipt 12 again with the same policy, and shows whether something the session read earlier caused the answer.</p>
     <p>Each seal uses a new private key that is never saved. Only the public key is kept, for checking.</p>
     <Go onClick={guide}>Quick answers in the Guide</Go>
     <p><strong>What a receipt leaves out:</strong> the command itself, its contents and the person’s name. It records the tool and the decision. The agent’s name comes from its AirLock setup, so treat it as a label, not proof of identity.</p>
@@ -120,6 +127,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
     <ul>
       <li><strong>Your agent enforces the answer.</strong> AirLock is a guardrail, not a sandbox. If an agent skips its hooks, AirLock can’t stop it. In some agents, a hook that fails to run lets the call through; the Connect page says which.</li>
       <li><strong>It judges the tool, not the command.</strong> A shell command that downloads a page doesn’t mark the session as having read the web.</li>
+      <li><strong>It treats local files as trusted.</strong> For files other people wrote, such as a README in a repository you just cloned, it records what it would have blocked, but blocks nothing yet.</li>
       <li><strong>It trusts proofs checked elsewhere.</strong> The policy takes an attestation as already verified. The software that calls it has to do that check.</li>
       <li><strong>Command-line agents only.</strong> Desktop apps aren’t supported.</li>
     </ul>

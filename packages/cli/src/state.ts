@@ -62,6 +62,11 @@ export function addTaint(key: string, tags: readonly string[]): void {
   for (const tag of restrictive(tags)) writeFileSync(join(ensure(sessionDir(key)), tag), '', { mode: 0o600 })
 }
 
+/** Beside the taint, but not taint: `readTaint` never returns it, and `session reset` clears both. */
+const LOCAL = 'LOCAL_FROM_OUTSIDE'
+export const markLocal = (key: string): void => writeFileSync(join(ensure(sessionDir(key)), LOCAL), '', { mode: 0o600 })
+export const hasLocal = (key: string): boolean => existsSync(join(sessionDir(key), LOCAL))
+
 // ---------------------------------------------------------------- subagents that have a session id of their own:
 // one file per subagent, naming its parent. Only the hook writes them, never a what-if check, whose input a model chooses.
 
@@ -178,6 +183,29 @@ export function actionKey(): { kid: string; key: Buffer } {
   return { kid: id(key), key }
 }
 
+// ---------------------------------------------------------------- exact copies of the policies and tool maps that decided,
+// named by their own hash, for `airlock receipt replay`
+
+const copiesDir = (): string => join(stateDir(), 'copies')
+/** A copy that cannot be saved only costs a later replay, so it never changes a decision. */
+export function keepCopies(files: readonly (readonly [string, string | Uint8Array])[]): void {
+  for (const [hash, data] of files) {
+    try {
+      if (!existsSync(join(copiesDir(), hash))) writeNew(copiesDir(), hash, data)
+    } catch {
+      /* a parallel hook may have saved it first */
+    }
+  }
+}
+/** Undefined when there is no copy. A copy that no longer matches its name is an error. */
+export function readCopy(hash: string): Buffer | undefined {
+  const file = join(copiesDir(), hash)
+  if (!/^[0-9a-f]{64}$/.test(hash) || !existsSync(file)) return
+  const data = readFileSync(file)
+  if (createHash('sha256').update(data).digest('hex') !== hash) throw new Error(`the saved copy ${file} was changed`)
+  return data
+}
+
 // ---------------------------------------------------------------- keys (public halves only)
 
 const keyFile = (kid: string): string => join(stateDir(), '.well-known', 'airlock', 'keys', `${kid}.jwk`)
@@ -194,6 +222,61 @@ export function readLines(name: string): string[] {
   if (!existsSync(file)) return []
   const text = readFileSync(file, 'utf8')
   return text.slice(0, text.lastIndexOf('\n') + 1).split('\n').filter((l) => l.length > 0)
+}
+
+// ---------------------------------------------------------------- rules for connected services (`airlock service add`)
+
+export const serviceFile = (): string => join(stateDir(), 'service-tools.json')
+export const writeServices = (map: object): void => writeNew(stateDir(), 'service-tools.json', JSON.stringify(map, null, 2) + '\n')
+
+// ---------------------------------------------------------------- what MCP servers say about their tools (`airlock pin`)
+
+/** Tool name to its whole definition, as canonical JSON. */
+export type Definitions = Readonly<Record<string, string>>
+const pinFile = (name: string, which: 'approved' | 'seen'): string => `${name}.${which}.json`
+export function readPin(name: string, which: 'approved' | 'seen'): Definitions | undefined {
+  const file = join(stateDir(), 'pins', pinFile(name, which))
+  if (!existsSync(file)) return
+  const d = JSON.parse(readFileSync(file, 'utf8')) as unknown
+  if (typeof d !== 'object' || d === null || Array.isArray(d) || Object.values(d).some((v) => typeof v !== 'string')) throw new Error(`${file} is damaged`)
+  return d as Definitions
+}
+export const writePin = (name: string, which: 'approved' | 'seen', d: Definitions): void => writeNew(join(stateDir(), 'pins'), pinFile(name, which), JSON.stringify(d, null, 2) + '\n')
+
+// ---------------------------------------------------------------- limits on helper agents, and the leases made from them
+
+/** Type of helper agent to the policy actions it may use. Undefined, and leases are off, when there are none. */
+export function readLimits(): Readonly<Record<string, string[]>> | undefined {
+  const file = join(stateDir(), 'helper-limits.json')
+  if (!existsSync(file)) return
+  const d = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string[]>
+  if (typeof d !== 'object' || d === null || Array.isArray(d) || !Object.values(d).every((v) => Array.isArray(v) && v.length > 0 && v.every((a) => typeof a === 'string'))) throw new Error(`${file} is damaged`)
+  return Object.keys(d).length ? d : undefined
+}
+export const writeLimits = (d: Readonly<Record<string, string[]>>): void => writeNew(stateDir(), 'helper-limits.json', JSON.stringify(d, null, 2) + '\n')
+
+const leasesDir = (session = ''): string => join(stateDir(), 'leases', session)
+export function readLease(session: string, holder: string): string | undefined {
+  const file = join(leasesDir(session), `${holder}.json`)
+  return existsSync(file) ? readFileSync(file, 'utf8') : undefined
+}
+export function writeLease(session: string, holder: string, text: string): void {
+  try {
+    writeNew(leasesDir(session), `${holder}.json`, text)
+  } catch (e) {
+    // Windows refuses the rename while a parallel hook reads or writes the same lease. That one is as good.
+    if (readLease(session, holder) === undefined) throw e
+  }
+}
+/** Which agents started a helper of this type (or, for `any`, of a type they did not name). One marker file each. */
+export const recordStart = (session: string, type: string, by: string): void => writeFileSync(join(ensure(leasesDir(session)), `${by}.started.${type}`), '', { mode: 0o600 })
+export function readStarters(session: string, type: string): string[] {
+  const dir = leasesDir(session)
+  if (!existsSync(dir)) return []
+  return [...new Set(readdirSync(dir).map((f) => f.split('.started.')).filter(([, t]) => t === type || t === 'any').map(([by]) => by!))]
+}
+export function dropOldLeases(): void {
+  if (existsSync(leasesDir())) for (const s of readdirSync(leasesDir())) if (Date.now() - statSync(leasesDir(s)).mtimeMs > CALL_DAYS * 864e5) rmSync(leasesDir(s), { recursive: true, force: true })
 }
 
 // ---------------------------------------------------------------- where fingerprints are backed up to

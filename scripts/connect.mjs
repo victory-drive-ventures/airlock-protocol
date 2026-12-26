@@ -167,6 +167,18 @@ function codexHooksOff() {
   return [...off].sort()
 }
 
+/**
+ * Codex runs no hook when it types into a program that is already running (`write_stdin`), so a shell opened before a web
+ * read would take commands after it. Without a terminal, Codex closes every program's input. Tells whether that worked:
+ * a Codex too old to know the setting must not stop the rest.
+ */
+function closeCodexInput() {
+  const line = 'codex features disable unified_exec_tty'
+  console.log(`  ${line}`)
+  return spawnSync(line, { shell: true, stdio: 'ignore', timeout: 60_000 }).status === 0
+}
+let codexInputClosed = false
+
 const AGENTS = {
   'claude-code': { folder: 'claude', project: true, next: 'Start Claude Code in that project.', connect(cwd) {
     run('claude', ['plugin', 'marketplace', 'add', here, '--scope', 'local'], { cwd })
@@ -175,9 +187,14 @@ const AGENTS = {
   codex: { folder: 'codex', next: 'Start Codex, type /hooks, approve all three AirLock hooks (PreToolUse, PostToolUse and Stop), and check that they are enabled. If /hooks lists fewer than three, close Codex and start it again. Do this again after every update: until then nothing is blocked.', connect() {
     run('codex', ['plugin', 'marketplace', 'add', here], { replace: ['plugin', 'marketplace', 'remove', 'airlock-local'] })
     run('codex', ['plugin', 'add', 'airlock@airlock-local'])
+    codexInputClosed = closeCodexInput()
+    if (codexInputClosed) console.log('  Codex can no longer type into a running program: AirLock cannot check what it types there.')
   }, warn() {
     const off = codexHooksOff()
-    if (off.length) return `switched off in Codex: ${off.join(' and ')}. ${off.includes('PreToolUse') ? 'AirLock blocks nothing' : off.includes('Stop') ? 'Receipts are not sealed' : 'AirLock cannot report tools that ran unchecked'} until you enable ${off.length > 1 ? 'them' : 'it'} in /hooks. A hook can be trusted and still be off.`
+    const said = []
+    if (!codexInputClosed) said.push('Codex can still type into a running program, and AirLock cannot check that. A shell opened before a web read would take commands after it. Update Codex and run connect again.')
+    if (off.length) said.push(`switched off in Codex: ${off.join(' and ')}. ${off.includes('PreToolUse') ? 'AirLock blocks nothing' : off.includes('Stop') ? 'Receipts are not sealed' : 'AirLock cannot report tools that ran unchecked'} until you enable ${off.length > 1 ? 'them' : 'it'} in /hooks. A hook can be trusted and still be off.`)
+    return said.join('\nWarning: ')
   } },
   copilot: { folder: 'copilot', next: 'Start Copilot CLI in any project.', connect() {
     run('copilot', ['plugin', 'marketplace', 'add', here], { replace: ['plugin', 'marketplace', 'remove', 'airlock-local', '--force'] })

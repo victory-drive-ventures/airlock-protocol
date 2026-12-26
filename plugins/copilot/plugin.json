@@ -1,6 +1,6 @@
 {
   "name": "airlock",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "displayName": "AirLock",
   "description": "Checks every tool call against a local policy and seals signed receipts (GitHub Copilot).",
   "author": {

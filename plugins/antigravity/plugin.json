@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "displayName": "AirLock",
   "name": "airlock",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Checks every tool call against a local policy and seals signed receipts (Antigravity).",
   "author": {
     "name": "Victory Drive Ventures LLC",

@@ -31,6 +31,11 @@ keeps running in the background after you close it, and this also stops any work
 
 `connect codex` warns you when one of them is switched off. It cannot tell whether you have approved them.
 
+`connect codex` also runs `codex features disable unified_exec_tty`. Codex runs no hook when it types into a program that is
+already running, so with AirLock 0.1.10 and earlier, a shell opened before a web read could still take commands after it, with no
+receipt (seen in Codex 0.180.0). With the setting off, Codex cannot type into running programs at all, such as a password prompt
+or a Python console. If you turn it back on, that gap is back. Restart Codex after connecting.
+
 To check it, ask the agent to search the web, wait for the result, and then run a shell command. The command must be refused. AirLock is a
 guardrail, not a sandbox: the agent's own client enforces the block. Command-line agents only.
 
@@ -131,7 +136,7 @@ jobs:
         run: |
           git fetch origin "$HEAD"
           git fetch origin "+refs/notes/airlock/$HEAD:refs/notes/airlock/$HEAD" || true
-          npx -y @victorydriveventures/airlock-mcp@0.1.10 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
+          npx -y @victorydriveventures/airlock-mcp@0.1.11 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
 ```
 
 `pull_request_target` takes this file and the signers list from your default branch, so a pull request cannot change its own check.
@@ -147,6 +152,126 @@ lines an agent wrote:
 - Work done while AirLock was off, or on another computer, is not in it. "No agent activity" can mean either.
 - Only Claude Code and Codex report tools that ran unchecked. For other agents that count stays 0.
 - An agent that can use your SSH key can sign too. A hardware key that needs a touch (`ed25519-sk` or `ecdsa-sk`) prevents that.
+
+## Connected services
+
+AirLock refuses a connected server's tools until it has rules for them. For these 58 it has them:
+
+| Kind | Service, and its name in the command |
+|---|---|
+| Developer | GitHub (`github`), Linear (`linear`), Context7 (`context7`), Sentry (`sentry`)\*, Atlassian (`atlassian`)\*, Figma (`figma`)\*, SAP UI5 (`sap-ui5`) |
+| Productivity | Notion (`notion`), Slack (`slack`), Microsoft 365 (`microsoft365`)\*, Glean (`glean`)\* |
+| Web | Playwright (`playwright`), Firecrawl (`firecrawl`), Exa (`exa`), Browserbase (`browserbase`)\*, Chrome DevTools (`chrome-devtools`)\* |
+| Identity and devices | Okta (`okta`)\*, Microsoft Entra ID and Intune (`entra`)\*, Jamf (`jamf`) |
+| Security | CrowdStrike Falcon (`crowdstrike`)\*, Google Threat Intelligence (`gti`)\*, Bitsight (`bitsight`)\*, Microsoft Sentinel and Defender (`sentinel-triage`)\*, Splunk (`splunk`)\* |
+| Cloud | AWS (`aws`), Azure (`azure`)\*, Vercel (`vercel`)\*, Google Kubernetes Engine (`gcp-gke`)\*, Google Cloud Logging (`gcp-logging`)\*, Google Cloud Monitoring (`gcp-monitoring`)\*, Datadog (`datadog-mcp`)\*, PagerDuty (`pagerduty`)\* |
+| Data and analytics | PostHog (`posthog`)\*, Databricks (`databricks`)\*, BigQuery (`bigquery`)\*, dbt (`dbt`)\*, Airbyte (`airbyte`)\*, Amplitude (`amplitude`)\*, Mixpanel (`mixpanel-mcp`)\*, ClickHouse (`clickhouse`)\* |
+| Payments and commerce | Stripe (`stripe`)\*, Plaid (`plaid`)\*, QuickBooks Online (`quickbooks`)\*, Shopify (`shopify`)\*, Coinbase (`coinbase`)\* |
+| Health | FHIR by WSO2 (`fhir`)\*, Veeva Vault documentation (`veeva`) |
+| Business | ServiceNow (`servicenow`)\*, Salesforce (`salesforce`)\*, HubSpot (`hubspot`)\*, Docusign (`docusign`)\*, NetSuite (`netsuite`)\*, BambooHR (`bamboohr`)\* |
+| Google Workspace | Gmail (`gmail`)\*, Google Drive (`google-drive`)\*, Google Docs (`google-docs`)\*, Google Sheets (`google-sheets`)\*, Google Calendar (`google-calendar`)\* |
+
+```sh
+npx @victorydriveventures/airlock-mcp service add notion     # also: list, remove
+```
+
+**\* Not tested on a real account yet (46 of 58).** Their rules use the tool list the server gave, the vendor's documentation or the
+code of the server the vendor publishes, on 2026-12-24. They were tested against a stand-in server with the same tool names, in
+Claude Code. Watch what the first few calls do, and tell us if a tool is refused that should not be.
+
+Your agent talks to the service directly, so nothing passes through AirLock's makers. The hook judges each call by the tool's name:
+
+| Kind of tool | What happens |
+|---|---|
+| Looks up names and ids, such as a channel search | Allowed, and treated as trusted. A channel's topic could still carry text that someone else wrote |
+| Reads what others wrote, such as messages and pages | Allowed. After that, commands and changes are refused in that session |
+| Changes something, such as sending a message | Allowed until then |
+| Is on the service's refused list: such as merging, deleting records, moving money, deciding who has access, changing security settings, or running any code or API call it is given. `service add` prints the list | Refused |
+| Anything else, including tools the service adds later | Refused |
+
+So an agent that has read a page, an issue or a channel cannot edit or post in the same session. Start a new session for that.
+A documentation lookup counts as outside content too, and Playwright can open and read pages but not click or type.
+
+Some servers put reading and changing, or every kind of change, behind one tool. A rule that sees only the name cannot tell those
+calls apart, so AirLock refuses the tool. That leaves Microsoft Entra ID and Intune, Bitsight, NetSuite, Stripe, PostHog, Coinbase and most of Google Cloud for reading, and AWS
+and Jamf for documentation. AirLock refuses deploying with Vercel, and SQL that can write in BigQuery and Databricks. ServiceNow's rules cover its ITSM server, and tools an administrator adds are refused. CrowdStrike's
+are for the server you run yourself, not its hosted one. Google Workspace has one server for each product.
+SAP UI5 is for building SAP apps, and doesn't reach the data in an SAP system. Plaid's server shows how your integration is doing, and
+doesn't move money. Epic and Oracle Health (Cerner) have no MCP server of their own: `fhir` is WSO2's server, which reads their standard
+interface. Patient records it reads also go to the company behind your agent's model, so check that you may share them.
+`veeva` searches Veeva's documentation, not your Vault. `chrome-devtools` can open and inspect pages, but not run scripts in them.
+
+Not covered yet: the records in a Veeva Vault, whose tools differ in each company. Vanta and Kong don't publish the names of their tools, each company picks its own tools in Workday and Snowflake, and
+Rippling, Composio, Cloudflare and Square have one tool that can do almost anything. AirLock refuses their tools unless you write rules of your own.
+
+**Reading stays allowed after outside content, and that can carry data out:** a web address or a search text that the agent sends
+may hold something it has read. This is true of an agent's own web tools as well. The rules go by a tool's name and do not look
+at what is in the call.
+
+The rules also go by the server's name in your agent: give it the name above, and the service's own address. They are in
+`~/.airlock/service-tools.json`, which AirLock ignores when `AIRLOCK_TOOL_MAP` names a file of your own.
+The services without a \* were tested live, in Claude Code only (2026-12-24). The rules use the names Claude Code gives these tools.
+
+## Pin what a server says about its tools
+
+An MCP server can change a tool's description after you have started to trust it, and the description is text your agent follows.
+`pin` puts a small relay on your computer between your agent and one server:
+
+```sh
+claude mcp add files -- npx -y @victorydriveventures/airlock-mcp pin run files -- npx -y @modelcontextprotocol/server-filesystem .
+npx @victorydriveventures/airlock-mcp pin approve files     # after your agent has started it once
+```
+
+Until you approve, your agent sees none of the server's tools. After that it sees each tool only while its name, description, parameters
+and hints are exactly what you approved. If something changes, the tool is taken away, calls to it are refused, and `pin approve` shows
+what changed. `pin show files` shows the same without approving. The server's own instructions are pinned too.
+
+`pin approve` runs only in a terminal, and asks you to type the server's name. Limits: it compares what the server *says*, so it
+cannot notice a server that does something new behind the same words. Prompts and resources are not pinned. A program running as you
+can edit the approvals in `~/.airlock/pins`. AirLock's hooks still judge every call, so a pinned server needs rules as well.
+
+## Limit helper agents (Claude Code)
+
+A helper agent can do whatever the agent that started it can. To give one type of helper less:
+
+```sh
+npx @victorydriveventures/airlock-mcp lease limit reviewer --can read          # read, web, change, agents
+npx @victorydriveventures/airlock-mcp lease list                               # also: unlimit <type>, verify <hash>
+```
+
+On a helper's first call AirLock signs it a lease, and checks each of its calls against it. The lease is never wider than that of the
+agent that started it, so a helper started by a limited helper is limited too, and one that asks for more is refused. Each receipt
+names the lease; `lease verify <hash>` checks its signatures, and those of its parents, without a network.
+
+- With no limits set, nothing changes. Claude Code only: the other agents do not tell AirLock enough about their helpers.
+- `change` includes running commands, and a command can also read, use the network or change these limits.
+- Claude Code does not tell the hook which agent started a helper. If more than one could have, the helper gets only what all of them have.
+- A lease lasts 24 hours at most. Uses are not counted.
+- Like receipts, leases are signed with a key made for the purpose and then thrown away. A program running as you could make its own.
+
+## Why was this allowed or refused?
+
+```sh
+npx @victorydriveventures/airlock-mcp receipt replay 12     # the receipt's number, or the start of its hash
+npx @victorydriveventures/airlock-mcp policy check
+```
+
+`receipt replay` decides a past call again with the exact policy and tool map that decided it, which AirLock keeps in
+`~/.airlock/copies` since 0.1.11. It shows what the call was treated as, whether earlier outside content caused the refusal, and
+whether today's policy would decide the same. It cannot say why the model made the call. Receipts do not record amounts, so for
+a rule that depends on one it answers "cannot tell" (exit 3).
+
+`policy check` runs AirLock's own policy on every combination in a fixed set of 86,400 inputs and lists conflicts, rules nothing
+reaches and unexpected allows. Each receipt's context names the hash of that result. It is exhaustive for that set only, and not a
+proof that the policy is safe.
+
+## Trial: files that someone else wrote
+
+AirLock treats every local file as trusted, although a README in a repository you just cloned can carry instructions like a web
+page. Since 0.1.11 it notes when an agent reads a file from an installed package, your Downloads folder, or a repository that was
+cloned and in which nobody has committed on this computer. It also notes which later actions it would have blocked. **It only
+records this and blocks nothing.** Your receipts page shows the counts. It sees files opened with a reading tool, not `cat` in a
+shell command or a search.
 
 ## MCP server
 

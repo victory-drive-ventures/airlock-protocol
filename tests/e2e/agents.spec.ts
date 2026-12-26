@@ -2,6 +2,7 @@
 import { connectStep } from '../../src/lib/agent-steps.mjs'
 import { expect, test } from '@playwright/test'
 import data from '../../src/lib/agents.json' with { type: 'json' }
+import services from '../../src/lib/services.json' with { type: 'json' }
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`a visitor reaches each tool's setup in one click at ${viewport.width}px`, async ({ page }, info) => {
@@ -140,6 +141,8 @@ test('receipts: the home page leads to the shortcuts, and each one copies a comm
     `${npm} receipts --daily`,
     'npm install -g @victorydriveventures/airlock-mcp',
     `${npm} receipt verify --ledger opfs`,
+    `${npm} receipt backup --folder "<your folder>"`,
+    `${npm} receipt replay 12`,
   ])
   await page.goto('/?view=guide')
   await page.getByRole('button', { name: 'See all receipt shortcuts' }).click()
@@ -155,3 +158,85 @@ test('every use case leads somewhere', async ({ page }) => {
   await expect(page).toHaveURL(/view=connect$/)
   await expect(page.getByRole('navigation').getByRole('button', { name: 'Check MCP tools', exact: true })).toHaveAttribute('aria-current', 'page')
 })
+
+for (const width of [1440, 390])
+  test(`real services can be searched and filtered at ${width}px`, async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/?view=connect')
+    const region = page.getByRole('region', { name: 'Real services' })
+    await region.getByRole('searchbox', { name: 'Search services' }).fill('intune')
+    await expect(region.locator('button[data-service]')).toHaveCount(1)
+    await region.getByRole('searchbox', { name: 'Search services' }).fill('no such service')
+    await expect(region.getByText('No service matches.')).toBeVisible()
+    await region.getByRole('searchbox', { name: 'Search services' }).fill('')
+    await region.getByRole('button', { name: 'Security', exact: true }).click()
+    await expect(region.locator('button[data-service]')).toHaveCount(services.services.filter((s) => s.category === 'Security').length)
+    await region.getByRole('button', { name: 'All', exact: true }).click()
+    expect(errors).toEqual([])
+  })
+
+// In parts, so that each stays quick and they can run side by side.
+const PARTS = 5
+for (const width of [1440, 390])
+  for (let part = 0; part < PARTS; part++)
+  test(`every service opens with its commands and rules at ${width}px, part ${part + 1}`, async ({ page }, info) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/?view=connect')
+    const region = page.getByRole('region', { name: 'Real services' })
+    for (const s of services.services.filter((_, i) => i % PARTS === part)) {
+      await page.getByRole('region', { name: 'Real services' }).locator(`button[data-service="${s.id}"]`).click()
+      await expect(region.getByText(`Not tested on a real ${s.name} account yet.`)).toHaveCount(s.tested ? 0 : 1)
+      await expect(page.getByRole('heading', { name: `Connect ${s.name}` })).toBeInViewport()
+      await expect(page.locator('pre').filter({ hasText: `service add ${s.id}` })).toBeVisible()
+      await expect(page.locator('pre').filter({ hasText: s.connect })).toBeVisible()
+      await page.getByText(`Changes something: ${s.tools.change.length}`).click()
+      await expect(region.getByRole('dialog').getByText('Refused', { exact: true })).toHaveCount((s.tools.change.length && s.tools.outside.length ? 1 : 0) + (s.tools.blocked.length ? 1 : 0))
+      await expect(page.locator('details[open] p')).toHaveText(s.tools.change.join(', ') || 'None.')
+      if (s.id === 'figma') await page.screenshot({ path: info.outputPath('details.png') })
+      await region.getByRole('button', { name: 'Close' }).click()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+    }
+    expect(errors).toEqual([])
+  })
+
+for (const width of [1440, 390])
+  test(`the directory shows logos, examples and one set of commands at ${width}px`, async ({ page }, info) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/?view=connect')
+    const region = page.getByRole('region', { name: 'Real services' })
+    // Escape closes it, and focus goes back to the card.
+    await region.locator('button[data-service="stripe"]').click()
+    await page.keyboard.press('Escape')
+    await expect(region.locator('button[data-service="stripe"]')).toBeFocused()
+    await expect(region.getByText('Each company picks its own tools')).toBeVisible()
+    // Every logo loads, from this site.
+    for (const img of await region.locator('img:visible').all()) await img.scrollIntoViewIfNeeded()
+    expect(await region.locator('img').evaluateAll((all) => all.filter((i) => !(i as HTMLImageElement).src || (i as HTMLImageElement).naturalWidth === 0).length)).toBe(0)
+    // Each example at the top ends in a refusal, decided by the real policy.
+    for (const b of await region.getByRole('button', { name: /^Example: / }).all()) {
+      await b.click()
+      await expect(region.getByRole('group', { name: 'See it decide' }).getByRole('listitem').last()).toContainText('Refused')
+      await expect(region.getByRole('group', { name: 'See it decide' }).getByText('Refused', { exact: true })).toHaveCount(1)
+    }
+    await region.getByRole('button', { name: 'Example: GitHub' }).click()
+    await region.getByRole('button', { name: 'Add Exa' }).click()
+    await region.getByRole('button', { name: 'Add BigQuery' }).click()
+    await region.getByRole('button', { name: 'Show the commands' }).click()
+    await expect(page.locator('pre').filter({ hasText: 'service add bigquery' })).toContainText('service add exa')
+    await page.screenshot({ path: info.outputPath('kit.png') })
+    await region.getByRole('button', { name: 'Close' }).click()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+    await page.screenshot({ path: info.outputPath('services.png'), fullPage: true })
+    await page.getByRole('button', { name: 'Examples', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Containment map' })).toBeVisible()
+    expect(errors).toEqual([])
+  })

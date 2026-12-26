@@ -51,7 +51,7 @@ export * from './attestation'
 export * from './governance'
 // AIRLOCK-WIRE-v2.3: idempotency, bounded loops, bounded retrieval, citations, transitive impact.
 export * from './execution'
-// AIRLOCK-WIRE-v2.4: cascade, principal grants, taint graph, velocity, CNSA 2.0 hybrid receipts.
+// AIRLOCK-WIRE-v2.4: cascade, principal grants, taint graph, velocity, hybrid post-quantum receipts.
 export * from './principals'
 
 export * from './osi'

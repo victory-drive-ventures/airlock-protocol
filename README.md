@@ -70,7 +70,7 @@ the page that produced it.
 
 | Property | How it's achieved |
 |---|---|
-| Decisions are policy-as-code, not ad hoc logic | `policies/airlock.rego`, covered by `policies/airlock_test.rego` (86 `opa test` cases for this core policy; 329 across every policy in `policies/`) |
+| Decisions are policy-as-code, not ad hoc logic | `policies/airlock.rego`, covered by `policies/airlock_test.rego` (88 `opa test` cases for this core policy; 343 across every policy in `policies/`) |
 | Decisions are reproducible | Deterministic Rego, no side effects, no hidden state |
 | Decisions are tamper-evident | Each receipt is canonicalized (sorted-key JSON) and ECDSA-P256/SHA-256 signed before display |
 | Receipts are independently verifiable | Public key + signature + canonical receipt can be checked offline, in any language, without this app running — see `verify.mjs` |
@@ -99,11 +99,13 @@ nothing to install.
 
 ## Use it with your agent
 
-Two packages share one fail-closed contract, and six thin wrappers connect it to agent clients:
+One package has every command, behind one fail-closed contract, and six thin wrappers connect it to agent clients:
 
-- [`packages/cli`](packages/cli/README.md): `airlock gate` decides one tool call (exit 0 allow, exit 2 block)
-  and `airlock receipt seal` seals the signed receipts.
-- [`packages/mcp`](packages/mcp/README.md): the MCP server, plus the same commands.
+- [`packages/mcp`](packages/mcp/README.md): the published package, `@victorydriveventures/airlock-mcp`. It connects agents, opens
+  your receipts, runs the MCP server and has every command below.
+- [`packages/cli`](packages/cli/README.md): the source of the commands. `airlock gate` decides one tool call (exit 0 allow, exit 2
+  block), `airlock receipt` seals, checks, backs up and replays signed receipts, and `service`, `pin`, `lease`, `policy` and
+  `commit` cover connected services, MCP servers, helper agents, policy checks and Git commits.
 - The site's **Connect** page (`src/components/AgentsPanel.tsx`) and the other sites read the same list, [`src/lib/agents.json`](src/lib/agents.json).
 - [`plugins/`](plugins/README.md): Antigravity, Devin, GitHub Copilot, Codex, Claude Code and Grok Build (formerly Cursor).
 - [`profiles/models/`](profiles/models/gemma4-edge.yaml): an optional local-model profile. No weights ship,
@@ -253,7 +255,7 @@ imports no LLM or ML library.
   briefs.
 - **Velocity plates** (`velocity_decision`): per-tier action and value caps, a signed sanctions
   list and data-residency egress.
-- **CNSA 2.0 hybrid receipts**: `ES256+ML-DSA-65` pins (FIPS 204, host-supplied verifier),
+- **Hybrid post-quantum receipts**: `ES256+ML-DSA-65` pins (FIPS 204, host-supplied verifier),
   WebAuthn PRF key custody, HSM attestation hooks and dual-signed escrow dispute receipts.
 
 ## Layer mapping (OSI)
@@ -282,7 +284,7 @@ what is installed and copies nothing into the repo. Policy and rule counts are u
 `AIRLOCK-WIRE-v2.md` §11: one entrypoint, `airlock/osi/decision`, checks a call at L3/L4 (no
 TLS-intercepting or remote proxy, then `ssrf_decision`), L6 (canonical DSSE, pinned suite, provenance
 present) or L7 (receipt sealed before dispatch, then the gate verdict). `src/wire/osi.ts` builds the
-inputs and tags telemetry with `osiLayerOf`. `opa test policies` is now 271/271 (25 new tests, 100%
+inputs and tags telemetry with `osiLayerOf`. `opa test policies` was then 271/271 (25 new tests, 100%
 coverage); the core `airlock.rego` suite is unchanged.
 
 ## Identity proofing and capability leases (2.6.0)
@@ -292,7 +294,7 @@ coverage); the core `airlock.rego` suite is unchanged.
 counter-signed, for IP, FINANCIAL, PHI, CUI and ITAR mutations; session, social and email logins are
 refused. `airlock/leases/decision` and `CapabilityLeaseManager` (`src/wire/leases.ts`) enforce
 non-escalating delegation with cascading revocation. Both TS mirrors are fuzz-pinned to the compiled
-Wasm (`src/wire/identity-leases.test.ts`). `opa test policies` is now 329/329 (58 new tests, 100% coverage).
+Wasm (`src/wire/identity-leases.test.ts`). `opa test policies` was then 329/329 (58 new tests, 100% coverage).
 
 ## Shared lease budgets (2.7.0)
 
@@ -306,7 +308,7 @@ to an ALLOW. Grant facts now also carry the verified
 grant's `grantee` / `grantor` (null unless the signature verified), so a composing policy can bind its
 other stages to the grant.
 `spec/quint/capability_leases.qnt` model-checks the bound (`npm run test:quint`). `opa test policies`
-is now 341/341.
+is now 343/343.
 
 ## Project layout
 

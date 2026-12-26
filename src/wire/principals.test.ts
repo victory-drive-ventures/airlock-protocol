@@ -114,7 +114,7 @@ describe('AIRLOCK-WIRE-v2.4 §10.1 cascade + principal grants', () => {
     // Offboarded grantee loses its whole cascade (org layer missing).
     resolver.applyDirectoryEvent({ kind: 'offboard', source: 'hris', seq: 7, principal: 'bob' })
     expect((await resolver.resolve(call)).reason_code).toBe('cascade_org_missing')
-  })
+  }, 30_000)
 
   it('view grants cannot interact; a throwing layer policy denies', async () => {
     const p = await policies()
@@ -234,7 +234,7 @@ describe('AIRLOCK-WIRE-v2.4 §10.3-10.5', () => {
   })
 })
 
-describe('AIRLOCK-WIRE-v2.4 §10.6 CNSA 2.0 hybrid receipts and key custody', () => {
+describe('AIRLOCK-WIRE-v2.4 §10.6 hybrid post-quantum receipts and key custody', () => {
   const pq = (() => {
     const kp = ml_dsa65.keygen(new Uint8Array(32).fill(7))
     return {

@@ -13,8 +13,13 @@ airlock observe --hook post-tool-use              # after a tool: was it checked
 airlock receipt seal --ledger opfs                # prints the ledger hash
 airlock receipt verify --ledger opfs
 airlock receipt backup (--folder <path> | --off)
+airlock receipt replay <number | hash>            # decide a past call again
+airlock policy check [--json]                     # the policy on a fixed set of inputs
 airlock commit sign --base <branch>               # a signed summary for one Git commit
 airlock commit verify --base <rev> --allowed-signers <file>
+airlock service (list | add <name> | remove <name>)
+airlock lease (list | limit <helper type> --can read,web,change,agents | unlimit <helper type> | verify <hash>)
+airlock pin (run <name> -- <server command> | show <name> [tool] | approve <name>)
 airlock session reset (--session <id> | --stateless)
 ```
 
@@ -44,6 +49,7 @@ Receipt v1 has no room for these facts, so the gate writes them beside it. In th
 |---|---|
 | `receipt_sha256` | SHA-256 of the canonical receipt it belongs to |
 | `policy_sha256` | SHA-256 of the policy file that decided, or `null` when none did |
+| `policy_check_sha256` | Hash of the `airlock policy check` result for that policy; absent when you use a policy of your own |
 | `tool_map` | `builtin_sha256` for AirLock's own tool classification, `operator_sha256` for the bytes of your `--map` file, or `null` without one |
 | `action` | HMAC-SHA256 of the exact call: the RFC 8785 form of `{"args":...,"tool":...,"v":1}`. `kid` names the key |
 | `agent` | `main` for the lead agent, a short hash for each subagent, or `null` when the app does not say |
@@ -108,6 +114,20 @@ A problem with the folder never stops a seal. AirLock sends nothing: if the fold
 
 **The folder decides what this is worth.** Someone who controls your account can edit a plain local folder too, or switch the
 backup off. Use one that keeps old versions or that someone else controls, and look now and then that new lines still arrive.
+
+## `receipt replay` and `policy check`
+
+`receipt replay` decides a past call again with the policy and tool map that decided it. Exit 0 means the same result, 3 that it
+cannot tell. `policy check` runs the policy on a fixed set of 86,400 inputs. See
+[Why was this allowed or refused?](../mcp/README.md#why-was-this-allowed-or-refused).
+
+## `service`, `lease` and `pin`
+
+- `service` adds or removes AirLock's rules for a [connected service](../mcp/README.md#connected-services).
+- `lease` gives one type of helper agent less than the agent that starts it, in
+  [Claude Code only](../mcp/README.md#limit-helper-agents-claude-code).
+- `pin` holds back an MCP server's tools until you have
+  [approved what it says about them](../mcp/README.md#pin-what-a-server-says-about-its-tools).
 
 ## `commit`
 

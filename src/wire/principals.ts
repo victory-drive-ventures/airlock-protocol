@@ -13,7 +13,7 @@
 //   inferToolCapabilities     deterministic lexical tool inspection (§10.3)
 //   adaptiveRiskScore         risk-scaled dwell time on escalation briefs (§10.4)
 //   VelocityWindow / sanctions lists                                   (§10.5)
-//   CNSA 2.0 hybrid profile, WebAuthn PRF custody, HSM hooks and
+//   hybrid post-quantum profile, WebAuthn PRF custody, HSM hooks and
 //   dual-signed escrow dispute receipts                                (§10.6)
 //
 // Mechanisms come from @airlock/tarmac. No I/O, no model calls: identity
@@ -551,7 +551,7 @@ export function velocityFacts(v: {
   }
 }
 
-// ---------------------------------------------------------------- §10.6 CNSA 2.0 hybrid, PRF custody, HSM, escrow
+// ---------------------------------------------------------------- §10.6 hybrid post-quantum, PRF custody, HSM, escrow
 
 export const CNSA_HYBRID_ALG: DsseAlg = 'ES256+ML-DSA-65'
 /** FIPS 204 ML-DSA-65 sizes, used to reject malformed keys and signatures before verify. */

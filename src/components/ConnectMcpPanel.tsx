@@ -35,6 +35,7 @@ import { CATALOG, CATEGORIES, RULE_RISK, catalogConfig } from '../lib/marketplac
 import { guardrailLabel, guardrailScore, issueCertificate, type SignedCertificate } from '../lib/certificate'
 import { CertificateCard } from './CertificateCard'
 import { CodeBlock } from './CodeBlock'
+import { ServicesSection } from './ServicesSection'
 
 const ALL_ACTIONS = ACTION_GROUPS.flatMap((g) => g.actions.map((a) => a.action))
 
@@ -82,7 +83,7 @@ export function ConnectMcpPanel({
   evaluate: (input: PolicyInput) => Decision | null
   signingKey: SigningKeyState
 }) {
-  const [mode, setMode] = useState<'market' | 'paste'>('market')
+  const [mode, setMode] = useState<'services' | 'market' | 'paste'>('services')
   const [selected, setSelected] = useState<string[]>(['payments', 'mail', 'browser'])
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All')
   const [query, setQuery] = useState('')
@@ -99,7 +100,7 @@ export function ConnectMcpPanel({
   const [issueError, setIssueError] = useState<string | null>(null)
 
   const presetMeta = PRESETS.find((p) => p.id === preset) ?? PRESETS[1]
-  const text = mode === 'market' ? catalogConfig(selected) : pasteText
+  const text = mode === 'paste' ? pasteText : catalogConfig(selected)
   const parsed = useMemo(() => parseMcpInput(text), [text])
 
   const rows = useMemo(() => {
@@ -186,24 +187,26 @@ export function ConnectMcpPanel({
             Install tools like apps. <span className="signature">Ship them like a CISO.</span>
           </h2>
           <p className="mt-2 text-sm text-zinc-400">
-            Add the servers your agent needs, pick how tight the guardrails are, and watch every tool get its verdict
-            from the real policy. Then issue each server a signed AirLock certificate and copy the drop-in config.
+            {mode === 'services'
+              ? 'Connect a real service, and see what AirLock allows, holds back and refuses for each of its tools.'
+              : 'Add servers, pick how tight the guardrails are, and watch every tool get its verdict from the real policy. Then issue each server a signed AirLock certificate and copy the drop-in config.'}
           </p>
         </div>
         <div className="glass flex shrink-0 rounded-full p-1 text-[12.5px] font-medium">
-          {(['market', 'paste'] as const).map((m) => (
+          {(['services', 'market', 'paste'] as const).map((m) => (
             <button
               key={m}
               type="button"
               onClick={() => setMode(m)}
               className={`rounded-[10px] px-4 py-1.5 transition-colors ${mode === m ? 'bg-white text-zinc-900' : 'text-zinc-400 hover:text-white'}`}
             >
-              {m === 'market' ? 'Marketplace' : 'Bring your own'}
+              {{ services: 'Services', market: 'Examples', paste: 'Bring your own' }[m]}
             </button>
           ))}
         </div>
       </div>
 
+      {mode === 'services' ? <ServicesSection evaluate={evaluate} /> : <>
       {/* 1 · Choose servers */}
       {mode === 'market' ? (
         <section className="glass flex flex-col gap-4 rounded-3xl p-5">
@@ -266,8 +269,8 @@ export function ConnectMcpPanel({
             })}
           </div>
           <p className="text-[11px] text-zinc-600">
-            Catalogue entries are generic archetypes with typical tool sets. For a real server, switch to Bring your own
-            and paste its tools/list.
+            These are made-up examples with typical tools. For a real one, see Services, or paste its tools/list under
+            Bring your own.
           </p>
         </section>
       ) : (
@@ -554,6 +557,7 @@ npm install @open-policy-agent/opa-wasm
           </div>
         )}
       </section>
+      </>}
     </div>
   )
 }

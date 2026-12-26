@@ -334,3 +334,17 @@ test('a saved fingerprint tells a grown ledger from a replaced one', async ({ pa
     await expect(page.locator('#fpresult')).toContainText(text)
   }
 })
+
+test('the local file trial shows what would have been blocked, and blocks nothing', async ({ page }) => {
+  const dir = join(tempDir(), '.airlock')
+  const file = join(tempDir(), 'node_modules/x/README.md')
+  await airlock(dir, ['gate', '--hook', 'pre-tool-use', '--fail-closed'], JSON.stringify({ session_id: 's', tool_name: 'Read', tool_input: { file_path: file } }))
+  await gate(dir, 'Bash')
+  await seal(dir)
+  await open(page, dir)
+  await expect(page.locator('#trial')).toHaveText('Trial, nothing was blocked: agents read 1 local file that someone else wrote. 1 later action would have been blocked if AirLock treated those files like web pages.')
+  await page.locator('.row > summary').first().click()
+  await expect(page.locator('.row dl').first()).toContainText('AirLock allowed this, and would block it')
+  await open(page, good)
+  await expect(page.locator('#trial')).toBeHidden()
+})

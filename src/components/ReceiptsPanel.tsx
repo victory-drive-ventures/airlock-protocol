@@ -15,6 +15,8 @@ const SHORTCUTS: { title: string; body: ReactNode; code: string; note?: ReactNod
   { title: 'Catch up on the last 24 hours', body: 'The daily summary shows only the last day, and opens nothing if your agents did nothing.', code: `${NPM} receipts --daily` },
   { title: 'Type less', body: <>Install the command once. After that, <code>airlock-mcp receipts</code> is all you type.</>, code: 'npm install -g @victorydriveventures/airlock-mcp', note: 'Run it again after an AirLock update, so the short command stays current.' },
   { title: 'Check the record in the terminal', body: 'Checks every receipt and signature, then prints the newest fingerprint, or the first problem.', code: `${NPM} receipt verify --ledger opfs`, note: 'Save the fingerprint somewhere else. Paste it into AirReceipts later to prove the whole record wasn’t replaced.' },
+  { title: 'Save fingerprints by itself', body: 'After every turn, saves the newest fingerprint to a folder you choose, and warns you if older receipts were changed or removed.', code: `${NPM} receipt backup --folder "<your folder>"`, note: <>Put your own folder between the quotes. Use one that keeps old versions, such as a synced folder. To stop, run <code>receipt backup --off</code>.</> },
+  { title: 'Find out why something was refused', body: 'Decides a past call again with the same policy, and shows whether something the agent read earlier caused the answer.', code: `${NPM} receipt replay 12`, note: 'Change 12 to the number of your receipt.' },
 ]
 
 export function ReceiptsPanel({ onConnect }: { onConnect: () => void }) {

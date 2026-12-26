@@ -54,8 +54,20 @@ export interface ReceiptContext {
   receipt_sha256: string
   /** SHA-256 of the compiled policy file that decided, or null for what `airlock observe` found: no policy decided that. */
   policy_sha256: string | null
+  /** Hash of the `airlock policy check` result for that policy, when AirLock shipped with one. It covers a fixed set of inputs, not every possible one. */
+  policy_check_sha256?: string
   /** The built-in tool classification, and the operator's map file, or null when there is none. */
   tool_map: { builtin_sha256: string; operator_sha256: string | null } | null
+  /**
+   * A trial that only records. `read`: this call read a local file that someone else wrote. `would_refuse`: it was allowed, and
+   * would have been refused if such a file counted as outside content.
+   */
+  local?: 'read' | 'would_refuse'
+  /**
+   * Only while a person limits helper agents. `sha256` names the signed lease the call was made under, or is null for the lead
+   * agent. `refused`: the lease did not cover the call. `parent` and `requested`: the rights compared when a helper was started.
+   */
+  lease?: { sha256: string | null; refused?: string; parent?: string[]; requested?: string[] }
   /** Keyed, because a plain hash of a short argument can be guessed. The key never leaves the state folder. */
   action: { alg: 'HMAC-SHA256'; kid: string; mac: string }
   /** `main`, a short hash naming one subagent of the session, or null when the app does not say. */

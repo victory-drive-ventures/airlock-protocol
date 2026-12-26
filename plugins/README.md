@@ -43,7 +43,7 @@ Or do it by hand:
 | Client | Install from the repository root |
 |---|---|
 | Claude Code | `claude --plugin-dir ./dist-plugins/claude`, or in a session `/plugin marketplace add ./dist-plugins` and `/plugin install airlock@airlock-local` |
-| Codex | `codex plugin marketplace add ./dist-plugins`, then `codex plugin add airlock@airlock-local`, then **approve the hooks with `/hooks`** |
+| Codex | `codex plugin marketplace add ./dist-plugins`, then `codex plugin add airlock@airlock-local`, `codex features disable unified_exec_tty`, then **approve the hooks with `/hooks`** |
 | GitHub Copilot CLI | `copilot plugin marketplace add ./dist-plugins`, then `copilot plugin install airlock@airlock-local` |
 | Antigravity | `agy plugin install ./dist-plugins/antigravity` |
 | Devin CLI | In your project, copy `dist-plugins/devin/hooks.devin.json` to `.devin/hooks.v1.json`, then run `devin mcp add -s project airlock -e AIRLOCK_FAIL_CLOSED=true -- node <this repository>/dist-plugins/devin/scripts/airlock.mjs --stdio` |
@@ -79,6 +79,19 @@ For 0.1.10 (2026-12-24, Codex 0.180.0, Windows 11 and Ubuntu 26.04), an update f
 stand-in model: all three hooks approved on its own screens, a first command ran, the command after outside content was refused,
 and the receipts verified. On Ubuntu a real model also ran subagents and a web search with the same hooks.
 
+For 0.1.11 (2026-12-24), typing into a running shell after a web read was tested. Codex 0.180.0 did it without calling a hook
+(real model, Ubuntu); with `unified_exec_tty` off it could not (Ubuntu, and Windows 11 with a stand-in model). Devin 3000.18.2 and
+Antigravity 1.6.4 called the hook and were refused (real models, Ubuntu). Copilot CLI 1.0.129 has no such tool.
+Also for 0.1.11, in Claude Code 2.1.358 on Windows 11 with a real model: the rules for GitHub, Linear, Notion, Slack, Context7 and
+Playwright 0.0.88 against the real services (a change allowed, then refused after reading; nothing was changed), `pin` in front of a real MCP server (no tools before approval,
+the tool after it, none once its description differed; the approval prompt itself on Ubuntu), and `lease` with a limited helper
+agent and a helper started by that one. `pin` in front of a remote service has not been tested.
+SAP UI5 0.3.3 (its guidelines read, then creating a card refused), AWS and Jamf were tested the same way, without an account. For
+AWS and Jamf, documentation was read, and the tools that run code or call the API were
+refused. Exa, Firecrawl and Veeva's documentation server only have reading
+tools: all six calls were allowed. The other 46 services have not been used through AirLock on a real account. For all 58, a stand-in server offered the listed
+tools to Claude Code, and the names it gave them matched the rules.
+
 On macOS (2026-12-23, AirLock 0.1.5, GitHub-hosted Macs), the same three CLIs passed the same test with a stand-in model on
 macOS 15 with Apple silicon. On macOS 26 with Intel, Claude Code and Codex passed, and Copilot CLI 1.0.129 did not start:
 that is a fault in Copilot CLI (github/copilot-cli#5782). The other three have not been run on macOS.
@@ -112,7 +125,9 @@ is missing. Treat this as a guardrail, not a sandbox.
   the hooks.
 - Antigravity 1.6.2 loads Agent Plugins files only behind feature flags.
 
-So Codex and Antigravity get their own formats here. Known gaps: when Codex uses its hosted web search
+So Codex and Antigravity get their own formats here. Codex also runs no hook when it types into a running program
+(`write_stdin`, seen in 0.180.0), so `connect codex` turns off `unified_exec_tty`: Codex then closes every program's input.
+Up to AirLock 0.1.10, a shell opened before a web read could take commands after it. Known gaps: when Codex uses its hosted web search
 instead of the `web.run` tool, it calls no hook, so that search does not taint the session.
 When an agent sends a web read and a shell command in the same step, the command may be decided first; it was then
 written before the agent had read the page (seen in Copilot). Antigravity's browser tools are not classified, so

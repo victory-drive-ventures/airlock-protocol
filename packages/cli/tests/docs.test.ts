@@ -23,6 +23,13 @@ it('lists only commands the package accepts', () => {
   }
 })
 
+it('lists every command the package has', () => {
+  const listed = COMMANDS.map((c) => c.command.replace('npx @victorydriveventures/airlock-mcp ', ''))
+  const names = [...USAGE.matchAll(/\bairlock ((?:[a-z]+ ?)+)/g)].map((m) => m[1]!.trim())
+  expect(names).toContain('receipt replay')
+  for (const name of names) expect(listed.some((c) => c === name || c.startsWith(`${name} `)), name).toBe(true)
+})
+
 it('states the decisions the shipped policy makes, before and after reading the web', async () => {
   const evaluate = await loadPolicy('public/policy.wasm')
   const answer = (tool: string, web: boolean) => {

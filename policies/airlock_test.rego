@@ -429,6 +429,37 @@ test_payout_gate_challenges_large_payout_without_quorum if {
     not d.allow
 }
 
+untrusted_spending_actions := {
+    "biz.fulfillment.payout_gate",
+    "commerce.auction.bid_ceiling",
+    "bills.autopay.subscription_guard",
+    "commerce.merchant.fashion_drop",
+}
+
+# Above the limit too: a signature does not clear untrusted input, and two rules never answer at once.
+test_untrusted_spending_denied_at_any_amount if {
+    every action in untrusted_spending_actions {
+        every amount in [0, 25, 26, 100000] {
+            every tl in [["UNTRUSTED_EXTERNAL"], ["PRINCIPAL_SIGNED", "UNTRUSTED_EXTERNAL"]] {
+                d := decision with input as {"action": action, "taint_lineage": tl, "amount": amount, "limit": 25}
+                d.status == "DENY"
+                d.output_taint_lineage == tl
+            }
+        }
+    }
+}
+
+test_spending_denied_when_taint_is_not_a_list if {
+    every action in untrusted_spending_actions {
+        every tl in [null, "UNTRUSTED_EXTERNAL", {"UNTRUSTED_EXTERNAL": true}, 1, false] {
+            every amount in [10, 100000] {
+                d := decision with input as {"action": action, "taint_lineage": tl, "amount": amount, "limit": 25}
+                d.status == "DENY"
+            }
+        }
+    }
+}
+
 # ---------------------------------------------------------------------------
 # Institutional & Architect tier
 # ---------------------------------------------------------------------------
@@ -758,6 +789,10 @@ untrusted_gated_actions := {
     "cx.support.deflection_and_refund_gate",
     "devops.code.shell_and_deploy_gate",
     "gov.sovereign.citizen_and_classified_gate",
+    "commerce.auction.bid_ceiling",
+    "biz.fulfillment.payout_gate",
+    "bills.autopay.subscription_guard",
+    "commerce.merchant.fashion_drop",
 }
 
 laundering_lineages := [
