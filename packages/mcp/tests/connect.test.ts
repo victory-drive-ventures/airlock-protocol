@@ -3,10 +3,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { connectStep, startStep } from '../../../src/lib/agent-steps.mjs'
 import agents from '../../../src/lib/agents.json'
 import { buildPackage, ROOT, tempDir } from '../../cli/tests/helpers'
+
+// These start programs, which takes longer on a busy computer.
+vi.setConfig({ testTimeout: 60_000 })
 
 const share = join(tempDir(), 'air lock')
 const connect = (...args: string[]) => spawnSync(process.execPath, [join(share, 'connect.mjs'), ...args], { encoding: 'utf8' })

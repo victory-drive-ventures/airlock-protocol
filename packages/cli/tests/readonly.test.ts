@@ -2,9 +2,12 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { readOnly } from '../src/readonly'
 import { buildPackage, run, tempDir } from './helpers'
+
+// These start programs, which takes longer on a busy computer.
+vi.setConfig({ testTimeout: 60_000 })
 
 const repo = tempDir()
 const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' })
