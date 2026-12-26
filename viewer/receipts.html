@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width">
-<title>AirReceipts by AirLock</title>
+<title>AirLock: AirReceipts</title>
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#000503);--panel:light-dark(#f1f5f3,#0b1512);--ink:light-dark(#0c1713,#eef6f2);--soft:light-dark(#4a5a53,#a5b8af);--line:light-dark(#cbd7d1,#23352d);--seal:light-dark(#00694a,#21fbac);--on:light-dark(#fff,#00140c);--bad:light-dark(#b3201c,#ff8a80);--hold:light-dark(#7a4d00,#ffc861)}
 *{box-sizing:border-box;min-width:0}
@@ -52,7 +52,7 @@ footer{padding:36px 0 48px;font-size:14px}
 </style>
 </head>
 <body>
-<header><h1>AirReceipts</h1><div><button id="save" hidden>Print or save as PDF</button> <button id="again" hidden>Open another</button></div></header>
+<header><h1>AirLock: AirReceipts</h1><div><button id="save" hidden>Print or save as PDF</button> <button id="again" hidden>Open another</button></div></header>
 <main>
 <section id="start">
 <h2>See what your AI agents did</h2>
@@ -293,9 +293,9 @@ if ($('snapshot')) {
   open([new File([s.ledger], 'airlock-ledger.ndjson'), new File([s.seals], 'airlock-seals.ndjson'), ...Object.entries(s.keys).map(([name, text]) => new File([text], name))]).then(() => {
     $('start').hidden = !$('report').hidden
     const stopped = s.live && Date.now() - s.at > 45e3
-    $('asof').textContent = (stopped ? `Live updates stopped at ${time(s.at)}. Run the command again to restart them.` : s.live ? `Live. Updated ${time(s.at)}. Updates wait while you have a receipt open.` : s.days ? `Your last 24 hours, as of ${time(s.at)}. Choose "All dates" to see everything.` : `As of ${time(s.at)}. To see newer receipts, run the command again.`) + (s.waiting ? ` ${many(s.waiting, 'more action')} will appear once the agent finishes its turn.` : '')
+    $('asof').textContent = (stopped ? `Live updates stopped at ${time(s.at)}. Run the command again to restart them.` : s.live ? `Live. Updated ${time(s.at)}. Updates wait while you have a receipt open.` : s.days ? `Daily summary: your last 24 hours, as of ${time(s.at)}. Choose "All dates" to see everything.` : `As of ${time(s.at)}. To see newer receipts, run the command again.`) + (s.waiting ? ` ${many(s.waiting, 'more action')} will appear once the agent finishes its turn.` : '')
     $('asof').hidden = $('report').hidden
-    if (s.days) { document.title = document.querySelector('h1').textContent = 'AirReceipts: Daybreak'; $('when').value = String(s.days); draw() }
+    if (s.days) { $('when').value = String(s.days); draw() }
     if (!s.live) return
     // The command rewrites this file, so reloading it is the update. Keep what the reader had chosen.
     try {

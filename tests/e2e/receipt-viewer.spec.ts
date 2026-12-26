@@ -202,19 +202,19 @@ test('the live page updates itself, keeps the chosen filter, and says when updat
   await expect(page.locator('#asof')).toContainText('Live updates stopped')
 })
 
-test('Daybreak shows the last 24 hours, and stays quiet when nothing happened', async ({ page }) => {
+test('the daily summary shows the last 24 hours, and stays quiet when nothing happened', async ({ page }) => {
   const dir = copy()
-  expect((await receipts(dir, '--daybreak', '--no-open')).stdout).toContain('daybreak.html')
-  await page.goto(pathToFileURL(join(dir, 'view/daybreak.html')).href)
-  await expect(page.locator('#asof')).toContainText('Your last 24 hours')
-  await expect(page.getByRole('heading', { name: 'AirReceipts: Daybreak' })).toBeVisible()
+  expect((await receipts(dir, '--daily', '--no-open')).stdout).toContain('daily.html')
+  await page.goto(pathToFileURL(join(dir, 'view/daily.html')).href)
+  await expect(page.locator('#asof')).toContainText('Daily summary: your last 24 hours')
+  await expect(page.getByRole('heading', { name: 'AirLock: AirReceipts' })).toBeVisible()
   await expect(page.getByLabel('Time period')).toHaveValue('1')
   await expect(page.locator('.row')).toHaveCount(4)
   const quiet = copy((d) => { for (const i of [0, 1, 2, 3]) editEntry(d, i, (e) => (e.time -= 2 * 864e5)) })
   const r = await receipts(quiet, '--daybreak', '--no-open')
   expect([r.code, r.stdout.trim()]).toEqual([0, 'No agent activity in the last 24 hours.'])
   expect(existsSync(join(quiet, 'view'))).toBe(false)
-  expect((await receipts(dir, '--daybreak', '--watch')).code).toBe(2)
+  expect((await receipts(dir, '--daily', '--watch')).code).toBe(2)
 })
 
 test('the command shows damage, keeps planted markup inert, and handles nothing to show', async ({ page }) => {

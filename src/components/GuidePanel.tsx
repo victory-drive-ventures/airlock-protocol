@@ -21,9 +21,10 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
     <p>List it in a JSON file, then set <code>AIRLOCK_TOOL_MAP</code> to that file’s path. This example treats a tool like reading a web page:</p>
     <Code>{'{ "mcp__tracker__get_issue": { "action": "mcp.browser.extract_dom", "taint_lineage": [] } }'}</Code>
   </> },
-  { id: 'receipts', title: 'Check the receipts', body: <>
-    <p>Receipts are stored on your computer, in <code>~/.airlock</code>. This checks every signature and the order of the chain:</p>
-    <Code>{`${NPM} receipt verify --ledger opfs`}</Code>
+  { id: 'receipts', title: 'See what my agents did', body: <>
+    <p>This opens AirReceipts in your browser, with every action, the reason for each block, and a check that the record wasn’t changed:</p>
+    <Code>{`${NPM} receipts`}</Code>
+    <p>Receipts stay on your computer, in <code>~/.airlock</code>. A new one appears when your agent finishes its turn.</p>
   </> },
   { id: 'limits', title: 'What doesn’t it do?', body: <ul>
     <li><strong>It is a guardrail, not a sandbox.</strong> AirLock decides, and your agent’s own software enforces the answer.</li>
@@ -33,7 +34,7 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
   { id: 'privacy', title: 'Does anything leave my computer?', body: <p>AirLock sends nothing to us or anyone else. The policy, the signing key and the receipts all stay on your device. Your agent still talks to its own provider as usual.</p> },
 ]
 
-export function GuidePanel({ onConnect, onDocs }: { onConnect: () => void; onDocs: () => void }) {
+export function GuidePanel({ onConnect, onReceipts, onDocs }: { onConnect: () => void; onReceipts: () => void; onDocs: () => void }) {
   return (
     <div className="flex flex-col gap-8">
       <ViewHeading kicker="Guide" title={<>Short answers, <em className="signature">real commands.</em></>}>
@@ -49,6 +50,7 @@ export function GuidePanel({ onConnect, onDocs }: { onConnect: () => void; onDoc
       </div>
       <div className="flex flex-wrap gap-3">
         <button type="button" onClick={onConnect} className="rounded-[10px] bg-white px-6 py-4 text-[15px] font-medium text-black hover:bg-mint">Connect your agent</button>
+        <button type="button" onClick={onReceipts} className="rounded-[10px] border border-white px-6 py-4 text-[15px] font-medium text-white hover:bg-white hover:text-black">See all receipt shortcuts</button>
         <button type="button" onClick={onDocs} className="rounded-[10px] border border-white px-6 py-4 text-[15px] font-medium text-white hover:bg-white hover:text-black">Read the full docs</button>
       </div>
     </div>

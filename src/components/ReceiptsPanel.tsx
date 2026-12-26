@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useEffect, type ReactNode } from 'react'
+import { NPM } from '../lib/agents'
+import { Command } from './Command'
+import { ReceiptsPreview } from './ReceiptsPreview'
+import { ViewHeading } from './ViewHeading'
+
+// Every command here was run on Windows 11 against the published package. Say so when that changes.
+const SHORTCUTS: { title: string; body: ReactNode; code: string; note?: ReactNode }[] = [
+  { title: 'Open your receipts', body: 'Search them, filter by agent, open a block to see what led to it, or save the page as a PDF.', code: `${NPM} receipts` },
+  { title: 'Watch them live', body: 'Keep the page open while your agents work. It updates itself about every 10 seconds.', code: `${NPM} receipts --watch`, note: 'New receipts appear when an agent finishes its turn. Press Ctrl+C in the terminal to stop.' },
+  { title: 'Catch up on the last 24 hours', body: 'The daily summary shows only the last day, and opens nothing if your agents did nothing.', code: `${NPM} receipts --daybreak` },
+  { title: 'Get a summary every morning', body: 'Run this once on Windows to open the daily summary at 8 AM. AirLock never sets up a pop-up by itself.', code: 'schtasks /create /tn "AirReceipts" /sc daily /st 08:00 /tr "cmd /c npx -y @victorydriveventures/airlock-mcp receipts --daybreak"', note: <>Your computer must be on, signed in and plugged in at that time. To stop it, run <code>schtasks /delete /tn "AirReceipts" /f</code></> },
+  { title: 'Type less', body: <>Install the command once. After that, <code>airlock-mcp receipts</code> is all you type.</>, code: 'npm install -g @victorydriveventures/airlock-mcp', note: 'Run it again after an AirLock update, so the short command stays current.' },
+  { title: 'Check the record in the terminal', body: 'Checks every receipt and signature, then prints the newest fingerprint, or the first problem.', code: `${NPM} receipt verify --ledger opfs`, note: 'Save the fingerprint somewhere else. Paste it into AirReceipts later to prove the whole record wasn’t replaced.' },
+]
+
+export function ReceiptsPanel({ onConnect }: { onConnect: () => void }) {
+  useEffect(() => {
+    const before = document.title
+    document.title = 'AirLock: AirReceipts'
+    return () => void (document.title = before)
+  }, [])
+
+  return (
+    <div className="flex flex-col gap-8">
+      <div className="grid items-center gap-8 lg:grid-cols-2">
+        <ViewHeading kicker="AirLock: AirReceipts" title={<>Your receipts, <em className="signature">anytime.</em></>}>
+          AirLock keeps a signed receipt for every action it checks. Open them whenever you like to see what your agents did, what was blocked and why, and whether the record was changed.
+        </ViewHeading>
+        <ReceiptsPreview />
+      </div>
+
+      <h3 className="mt-4 text-[28px] leading-tight font-medium tracking-[-0.03em] text-white">Shortcuts</h3>
+      <ul className="-mt-4 grid gap-3 lg:grid-cols-2">
+        {SHORTCUTS.map((s) => (
+          <li key={s.title} className="flex min-w-0 flex-col rounded-[10px] bg-white p-6 text-black [&_code]:font-mono [&_code]:text-[0.9em]">
+            <h4 className="text-[22px] leading-tight font-medium tracking-[-0.02em]">{s.title}</h4>
+            <p className="mt-2 mb-2 text-[15px] leading-snug">{s.body}</p>
+            <Command code={s.code} label={s.title} />
+            {s.note && <p className="mt-3 text-[14px] leading-snug text-slate-600">{s.note}</p>}
+          </li>
+        ))}
+      </ul>
+
+      <section aria-labelledby="receipts-private" className="rounded-[10px] bg-butter p-6 text-bark sm:p-8">
+        <h3 id="receipts-private" className="text-[22px] leading-tight font-medium tracking-[-0.02em]">What’s in a receipt</h3>
+        <ul className="mt-3 flex max-w-[46rem] flex-col gap-2 text-[15px] leading-snug">
+          <li><strong className="font-medium">Included:</strong> the agent, the tool, the decision, the reason and the time.</li>
+          <li><strong className="font-medium">Left out:</strong> the command itself, its contents and the person’s name.</li>
+          <li><strong className="font-medium">Private:</strong> AirReceipts opens from a file on your computer, and its own rules stop it from sending anything.</li>
+        </ul>
+      </section>
+      <div>
+        <p className="text-[14px] text-zinc-300">Needs AirLock connected to your agent, and Node.js 20.19 or later. Tested on Windows 11.</p>
+        <button type="button" onClick={onConnect} className="mt-4 rounded-[10px] bg-white px-6 py-4 text-[15px] font-medium text-black hover:bg-mint">Connect your agent</button>
+      </div>
+    </div>
+  )
+}

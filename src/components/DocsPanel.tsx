@@ -34,7 +34,7 @@ const REFUSAL = `{
   }
 }`
 
-const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void }) => ReactNode> = {
+const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; receipts: () => void }) => ReactNode> = {
   how: ({ connect }) => <>
     <p>Your agent asks AirLock before it uses a tool. AirLock checks the call against a written policy on your computer and gives one of three answers:</p>
     <ul>
@@ -103,7 +103,9 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void }) =>
       ['Airlock-Key-Thumbprint', 'Which public key checks the signature.'],
     ]} />
   </>,
-  receipts: ({ guide }) => <>
+  receipts: ({ guide, receipts }) => <>
+    <p>To read them, run <code>npx @victorydriveventures/airlock-mcp receipts</code>. It opens AirReceipts, a page on your computer that repeats every check below and explains each block. From version 0.1.4, a receipt also says which agent asked.</p>
+    <Go onClick={receipts}>See AirReceipts</Go>
     <p>Each decision is saved in <code>~/.airlock</code> before your agent gets its answer. Sealing adds the waiting receipts to a chain, where each one includes the hash of the one before, and signs the result.</p>
     <ul>
       <li><strong>What it shows:</strong> changing a sealed receipt, or removing one from the middle, makes the check fail.</li>
@@ -112,6 +114,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void }) =>
     </ul>
     <p>Each seal uses a new private key that is never saved. Only the public key is kept, for checking.</p>
     <Go onClick={guide}>Quick answers in the Guide</Go>
+    <p><strong>What a receipt leaves out:</strong> the command itself, its contents and the person’s name. It records the tool and the decision. The agent’s name comes from its AirLock setup, so treat it as a label, not proof of identity.</p>
   </>,
   limits: () => <>
     <ul>
@@ -125,7 +128,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void }) =>
   </>,
 }
 
-export function DocsPanel({ topic, onTopic, onGuide, onConnect }: { topic: DocTopic | null; onTopic: (id: DocTopic) => void; onGuide: () => void; onConnect: () => void }) {
+export function DocsPanel({ topic, onTopic, onGuide, onConnect, onReceipts }: { topic: DocTopic | null; onTopic: (id: DocTopic) => void; onGuide: () => void; onConnect: () => void; onReceipts: () => void }) {
   // A shared link opens at its section.
   useEffect(() => {
     if (topic) show(topic)
@@ -151,7 +154,7 @@ export function DocsPanel({ topic, onTopic, onGuide, onConnect }: { topic: DocTo
           {DOC_TOPICS.map((t) => (
             <section key={t.id} aria-labelledby={`docs-${t.id}`} className="min-w-0 rounded-[10px] bg-white p-6 text-black sm:p-8">
               <h3 id={`docs-${t.id}`} tabIndex={-1} className="scroll-mt-36 text-[26px] leading-tight font-medium tracking-[-0.02em] outline-none">{t.title}</h3>
-              <div className="mt-4 flex max-w-[46rem] flex-col gap-4 text-[16px] leading-normal [&_a]:underline [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:break-words [&_h4]:mt-2 [&_h4]:text-[18px] [&_h4]:font-medium [&_strong]:font-medium [&_ul]:flex [&_ul]:flex-col [&_ul]:gap-2">{BODY[t.id]({ guide: onGuide, connect: onConnect })}</div>
+              <div className="mt-4 flex max-w-[46rem] flex-col gap-4 text-[16px] leading-normal [&_a]:underline [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:break-words [&_h4]:mt-2 [&_h4]:text-[18px] [&_h4]:font-medium [&_strong]:font-medium [&_ul]:flex [&_ul]:flex-col [&_ul]:gap-2">{BODY[t.id]({ guide: onGuide, connect: onConnect, receipts: onReceipts })}</div>
             </section>
           ))}
         </div>

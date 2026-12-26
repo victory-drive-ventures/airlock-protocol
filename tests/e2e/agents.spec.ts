@@ -20,7 +20,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(page).toHaveURL(new RegExp(`view=agents&tool=${a.id}$`))
       await expect(page.locator('pre').filter({ hasText: connectStep(a, data).code })).toBeVisible()
     }
-    for (const [tab, heading] of [['Use cases', 'Give agents real work'], ['Guide', 'Short answers'], ['Docs', 'How AirLock works'], ['Connect', 'Pick your tool']]) {
+    for (const [tab, heading] of [['AirReceipts', 'Your receipts'], ['Use cases', 'Give agents real work'], ['Guide', 'Short answers'], ['Docs', 'How AirLock works'], ['Connect', 'Pick your tool']]) {
       await page.getByRole('navigation').getByRole('button', { name: tab, exact: true }).click()
       await expect(page.getByRole('heading', { name: new RegExp(heading) })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
@@ -48,7 +48,7 @@ test('choosing a tool by keyboard moves focus to its steps, and all text meets 4
   const title = page.getByRole('heading', { name: 'Set up Devin CLI' })
   await expect(title).toBeFocused()
   await expect(title).toBeInViewport()
-  for (const view of ['agents', 'use-cases', 'guide', 'docs']) {
+  for (const view of ['agents', 'receipts', 'use-cases', 'guide', 'docs']) {
     await page.goto(`/?view=${view}`)
     await expect(page.locator('main h2')).toBeVisible()
     const low = await page.evaluate(() => {
@@ -95,6 +95,37 @@ test('docs: the contents, a shared link and the guide all lead to the right sect
   await expect(page).toHaveURL(/view=guide$/)
   await page.getByRole('button', { name: 'Read the full docs' }).click()
   await expect(page.locator('main h2')).toHaveText('How AirLock works, in detail.')
+})
+
+test('receipts: the home page leads to the shortcuts, and each one copies a command the package accepts', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/')
+  const band = page.getByRole('region', { name: /See what your agents did/ })
+  await expect(band.getByText('Example data')).toBeVisible()
+  await band.getByRole('button', { name: /See AirReceipts/ }).click()
+  await expect(page).toHaveURL(/view=receipts$/)
+  await expect(page.getByRole('heading', { name: 'Shortcuts' })).toBeVisible()
+  await expect(page).toHaveTitle('AirLock: AirReceipts')
+  const copied: string[] = []
+  for (const b of await page.getByRole('main').getByRole('button', { name: /^Copy: / }).all()) {
+    await b.click()
+    copied.push(await page.evaluate(() => navigator.clipboard.readText()))
+  }
+  const npm = data.npm
+  expect(copied).toEqual([
+    `${npm} receipts`,
+    `${npm} receipts --watch`,
+    `${npm} receipts --daybreak`,
+    `schtasks /create /tn "AirReceipts" /sc daily /st 08:00 /tr "cmd /c npx -y @victorydriveventures/airlock-mcp receipts --daybreak"`,
+    'npm install -g @victorydriveventures/airlock-mcp',
+    `${npm} receipt verify --ledger opfs`,
+  ])
+  await page.goto('/?view=guide')
+  await page.getByRole('button', { name: 'See all receipt shortcuts' }).click()
+  await expect(page.getByRole('heading', { name: /Your receipts/ })).toBeVisible()
+  await page.goto('/?view=docs&topic=receipts')
+  await page.getByRole('button', { name: 'See AirReceipts' }).click()
+  await expect(page).toHaveURL(/view=receipts$/)
 })
 
 test('every use case leads somewhere', async ({ page }) => {

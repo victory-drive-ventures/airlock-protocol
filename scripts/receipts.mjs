@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // `airlock-mcp receipts`: puts a snapshot of the ledger in a copy of the receipt viewer and opens it.
 //   --watch      keeps that page up to date until you stop the command
-//   --daybreak   shows the last 24 hours, and opens nothing when there was no activity: made for a morning schedule
+//   --daily      shows the last 24 hours, and opens nothing when there was no activity: made for a morning schedule
+//                (0.1.4 called it --daybreak, which still works; Daybreak is the human approval gate, not this)
 //   --no-open    writes the page only
 // It needs only Node, sends nothing and starts no server. It judges nothing either: the page checks the chain,
 // the seals and the signatures itself, so a damaged ledger still opens and says so.
@@ -83,17 +84,18 @@ function watch(open) {
   setInterval(update, EVERY)
 }
 
-function main(args) {
+function main(given) {
+  const args = given.map((a) => (a === '--daybreak' ? '--daily' : a))
   const has = (flag) => args.includes(flag)
-  if (args.some((a) => !['--watch', '--daybreak', '--no-open'].includes(a)) || new Set(args).size !== args.length || (has('--watch') && has('--daybreak'))) {
-    console.error('usage: airlock-mcp receipts [--watch | --daybreak] [--no-open]')
+  if (args.some((a) => !['--watch', '--daily', '--no-open'].includes(a)) || new Set(args).size !== args.length || (has('--watch') && has('--daily'))) {
+    console.error('usage: airlock-mcp receipts [--watch | --daily] [--no-open]')
     return 2
   }
   if (has('--watch')) return watch(!has('--no-open'))
-  const file = has('--daybreak') ? snapshot('daybreak.html', { days: 1 }, Date.now() - DAY) : snapshot('receipts.html', {})
+  const file = has('--daily') ? snapshot('daily.html', { days: 1 }, Date.now() - DAY) : snapshot('receipts.html', {})
   if (!file) {
     const waiting = list('pending').some((f) => f.endsWith('.json'))
-    console.log(has('--daybreak') ? 'No agent activity in the last 24 hours.' : `No receipts yet. AirLock adds them when ${waiting ? 'the agent' : 'a connected agent'} finishes its turn.`)
+    console.log(has('--daily') ? 'No agent activity in the last 24 hours.' : `No receipts yet. AirLock adds them when ${waiting ? 'the agent' : 'a connected agent'} finishes its turn.`)
     return 0
   }
   console.log(`Your receipts: ${file}\nThis page is a snapshot and stays on this computer. Run the command again for newer receipts.`)

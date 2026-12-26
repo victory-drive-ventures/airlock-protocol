@@ -3,8 +3,8 @@
 // Bundles packages/<name> into one self-contained file plus the compiled policy.
 //   node scripts/build-package.mjs <cli|mcp> [--out <dir>]
 // Nothing here publishes.
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -58,4 +58,8 @@ if (dir) rmSync(notices, { recursive: true, force: true })
 const allowed = /^(packages\/(cli|mcp)\/src\/|src\/(lib|wire)\/|spec\/|node_modules\/(@open-policy-agent\/opa-wasm|sprintf-js|yaml)\/|(\.\.\/tarmac-core|node_modules\/@airlock\/tarmac)\/)/
 const stray = Object.keys(result.metafile.inputs).map((i) => i.replace(/\\/g, '/')).filter((i) => !allowed.test(i))
 if (stray.length) throw new Error(`bundled files from outside the open layers: ${stray.join(', ')}`)
+// Nothing that ships may name the computer it was built on.
+const home = homedir().replace(/\\/g, '/').toLowerCase()
+const named = readdirSync(outdir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)).filter((f) => readFileSync(f, 'latin1').replace(/\\+/g, '/').toLowerCase().includes(home))
+if (named.length) throw new Error(`built files contain this computer's home folder: ${named.join(', ')}`)
 console.log(`built ${relative(root, join(outdir, 'index.js'))} (${Math.round(result.metafile.outputs[Object.keys(result.metafile.outputs)[0]].bytes / 1024)} KB, ${Object.keys(result.metafile.inputs).length} inputs)`)

@@ -12,6 +12,7 @@ import { PolicySummaryPanel } from './components/PolicySummaryPanel'
 import { VerificationKeyPanel } from './components/VerificationKeyPanel'
 import { AssuranceDrawer } from './components/AssuranceDrawer'
 import { Hero, Story } from './components/Hero'
+import { ReceiptsBand } from './components/ReceiptsPreview'
 import { ConsumerExperience } from './components/experience/ConsumerExperience'
 import {
   ACTION_GROUPS,
@@ -27,7 +28,7 @@ import { lazyPage } from './lib/lazyPage'
 import { PageError } from './components/PageError'
 import type { DocTopic } from './components/DocsPanel'
 
-type View = 'agents' | 'use-cases' | 'guide' | 'docs' | 'experiences' | 'connect' | 'lab' | 'proof'
+type View = 'agents' | 'receipts' | 'use-cases' | 'guide' | 'docs' | 'experiences' | 'connect' | 'lab' | 'proof'
 
 // VITE_PUBLIC_DEMO=true (set only by `npm run build:public`, which
 // builds the deployed site) omits every raw, copy-paste-ready
@@ -49,6 +50,7 @@ const LazyDropInArtifactsPanel = IS_PUBLIC_DEMO
 // Only the consumer experience renders on first paint; the other workspaces load on demand.
 const ConnectMcpPanel = lazyPage(() => import('./components/ConnectMcpPanel').then((m) => ({ default: m.ConnectMcpPanel })))
 const AgentsPanel = lazyPage(() => import('./components/AgentsPanel').then((m) => ({ default: m.AgentsPanel })))
+const ReceiptsPanel = lazyPage(() => import('./components/ReceiptsPanel').then((m) => ({ default: m.ReceiptsPanel })))
 const UseCasesPanel = lazyPage(() => import('./components/UseCasesPanel').then((m) => ({ default: m.UseCasesPanel })))
 const GuidePanel = lazyPage(() => import('./components/GuidePanel').then((m) => ({ default: m.GuidePanel })))
 const DocsPanel = lazyPage(() => import('./components/DocsPanel').then((m) => ({ default: m.DocsPanel })))
@@ -61,6 +63,7 @@ const InstitutionExperience = lazyPage(() =>
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'agents', label: 'Connect' },
+  { id: 'receipts', label: 'AirReceipts' },
   { id: 'use-cases', label: 'Use cases' },
   { id: 'guide', label: 'Guide' },
   { id: 'docs', label: 'Docs' },
@@ -191,6 +194,7 @@ export function Airlock() {
               onConnect={(tool) => go('agents', tool)}
               onExplore={() => go('experiences')}
             />
+            <ReceiptsBand onOpen={() => go('receipts')} />
             <Story />
           </>
         )}
@@ -254,9 +258,11 @@ export function Airlock() {
             />
           )}
 
+          {view === 'receipts' && <ReceiptsPanel onConnect={() => go('agents')} />}
+
           {view === 'use-cases' && <UseCasesPanel onGo={(next) => go(next)} />}
 
-          {view === 'guide' && <GuidePanel onConnect={() => go('agents')} onDocs={() => go('docs')} />}
+          {view === 'guide' && <GuidePanel onConnect={() => go('agents')} onReceipts={() => go('receipts')} onDocs={() => go('docs')} />}
 
           {view === 'docs' && (
             <DocsPanel
@@ -264,6 +270,7 @@ export function Airlock() {
               onTopic={(topic) => remember({ view: 'docs', topic })}
               onGuide={() => go('guide')}
               onConnect={() => go('agents')}
+              onReceipts={() => go('receipts')}
             />
           )}
 

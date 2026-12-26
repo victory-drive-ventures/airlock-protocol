@@ -37,8 +37,9 @@ changed. The page is a snapshot saved in `~/.airlock/view`. It stays on your com
 every network request.
 
 - `--watch` keeps the page up to date until you press Ctrl+C.
-- `--daybreak` shows the last 24 hours, and opens nothing when there was no activity. Run it each morning from Task
+- `--daily` shows the last 24 hours, and opens nothing when there was no activity. Run it each morning from Task
   Scheduler, launchd or cron, in your own login session. It installs no schedule itself.
+  In 0.1.4 this was `--daybreak`, which still works.
 - `--no-open` only writes the file.
 
 Receipts name the agent, the tool and the decision, not the command, its contents or the person. Receipts made before
