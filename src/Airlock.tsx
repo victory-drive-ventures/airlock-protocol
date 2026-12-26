@@ -129,9 +129,10 @@ export function Airlock() {
   function go(next: View, tool?: string) {
     setView(next)
     if (tool) setAgentId(tool)
-    remember({ view: next, tool: next === 'agents' ? (tool ?? agentId) : null, topic: null })
+    remember({ view: next, tool: tool ?? null, topic: null })
     // The demo sits under the home page's introduction; every other view is a page of its own.
-    requestAnimationFrame(() => (next === 'experiences' ? workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : window.scrollTo(0, 0)))
+    // A chosen tool brings its own steps into view.
+    if (!tool) requestAnimationFrame(() => (next === 'experiences' ? workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : window.scrollTo(0, 0)))
   }
 
   function home() {
@@ -351,6 +352,10 @@ export function Airlock() {
             {IS_PUBLIC_DEMO
               ? '© 2026 Victory Drive Ventures LLC · AirLock Technical Preview · Patent pending · Open Specification & Reference SDK licensed under Apache-2.0.'
               : 'Local developer build · Apache-2.0'}
+          </span>
+          <span className="flex gap-4">
+            <a href="https://github.com/victory-drive-ventures/airlock-protocol" className="underline underline-offset-4 hover:text-white">Source</a>
+            <a href="https://github.com/victory-drive-ventures/airlock-protocol/security/policy" className="underline underline-offset-4 hover:text-white">Report a security problem</a>
           </span>
         </div>
       </footer>

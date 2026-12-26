@@ -17,11 +17,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     for (const a of data.agents) {
       await page.getByRole('button', { name: 'AirLock, home' }).click()
       await strip.getByRole('button', { name: a.name }).click()
-      await expect(page.getByRole('heading', { name: `Set up ${a.name}` })).toBeVisible()
+      await expect(page.getByRole('heading', { name: `Set up ${a.name}` })).toBeInViewport()
       await expect(page).toHaveURL(new RegExp(`view=agents&tool=${a.id}$`))
       await expect(page.locator('pre').filter({ hasText: connectStep(a, data).code })).toBeVisible()
     }
-    for (const [tab, heading] of [['AirReceipts', 'Your receipts'], ['Use cases', 'Give agents real work'], ['Guide', 'Short answers'], ['Docs', 'How AirLock works'], ['Connect', 'Pick your tool']]) {
+    for (const [tab, heading] of [['AirReceipts', 'Your receipts'], ['Use cases', 'Give agents real work'], ['Guide', 'Short answers'], ['Docs', 'How AirLock works'], ['Connect', 'One command']]) {
       await page.getByRole('navigation').getByRole('button', { name: tab, exact: true }).click()
       await expect(page.getByRole('heading', { name: new RegExp(heading) })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
@@ -80,13 +80,57 @@ test('choosing a tool by keyboard moves focus to its steps, and all text meets 4
   }
 })
 
+test('one command sets up everything, and the page says how to check it and undo it', async ({ page, context }, info) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?view=agents')
+  const quick = page.getByRole('region', { name: 'Set up AirLock' })
+  await expect(quick.getByRole('heading', { name: 'Set up AirLock' })).toBeInViewport()
+  for (const [label, command] of [['Set up AirLock', data.setup], ['Is it on?', `${data.setup} --check`], ['Take it off again', `${data.setup} --remove`]]) {
+    await quick.getByRole('button', { name: `Copy: ${label}`, exact: true }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command)
+  }
+  const it = page.getByRole('region', { name: 'Beyond your device' })
+  await it.getByRole('button', { name: /^For IT teams/ }).click()
+  await it.getByRole('button', { name: 'Copy: Set up AirLock for everyone on a computer' }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${data.npm} connect claude-code --managed --services github,slack`)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+  await page.screenshot({ path: info.outputPath('setup-390.png'), fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.screenshot({ path: info.outputPath('setup-1440.png') })
+})
+
+for (const width of [1440, 390])
+  test(`an institution gets the install script first, and the server lock as a separate part, at ${width}px`, async ({ page }, info) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/?view=experiences')
+    await page.getByRole('radio', { name: /^For institutions/ }).click()
+    await page.getByRole('button', { name: /Devices & rollout/ }).first().click()
+    const script = page.locator('pre').filter({ hasText: 'connect claude-code --managed' })
+    await expect(script).toBeVisible()
+    await page.getByRole('textbox', { name: /Connected services/ }).fill('github, slack')
+    await expect(script).toContainText("--services 'github,slack'")
+    await page.getByRole('textbox', { name: /Connected services/ }).fill("github'")
+    await expect(page.getByText('Service names may only contain')).toBeVisible()
+    await page.getByRole('textbox', { name: /Connected services/ }).fill('')
+    await page.getByRole('button', { name: 'Detection script' }).click()
+    await expect(page.locator('pre').filter({ hasText: '50-airlock.json' })).toBeVisible()
+    await page.screenshot({ path: info.outputPath(`rollout-${width}.png`), fullPage: true })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+    await page.getByRole('button', { name: /^Which MCP servers may start/ }).click()
+    await expect(page.locator('pre').filter({ hasText: 'airlock-mcp-proxy.mjs' })).toBeVisible()
+    expect(errors).toEqual([])
+  })
+
 test('cloud is opt-in: closed at first, below the steps for this device, and the guide answers for Slack', async ({ page, context }, info) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/?view=agents')
   const area = page.getByRole('region', { name: 'Beyond your device' })
   const cloud = area.getByRole('button', { name: /^Claude Code in the cloud/ })
-  await expect(area.getByRole('button')).toHaveCount(1)
+  await expect(area.getByRole('button')).toHaveCount(2)
   await expect(cloud).toHaveAttribute('aria-expanded', 'false')
   await expect(area.locator('pre')).toHaveCount(0)
   await cloud.click()

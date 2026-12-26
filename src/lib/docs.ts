@@ -15,14 +15,18 @@ export const DEFAULT_RULES: { what: string; tool: string; before: 'Allowed' | 'R
 /** Asks this computer's own scheduler to open the daily summary. */
 export const MORNING_COMMAND = `${NPM} receipts --every-morning`
 
+/** For an administrator: Claude Code's managed settings run AirLock for everyone on the computer. */
+export const MANAGED_COMMAND = `${NPM} connect claude-code --managed`
+
 /** Opt-in: puts AirLock in a repository instead of on this device. */
 export const CLOUD_COMMAND = `${NPM} connect claude-code --cloud`
 
 export const COMMANDS: { command: string; does: string }[] = [
+  { command: `${NPM} setup [--check | --remove] [--yes]`, does: 'Finds the agents on your computer, asks once, and connects them for every project. --check says whether AirLock is on. --remove disconnects it.' },
   { command: `${NPM} connect <agent>`, does: 'Keeps a copy of AirLock in ~/.airlock/app, checks that it refuses an unsafe command, then connects your agent to that copy. Run it again to update.' },
   { command: `${NPM} gate --hook pre-tool-use --fail-closed`, does: 'Decides one tool call, read as JSON from standard input. Your agent runs this for you.' },
   { command: `${NPM} observe --hook post-tool-use`, does: 'Runs after a tool and notes whether it ran, and whether AirLock had checked it. The Claude Code and Codex setups run this for you.' },
-  { command: `${NPM} service (list | add <name> | remove <name>)`, does: 'Adds AirLock’s rules for a connected service, such as notion or slack. There are rules for 58. Without rules, a service’s tools are refused.' },
+  { command: `${NPM} service (list | add <name> | remove <name>)`, does: 'Adds AirLock’s rules for a connected service, such as notion or slack. There are rules for 56. Without rules, a service’s tools are refused.' },
   { command: `${NPM} pin (run <name> -- <server command> | show <name> [tool] | approve <name>)`, does: 'Puts a relay in front of one MCP server. Your agent sees a tool only while its description is exactly what you approved.' },
   { command: `${NPM} lease (list | limit <helper type> --can read,web,change,agents | unlimit <helper type> | verify <hash>)`, does: 'Claude Code only: gives one type of helper agent less than the agent that starts it.' },
   { command: `${NPM} receipts`, does: 'Opens a page in your browser with your receipts: what was allowed, what was blocked and why, and whether the record was changed. Nothing leaves your computer. Add --watch to keep it up to date, or --daily for the last 24 hours.' },
@@ -37,6 +41,7 @@ export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} commit verify --base <rev> --allowed-signers <file>`, does: 'Checks that summary, for example in CI before a merge.' },
   { command: `${NPM} session reset --session <id>`, does: 'Clears what one session has read, so shell commands and file edits work again.' },
   { command: CLOUD_COMMAND, does: 'Optional, for Claude Code cloud sessions: adds AirLock to the current repository instead of this device.' },
+  { command: `${MANAGED_COMMAND} [--services <name,name>] [--remove]`, does: 'For administrators: runs AirLock in Claude Code for everyone on this computer. A project’s or a person’s own settings cannot switch it off.' },
   { command: `${NPM} --stdio`, does: 'Starts the MCP server for a local client.' },
   { command: `${NPM} --http <port>`, does: 'Starts the MCP server on 127.0.0.1 only. Needs AIRLOCK_HTTP_TOKEN.' },
 ]

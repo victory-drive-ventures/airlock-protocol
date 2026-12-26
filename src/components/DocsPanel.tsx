@@ -43,7 +43,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
       <li><strong>Deny:</strong> the call is refused, with the reason.</li>
       <li><strong>Challenge:</strong> the call needs extra proof, such as a person’s approval. The command-line gate can’t check that proof, so there it counts as refused.</li>
     </ul>
-    <p>Every answer becomes a signed receipt. The policy is written in Rego and compiled to WebAssembly. No AI model takes part, so the same request always gets the same answer.</p>
+    <p>Every answer becomes a signed receipt. The proxy signs it before it forwards the call. The agent hooks save it before the call runs, and sign when the agent’s turn ends. The policy is written in Rego and compiled to WebAssembly. No AI model takes part, so the same request always gets the same answer.</p>
     <p>AirLock also remembers where data came from. Once a session has read the web, it is marked as holding untrusted content, and riskier tools are refused until you start a new session or clear it.</p>
     <Go onClick={connect}>Connect your agent</Go>
   </>,
@@ -127,13 +127,14 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
   limits: () => <>
     <ul>
       <li><strong>Your agent enforces the answer.</strong> AirLock is a guardrail, not a sandbox. If an agent skips its hooks, AirLock can’t stop it. In some agents, a hook that fails to run lets the call through; the Connect page says which.</li>
+      <li><strong>A project can switch it off.</strong> In Claude Code, the settings file inside a project can turn hooks off or replace AirLock’s rules. Before you open a project someone else made, read its <code>.claude/settings.json</code>. An administrator can close this gap for a whole computer: see “For IT teams” on the Connect page.</li>
       <li><strong>It judges the tool, not the command.</strong> A shell command that downloads a page doesn’t mark the session as having read the web.</li>
       <li><strong>It treats local files as trusted.</strong> For files other people wrote, such as a README in a repository you just cloned, it records what it would have blocked, but blocks nothing yet.</li>
       <li><strong>It trusts proofs checked elsewhere.</strong> The policy takes an attestation as already verified. The software that calls it has to do that check.</li>
       <li><strong>Command-line agents only.</strong> Desktop apps aren’t supported.</li>
     </ul>
-    <p>Found a security problem? <a href="https://victorydriveventures.com/#contact">Contact us</a>.</p>
-    <p>Patent pending. The specification and reference SDK are licensed under Apache-2.0. The package is <a href="https://www.npmjs.com/package/@victorydriveventures/airlock-mcp">on npm</a>.</p>
+    <p>Found a security problem? Please <a href="https://github.com/victory-drive-ventures/airlock-protocol/security/policy">report it privately</a>.</p>
+    <p>Patent pending. The specification and reference SDK are licensed under Apache-2.0. The package is <a href="https://www.npmjs.com/package/@victorydriveventures/airlock-mcp">on npm</a>, and its source is <a href="https://github.com/victory-drive-ventures/airlock-protocol">on GitHub</a>, with a script that <a href="https://github.com/victory-drive-ventures/airlock-protocol/blob/main/RELEASES.md">rebuilds each version and compares it with npm</a>.</p>
   </>,
 }
 

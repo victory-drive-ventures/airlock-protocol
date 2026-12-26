@@ -4,9 +4,26 @@ MCP server for the AirLock policy, for protocol revision 2026-07-28 and older st
 
 Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydriveventures.com/airlock/>
 
+**AirLock is a guardrail, not a sandbox.** It decides, and your agent's own program enforces the answer. Each decision is saved before the
+tool runs, and signed when the agent's turn ends.
+
+Source: <https://github.com/victory-drive-ventures/airlock-protocol>. To check that this package was built from it, see
+[RELEASES.md](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/RELEASES.md). To report a security problem privately, see
+[SECURITY.md](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/SECURITY.md).
+
 ## Connect your agent
 
 AirLock is local first: it runs on your own device, with no AirLock account and no server.
+
+```sh
+npx -y @victorydriveventures/airlock-mcp@latest setup
+```
+
+It finds the agents on your computer, asks once, and connects them for every project. Add `--check` to see whether AirLock is on,
+or `--remove` to disconnect it. On Windows, use Command Prompt: PowerShell can block `npx` on a new computer. You need Node.js 20.19
+or later. Claude Code, Codex, Copilot CLI and Antigravity CLI are covered. Devin and Grok Build are connected per project, below.
+
+### One agent, or one project
 
 ```sh
 npx @victorydriveventures/airlock-mcp connect codex          # also: copilot, antigravity
@@ -138,7 +155,7 @@ jobs:
         run: |
           git fetch origin "$HEAD"
           git fetch origin "+refs/notes/airlock/$HEAD:refs/notes/airlock/$HEAD" || true
-          npx -y @victorydriveventures/airlock-mcp@0.1.12 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
+          npx -y @victorydriveventures/airlock-mcp@0.1.13 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
 ```
 
 `pull_request_target` takes this file and the signers list from your default branch, so a pull request cannot change its own check.
@@ -157,19 +174,19 @@ lines an agent wrote:
 
 ## Connected services
 
-AirLock refuses a connected server's tools until it has rules for them. For these 58 it has them:
+AirLock refuses a connected server's tools until it has rules for them. For these 56 it has them:
 
 | Kind | Service, and its name in the command |
 |---|---|
 | Developer | GitHub (`github`), Linear (`linear`), Context7 (`context7`), Sentry (`sentry`)\*, Atlassian (`atlassian`)\*, Figma (`figma`)\*, SAP UI5 (`sap-ui5`) |
 | Productivity | Notion (`notion`), Slack (`slack`), Microsoft 365 (`microsoft365`)\*, Glean (`glean`)\* |
 | Web | Playwright (`playwright`), Firecrawl (`firecrawl`), Exa (`exa`), Browserbase (`browserbase`)\*, Chrome DevTools (`chrome-devtools`) |
-| Identity and devices | Okta (`okta`)\*, Microsoft Entra ID and Intune (`entra`)\*, Jamf (`jamf`) |
+| Identity and devices | Okta (`okta`)\*, Microsoft Entra ID and Intune (`entra`)\* |
 | Security | CrowdStrike Falcon (`crowdstrike`)\*, Google Threat Intelligence (`gti`)\*, Bitsight (`bitsight`)\*, Microsoft Sentinel and Defender (`sentinel-triage`)\*, Splunk (`splunk`)\* |
 | Cloud | AWS (`aws`), Azure (`azure`)\*, Vercel (`vercel`)\*, Google Kubernetes Engine (`gcp-gke`)\*, Google Cloud Logging (`gcp-logging`), Google Cloud Monitoring (`gcp-monitoring`)\*, Datadog (`datadog-mcp`)\*, PagerDuty (`pagerduty`)\* |
 | Data and analytics | PostHog (`posthog`)\*, Databricks (`databricks`)\*, BigQuery (`bigquery`), dbt (`dbt`)\*, Airbyte (`airbyte`)\*, Amplitude (`amplitude`)\*, Mixpanel (`mixpanel-mcp`)\*, ClickHouse (`clickhouse`)\* |
 | Payments and commerce | Stripe (`stripe`)\*, Plaid (`plaid`)\*, QuickBooks Online (`quickbooks`)\*, Shopify (`shopify`)\*, Coinbase (`coinbase`)\* |
-| Health | FHIR by WSO2 (`fhir`), Veeva Vault documentation (`veeva`) |
+| Health | FHIR by WSO2 (`fhir`) |
 | Business | ServiceNow (`servicenow`)\*, Salesforce (`salesforce`)\*, HubSpot (`hubspot`)\*, Docusign (`docusign`)\*, NetSuite (`netsuite`)\*, BambooHR (`bamboohr`)\* |
 | Google Workspace | Gmail (`gmail`), Google Drive (`google-drive`), Google Docs (`google-docs`), Google Sheets (`google-sheets`), Google Calendar (`google-calendar`) |
 
@@ -177,7 +194,7 @@ AirLock refuses a connected server's tools until it has rules for them. For thes
 npx @victorydriveventures/airlock-mcp service add notion     # also: list, remove
 ```
 
-**\* Not tested on a real account yet (37 of 58).** Their rules use the tool list the server gave, the vendor's documentation or the
+**\* Not tested on a real account yet (37 of 56).** Their rules use the tool list the server gave, the vendor's documentation or the
 code of the server the vendor publishes, on 2026-12-24. They were tested against a stand-in server with the same tool names, in
 Claude Code. Watch what the first few calls do, and tell us if a tool is refused that should not be.
 
@@ -196,12 +213,12 @@ A documentation lookup counts as outside content too, and Playwright can open an
 
 Some servers put reading and changing, or every kind of change, behind one tool. A rule that sees only the name cannot tell those
 calls apart, so AirLock refuses the tool. That leaves Microsoft Entra ID and Intune, Bitsight, NetSuite, Stripe, PostHog, Coinbase and most of Google Cloud for reading, and AWS
-and Jamf for documentation. AirLock refuses deploying with Vercel, and SQL that can write in BigQuery and Databricks. ServiceNow's rules cover its ITSM server, and tools an administrator adds are refused. CrowdStrike's
+for documentation. AirLock refuses deploying with Vercel, and SQL that can write in BigQuery and Databricks. ServiceNow's rules cover its ITSM server, and tools an administrator adds are refused. CrowdStrike's
 are for the server you run yourself, not its hosted one. Google Workspace has one server for each product.
 SAP UI5 is for building SAP apps, and doesn't reach the data in an SAP system. Plaid's server shows how your integration is doing, and
 doesn't move money. Epic and Oracle Health (Cerner) have no MCP server of their own: `fhir` is WSO2's server, which reads their standard
 interface. Patient records it reads also go to the company behind your agent's model, so check that you may share them.
-`veeva` searches Veeva's documentation, not your Vault. `chrome-devtools` can open and inspect pages, but not run scripts in them.
+`chrome-devtools` can open and inspect pages, but not run scripts in them.
 
 Not covered yet: the records in a Veeva Vault, whose tools differ in each company. Vanta and Kong don't publish the names of their tools, each company picks its own tools in Workday and Snowflake, and
 Rippling, Composio, Cloudflare and Square have one tool that can do almost anything. AirLock refuses their tools unless you write rules of your own.
@@ -308,6 +325,36 @@ A refusal is the JSON-RPC error `-32001` of AIRLOCK-WIRE-v1. Over HTTP, a reques
 
 The same file also runs the `gate`, `receipt`, `commit` and `session` commands, so a plugin needs one
 entrypoint.
+
+## For a whole computer: Claude Code's managed settings
+
+With `connect claude-code`, a project's own `.claude/settings.json` can still switch AirLock off: with `disableAllHooks`, or with an
+`env` that sets `NODE_OPTIONS` or `AIRLOCK_TOOL_MAP`. Read that file before you open a project someone else made.
+
+An administrator can close that gap. This runs AirLock for everyone who uses the computer, in every project:
+
+```sh
+npx @victorydriveventures/airlock-mcp connect claude-code --managed --services github,slack
+```
+
+Run it as administrator (Windows) or root (macOS, Linux), or from your device management tool. Node.js must be installed for the
+whole computer, because AirLock refuses one that a user could replace. It writes two things, which users can read but not change:
+
+| | AirLock and its rules | Claude Code's managed settings |
+|---|---|---|
+| Windows | `C:\Program Files\AirLock` | `C:\Program Files\ClaudeCode\managed-settings.d\50-airlock.json` |
+| macOS | `/Library/Application Support/AirLock` | `/Library/Application Support/ClaudeCode/managed-settings.d/50-airlock.json` |
+| Linux | `/opt/airlock` | `/etc/claude-code/managed-settings.d/50-airlock.json` |
+
+- **Services:** only those after `--services` get rules. A user's own `service add` and `AIRLOCK_TOOL_MAP` are ignored. An update
+  without `--services` keeps the rules that are there.
+- **Check it:** in Claude Code, `/status` should list Enterprise managed settings. It needs Claude Code 2.1.295 or later.
+- **Other managed settings:** if they come from the Claude admin console, an MDM profile or the Windows registry, Claude Code may
+  skip this file. Add the hooks from it there instead.
+- **Remove it:** run the same command with `--remove`. Receipts stay in each person's `.airlock` folder.
+- **Limits:** Claude Code only. It stops a project, or a person's own settings, from switching AirLock off. It is not a sandbox:
+  an administrator can change it, people can edit or delete their own receipts and reset their own sessions, and someone who
+  controls how their programs start (`LD_PRELOAD` on Linux, for example) can still interfere.
 
 ## Optional: Claude Code in the cloud
 

@@ -2,7 +2,7 @@
   "hooks": "./hooks/hooks.json",
   "mcpServers": "./.mcp.json",
   "name": "airlock",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Checks every tool call against a local policy and seals signed receipts (Codex).",
   "author": {
     "name": "Victory Drive Ventures LLC",

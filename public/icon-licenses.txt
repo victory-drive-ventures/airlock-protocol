@@ -1,7 +1,7 @@
 AirLock shows agent icons, and the logos of Exa, Figma, Firecrawl, Google and Google Cloud, from Lobe Icons
 (@lobehub/icons-static-svg 1.107.0), under the MIT License below.
 The logos of Amazon Web Services, Azure, Google Chrome, Microsoft, Playwright, Salesforce and Slack are from gilbarbara/logos (CC0 1.0).
-The logos of Amplitude, BambooHR, Bitsight, Browserbase, Composio, Context7, Coinbase, CrowdStrike, dbt, Docusign, Glean, Jamf,
+The logos of Amplitude, BambooHR, Bitsight, Browserbase, Composio, Context7, Coinbase, CrowdStrike, dbt, Docusign, Glean,
 NetSuite, PagerDuty, Plaid, QuickBooks, Rippling, ServiceNow, Vanta, Veeva, Workday and WSO2 are the site icons those companies publish.
 The other service logos are from Simple Icons 16.41.0 (CC0 1.0).
 They only show which service a card is about. AirLock's own licence doesn't cover them.

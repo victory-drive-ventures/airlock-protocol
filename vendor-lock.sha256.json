@@ -1,7 +1,7 @@
 {
   "format": "vdv.vendor-lock/v1",
   "scope": "production",
-  "lockfile_sha256": "a4f9d24552dd86ab9412a7b86f1cfef9f13e24d52e001ff71a3f848651e62954",
+  "lockfile_sha256": "80cf27a673778712838f1367962a4c63eaf9212fb51c590b0f3161ac73fa4515",
   "count": 7,
   "packages": {
     "node_modules/@open-policy-agent/opa-wasm": {

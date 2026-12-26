@@ -1,0 +1,118 @@
+{
+  "package": "@victorydriveventures/airlock-mcp",
+  "repositories": {
+    "airlock": "https://github.com/victory-drive-ventures/airlock-protocol",
+    "tarmac": "https://github.com/victory-drive-ventures/tarmac-core"
+  },
+  "releases": {
+    "0.1.0": {
+      "published": "2026-12-23",
+      "airlock": "airlock-mcp-v0.1.0",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-b4i3SF5I1IJ/X8tq/MR/X+e8t7Y1lvbiNjh9qUhVgoRa6oly0/DzSG6GjCxuXNnCgU4+gO3A6Ec6EazlERDNWw==",
+      "policy_sha256": "61aaf5436054e47a54c94a66c3ddfc07a3f57383bff840ba50ed935860fd8dcd",
+      "opa": "1.23.2",
+      "policy_compiled_sha256": "0137bc553ba37b6f3e73d42613f478f46db087e95da85c969dcd0041d2ba1c08"
+    },
+    "0.1.1": {
+      "published": "2026-12-23",
+      "airlock": "airlock-mcp-v0.1.1",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-rnAv5Dl95BonhVEEd1Ohvp9XjpE1xqRfCxtuq1oOe3if9ZMyNyBSp7xo0mkOvYs2fe4F2EAIHjjXUUhiF+LAYA==",
+      "policy_sha256": "61aaf5436054e47a54c94a66c3ddfc07a3f57383bff840ba50ed935860fd8dcd",
+      "opa": "1.23.2",
+      "policy_compiled_sha256": "0137bc553ba37b6f3e73d42613f478f46db087e95da85c969dcd0041d2ba1c08"
+    },
+    "0.1.2": {
+      "published": "2026-12-23",
+      "airlock": "airlock-mcp-v0.1.2",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-foW8IrEMXzArCt9PiG+6KSPkjdGRYMTFXF5Cvw0i4MzxOmfuu1a88JXIWPsFidbuMOwrJDjkGm2+TLvWUogk5A==",
+      "policy_sha256": "61a976329b57a9d28eda8c23c4f37737f7c07614ddc78c5d04bbb17d17f415c3",
+      "opa": "1.23.2",
+      "policy_compiled_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135"
+    },
+    "0.1.3": {
+      "published": "2026-12-24",
+      "airlock": "airlock-mcp-v0.1.3",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-eAeWtXDpgaHKlZpb0PaKdh9QdQrUIl7jKORnaeqEormIX8QPjmyAzaBjhxNCEyCMYd+Gn37JZedpwkzdfCllkg==",
+      "policy_sha256": "61a976329b57a9d28eda8c23c4f37737f7c07614ddc78c5d04bbb17d17f415c3",
+      "opa": "1.23.2",
+      "policy_compiled_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135"
+    },
+    "0.1.4": {
+      "published": "2026-12-24",
+      "airlock": "airlock-mcp-v0.1.4",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-hWGBdYJn4ZdY7XLfRtASf3P+a49TQysdhJP5O0ttwkVEHY49LYn98cZzizx1PHnNIfM4ChowtTKZrpWnqWaQ4g==",
+      "policy_sha256": "61a976329b57a9d28eda8c23c4f37737f7c07614ddc78c5d04bbb17d17f415c3",
+      "opa": "1.23.2",
+      "policy_compiled_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135"
+    },
+    "0.1.5": {
+      "published": "2026-12-24",
+      "airlock": "airlock-mcp-v0.1.5",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-Zs5I668xelJ0T+tlHNItIoJuzGAhTZHcLWblN8sadNHEIzKWSnhCCpdAwe7l2xY5mSgXPubFt0nmEzJrSxZijA==",
+      "policy_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135",
+      "opa": "1.23.2"
+    },
+    "0.1.6": {
+      "published": "2026-12-24",
+      "airlock": "airlock-mcp-v0.1.6",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-bJYuqkKMrlHai94orovTIhbe3Lkfgnx5Q3Q75jEu1ORNScS/SbHf+jJfWbiHu/E9m8QNqfJbsp8FeyfwBlBFFg==",
+      "policy_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135",
+      "opa": "1.23.2"
+    },
+    "0.1.7": {
+      "published": "2026-12-24",
+      "airlock": "airlock-mcp-v0.1.7",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-l7kipUK0P5XxqYptYwXRqRhl7/r5N7QlYIUr+S76cpoxO/+ZTS+sDgg/wUshxJDMDjJ73zp/RPzmjUu17nKcGg==",
+      "policy_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135",
+      "opa": "1.23.2"
+    },
+    "0.1.8": {
+      "published": "2026-12-24",
+      "airlock": "airlock-mcp-v0.1.8",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-uell5v0dzyvfT87bQJrlpHnJ8WP+hsksp1Yd5IfdjFrArUJHu1ZYiB5u7Q5mesWxdSxqac34KyMlpLzLi5v21A==",
+      "policy_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135",
+      "opa": "1.23.2"
+    },
+    "0.1.9": {
+      "published": "2026-12-24",
+      "airlock": "airlock-mcp-v0.1.9",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-g7qurZcwXzAhllgVOx1aQhQUZGqhd299HeYgVD1urAwpkcbqs7bforMRiQ1LdqnXMldSzMv7gH2lO9qB7zdKSg==",
+      "policy_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135",
+      "opa": "1.23.2"
+    },
+    "0.1.10": {
+      "published": "2026-12-24",
+      "airlock": "airlock-mcp-v0.1.10",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-UjBr5DRFNPWFQigkoTLTSTuu2u/v23L6U9vM8fK/SPB6C5eD3QVzzltDkzGBEgqtj+1ia/juQrhs1+hFy/OAjQ==",
+      "policy_sha256": "cee09d8b1e5b66710f26bce01ad06901e528c5cb690fa19eb5266798e760d135",
+      "opa": "1.23.2"
+    },
+    "0.1.11": {
+      "published": "2026-12-25",
+      "airlock": "airlock-mcp-v0.1.11",
+      "tarmac": "airlock-mcp-v0.1.0",
+      "integrity": "sha512-RmgtWedzKaITIrO62EePhabSMOWeOMZNjgWaAzAvlTpypyzOrXPNS6/5Paj7AXxyJSLnAx+np0c9YfdZyKx9Uw==",
+      "policy_sha256": "5336bc6f38fa73bd47cef40320868f49736ea5dad26b76ef3591f9d83beead81",
+      "opa": "1.23.2"
+    },
+    "0.1.12": {
+      "published": "2026-12-25",
+      "airlock": "airlock-mcp-v0.1.12",
+      "tarmac": "airlock-mcp-v0.1.12",
+      "integrity": "sha512-or7J2v2FA/iB/SY9vTV+NytoMzM1Z38OuGSm2X6H2QZEdiBUrIOuFsHUlwhPrL5haTXlRIiRXtO5v3Mvdio/pQ==",
+      "policy_sha256": "5336bc6f38fa73bd47cef40320868f49736ea5dad26b76ef3591f9d83beead81",
+      "opa": "1.23.2"
+    }
+  }
+}

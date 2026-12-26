@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every test, on every push and pull request. It has no secrets and can only read the repository.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: airlock-protocol
+
+env:
+  OPA_VERSION: 1.23.2
+  OPA_SHA256: 287fd4055e516c612d6beaf04d29413cdea2c3bcbac57d8e0b385f83ec025c5b
+
+jobs:
+  static:
+    name: types, lint, Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: airlock-protocol, persist-credentials: false }
+      # The runtime AirLock is built on. package.json links it from the folder beside this one.
+      - &tarmac
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: victory-drive-ventures/tarmac-core, path: tarmac-core, persist-credentials: false }
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: '24', package-manager-cache: false }
+      - &install
+        name: Install both repositories
+        run: npm ci --prefix ../tarmac-core && npm ci
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - run: python -m pip install semgrep==1.190.0
+      - run: npx tsc -b
+      - run: npm run lint
+      - run: npm run vendor:check
+      - run: npm run test:semgrep
+
+  policy:
+    name: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *tarmac
+      - *node
+      - *install
+      - &opa
+        name: Install OPA (Linux; the policy tests skip themselves elsewhere)
+        run: |
+          [ "$RUNNER_OS" = Linux ] || exit 0
+          curl -sSfL -o "$RUNNER_TEMP/opa" "https://github.com/open-policy-agent/opa/releases/download/v$OPA_VERSION/opa_linux_amd64_static"
+          echo "$OPA_SHA256  $RUNNER_TEMP/opa" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/opa"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: npm run test:rego
+      - name: The committed policy.wasm is what the Rego compiles to
+        run: npm run build:policy -- --check
+
+  unit:
+    name: unit tests, ${{ matrix.os }} ${{ matrix.shard }}/3
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        shard: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *tarmac
+      - *node
+      - *install
+      - *opa
+      - run: npm run build:plugins
+      - run: npx vitest run --shard=${{ matrix.shard }}/3
+
+  package:
+    name: package fails closed, Node ${{ matrix.node }}
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20.19', '24']
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *tarmac
+      - *node
+      - *install
+      - run: npm run build:packages
+      # Built with Node 24, then run with the oldest version the package supports.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: '${{ matrix.node }}', package-manager-cache: false }
+      - run: sh packages/cli/tests/fail-closed.sh
+
+  release:
+    name: npm package matches this source
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: airlock-protocol, persist-credentials: false }
+      - *node
+      - *opa
+      - name: Rebuild the newest recorded release and compare it with npm
+        run: node scripts/verify-release.mjs "$(node -p "Object.keys(require('./releases/airlock-mcp.json').releases).at(-1)")" --policy
+
+  model:
+    name: Quint models
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *tarmac
+      - *node
+      - *install
+      - run: npm run test:quint
+
+  browser:
+    name: browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *tarmac
+      - *node
+      - *install
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  python:
+    name: Python verifier
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.12' }
+      - run: python -m pip install pytest==8.4.2 'cryptography>=42'
+      - run: PYTHONPATH=packaging/python/src python -m pytest packaging/python/tests

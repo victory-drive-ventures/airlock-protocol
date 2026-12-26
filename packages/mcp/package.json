@@ -1,10 +1,18 @@
 {
   "name": "@victorydriveventures/airlock-mcp",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Connect AirLock to your AI agent with one command: it checks every tool call against a local policy and signs a receipt.",
   "license": "Apache-2.0",
   "author": "Victory Drive Ventures LLC",
   "homepage": "https://victorydriveventures.com/airlock/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/victory-drive-ventures/airlock-protocol.git",
+    "directory": "packages/mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/victory-drive-ventures/airlock-protocol/issues"
+  },
   "type": "module",
   "bin": {
     "airlock-mcp": "dist/index.js"

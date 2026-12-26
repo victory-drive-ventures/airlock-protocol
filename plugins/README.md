@@ -86,15 +86,18 @@ Also for 0.1.11, in Claude Code 2.1.358 on Windows 11 with a real model: the rul
 Playwright 0.0.88 against the real services (a change allowed, then refused after reading; nothing was changed), `pin` in front of a real MCP server (no tools before approval,
 the tool after it, none once its description differed; the approval prompt itself on Ubuntu), and `lease` with a limited helper
 agent and a helper started by that one. `pin` in front of a remote service has not been tested.
-SAP UI5 0.3.3 (its guidelines read, then creating a card refused), AWS and Jamf were tested the same way, without an account. For
-AWS and Jamf, documentation was read, and the tools that run code or call the API were
-refused. Exa, Firecrawl and Veeva's documentation server only have reading
-tools: all six calls were allowed. Chrome DevTools traced a page and was refused running a script in it. FHIR was tried on a local test
+SAP UI5 0.3.3 (its guidelines read, then creating a card refused), and AWS (its documentation read, then its tool that runs scripts
+refused) were tested the same way, without an account. Exa and Firecrawl only have reading tools here, and their calls were allowed. Chrome DevTools traced a page and was refused running a script in it. FHIR was tried on a local test
 server with made-up patients, not on Epic or Cerner: it read a record and was refused deleting one.
 Gmail, Google Drive, Docs, Sheets and Calendar answered a question on a real account, and were each refused one change.
 BigQuery ran a read-only query on a public dataset and was refused the query tool that can write. Google Cloud Logging
-searched a new project's logs; it has no tool that changes anything. The other 37 services have not been used through AirLock on a real account. For all 58, a stand-in server offered the listed
+searched a new project's logs; it has no tool that changes anything. The other 37 services have not been used through AirLock on a real account. For all 56, a stand-in server offered the listed
 tools to Claude Code, and the names it gave them matched the rules.
+
+For 0.1.13 (2026-12-25), `setup`, `setup --check` and `setup --remove` ran with the real Claude Code, Codex, Copilot CLI and Antigravity
+CLI on Windows 11 and Ubuntu, each in an empty profile. `connect claude-code --managed` was installed as administrator on Windows 11
+and as root on Ubuntu. A normal user could not change it, and a real model's command after a web read was refused, also in a project
+that sets `disableAllHooks`, `NODE_OPTIONS` and `AIRLOCK_TOOL_MAP`. It has not been tried on macOS, or through Intune or Jamf.
 
 For 0.1.12 (2026-12-25), post-quantum seals were tested with a stand-in model in Codex 0.180.0 and Copilot CLI 1.0.129 on Windows 11:
 the Stop hook sealed a ledger that verifies. Antigravity's installed hook was called directly. The packed file was also run by itself

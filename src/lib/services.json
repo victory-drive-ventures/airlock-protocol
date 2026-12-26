@@ -174,28 +174,6 @@
       }
     },
     {
-      "id": "jamf",
-      "name": "Jamf",
-      "category": "Identity and devices",
-      "blurb": "Jamf’s API documentation",
-      "logo": "jamf",
-      "ask": "Which Jamf API call lists every Mac without disk encryption?",
-      "at": "https://developer.jamf.com/mcp",
-      "docs": "https://developer.jamf.com/developer-guide/docs/mcp",
-      "tested": true,
-      "list": "server",
-      "connect": "claude mcp add --transport http jamf https://developer.jamf.com/mcp",
-      "then": "It works without an account.",
-      "checked": "2026-12-24",
-      "note": "Jamf’s own server covers its API documentation, not your devices. Its one tool that calls the Jamf API is refused.",
-      "tools": {
-        "lookup": ["get-server-variables", "list-specs"],
-        "outside": ["get-endpoint", "list-endpoints", "search-endpoints"],
-        "change": [],
-        "blocked": ["execute-request"]
-      }
-    },
-    {
       "id": "crowdstrike",
       "name": "CrowdStrike Falcon",
       "category": "Security",
@@ -1153,28 +1131,6 @@
         "outside": ["get_user", "read", "search"],
         "change": [],
         "blocked": ["create", "delete", "update"]
-      }
-    },
-    {
-      "id": "veeva",
-      "name": "Veeva Vault documentation",
-      "category": "Health",
-      "blurb": "Help and release notes for Vault",
-      "logo": "veeva",
-      "ask": "What changed for document workflows in the last release?",
-      "at": "https://docs.veevavault.dev/mcp",
-      "docs": "https://general.veevavault.dev/vault-dx/vault-documentation-mcp/overview",
-      "tested": true,
-      "list": "server",
-      "connect": "claude mcp add --transport http veeva https://docs.veevavault.dev/mcp",
-      "then": "It needs no account.",
-      "checked": "2026-12-24",
-      "note": "This one searches Veeva’s documentation. It doesn’t reach the records in your Vault.",
-      "tools": {
-        "lookup": [],
-        "outside": ["search_documentation", "search_release_notes"],
-        "change": [],
-        "blocked": []
       }
     },
     {

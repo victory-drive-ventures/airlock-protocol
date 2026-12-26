@@ -23,6 +23,11 @@ it('lists only commands the package accepts', () => {
   }
 })
 
+it('gives the number of services the package has rules for', () => {
+  const { services } = JSON.parse(readFileSync('src/lib/services.json', 'utf8')) as { services: unknown[] }
+  for (const file of ['src/lib/docs.ts', 'src/components/GuidePanel.tsx']) expect(readFileSync(file, 'utf8').match(/rules for (\d+)/)?.[1], file).toBe(String(services.length))
+})
+
 it('lists every command the package has', () => {
   const listed = COMMANDS.map((c) => c.command.replace('npx @victorydriveventures/airlock-mcp ', ''))
   const names = [...USAGE.matchAll(/\bairlock ((?:[a-z]+ ?)+)/g)].map((m) => m[1]!.trim())

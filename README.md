@@ -9,6 +9,16 @@ verifiable, ECDSA-signed receipt. Zero servers. Zero backend compute.**
 
 Patent pending. The specification and reference SDK are licensed under Apache-2.0.
 
+**A guardrail, not a sandbox.** AirLock decides, and the agent's own software enforces the answer. See
+[who enforces the block](plugins/README.md#who-enforces-the-block) and [SECURITY.md](SECURITY.md).
+
+| | |
+|---|---|
+| Use it with your agent | [`@victorydriveventures/airlock-mcp`](https://www.npmjs.com/package/@victorydriveventures/airlock-mcp) on npm, source in [`packages/mcp`](packages/mcp) |
+| Check that npm matches this source | [RELEASES.md](RELEASES.md) |
+| Build it | [Building from source](#building-from-source) |
+| Report a vulnerability | [SECURITY.md](SECURITY.md) |
+
 **[Try the live demo](https://victorydriveventures.com/airlock/)**: nothing to install, and
 nothing leaves your browser.
 
@@ -18,7 +28,8 @@ nothing leaves your browser.
   enforcement point (PEP), and a written Rego policy allows it, refuses it or asks for a
   challenge.
 - **Every decision gets a signed receipt.** Allowed or refused, the receipt is signed on
-  the device, and anyone can verify it offline.
+  the device, and anyone can verify it offline. The proxy signs before it forwards a call. The agent
+  hooks save the decision before the call runs, and sign when the agent's turn ends.
 - **Permissions are task-scoped and expire.** A *Visa* is a short-lived capability for one
   task, bound to the holder's key with DPoP, so a stolen token is useless anywhere else.
 - **Authority only shrinks down a delegation chain.** A sub-agent can only get a narrower
@@ -112,7 +123,7 @@ One package has every command, behind one fail-closed contract, and six thin wra
   and AirLock never calls a model.
 
 ```powershell
-npm install; npm run build:plugins
+npm ci; npm run build:plugins   # after the steps in "Building from source"
 $env:AIRLOCK_FAIL_CLOSED = "true"
 '{"tool_name":"Bash","tool_input":{"command":"echo selftest"},"session_id":"airlock-selftest","_meta":{"airlock":{"taint_lineage":["UNTRUSTED_EXTERNAL"]}}}' | node ./packages/mcp/dist/index.js gate --hook pre-tool-use --fail-closed; if ($LASTEXITCODE -eq 2) { 'PASS: blocked' } else { throw "FAIL: exit $LASTEXITCODE" }
 ```
@@ -122,10 +133,24 @@ security settings, and some clients let a call through when a hook fails to run.
 [who enforces the block](plugins/README.md#who-enforces-the-block). To connect an agent, run
 `npx @victorydriveventures/airlock-mcp connect <agent>`.
 
+## Building from source
+
+This repository uses [`tarmac-core`](https://github.com/victory-drive-ventures/tarmac-core), from a folder beside it, and
+`npm ci` in both. You need Node.js 24:
+
+```sh
+git clone https://github.com/victory-drive-ventures/tarmac-core
+git clone https://github.com/victory-drive-ventures/airlock-protocol
+npm ci --prefix tarmac-core
+cd airlock-protocol
+npm ci
+npm run build            # the site
+npm run build:packages   # the npm package, in packages/mcp/dist
+```
+
 ## Running locally
 
 ```sh
-npm install
 npm run dev       # vite dev server
 npm run test      # vitest: crypto canonicalization, sign/verify, tamper detection
 npm run lint      # oxlint
@@ -136,11 +161,12 @@ To rebuild `public/policy.wasm` after changing `policies/airlock.rego`:
 
 ```sh
 npm run test:rego                      # policies/airlock_test.rego must pass
-npm run build:policy                   # compiles via @airlock/tarmac/build (needs opa on PATH)
+npm run build:policy                   # needs OPA 1.23.2 on PATH; other versions give other bytes
 cp policies/airlock.rego public/airlock.rego
 ```
 
-`npm run verify` runs every gate: Semgrep, `opa test`, `tsc -b`, vitest and Playwright.
+`npm run verify` runs every gate: Semgrep, `opa test`, Quint, `tsc -b`, vitest and Playwright. GitHub runs them
+too, on every push and pull request (`.github/workflows/ci.yml`).
 
 ## Runtime substrate
 
@@ -340,7 +366,7 @@ node packaging/smoke.mjs --artifacts <dir> --work <empty dir> --python <python>
 ```
 
 The Python package is `airlock-wire`, a receipt verifier; `airlock-protocol` on PyPI is an unrelated project.
-`.github/workflows/release.yml` publishes only when started by hand and approved. It has published nothing: `@victorydriveventures/airlock-mcp` (`packages/mcp`) is released by hand.
+`.github/workflows/release.yml` publishes only when started by hand and approved. It has published nothing: `@victorydriveventures/airlock-mcp` (`packages/mcp`) is released by hand, and [RELEASES.md](RELEASES.md) shows how to check it.
 
 ## License
 

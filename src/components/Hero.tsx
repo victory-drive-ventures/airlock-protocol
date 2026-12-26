@@ -35,6 +35,13 @@ export function Hero({
           TLS proved who you&rsquo;re talking to. AirLock proves what an AI agent is allowed to do. Every tool call is
           checked against a default-deny policy in microseconds and gets a signed receipt that anyone can verify offline.
         </p>
+        <p className="max-w-2xl text-[15px] leading-snug text-balance text-zinc-300">
+          <strong className="font-medium text-white">A guardrail, not a sandbox.</strong> AirLock decides, and your agent&rsquo;s own
+          software enforces the answer.{' '}
+          <a href="https://github.com/victory-drive-ventures/airlock-protocol" className="text-white underline underline-offset-4 hover:text-mint">
+            Read the source on GitHub
+          </a>
+        </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           <button
@@ -54,7 +61,7 @@ export function Hero({
         </div>
 
         <div role="group" aria-label="Set up AirLock in your agent" className="flex flex-wrap items-center justify-center gap-2 pt-2">
-          <p className="w-full pb-1 text-[14px] text-zinc-300">Works in the command-line tool you already use: PowerShell on Windows or Bash on Ubuntu</p>
+          <p className="w-full pb-1 text-[14px] text-zinc-300">Works with the command-line agent you already use, on Windows and Ubuntu</p>
           {AGENTS.map((a) => (
             <button
               key={a.id}
@@ -227,9 +234,9 @@ export function Story() {
             </p>
             <div className="flex flex-col gap-2 pt-2 text-[13px]">
               {[
-                ['1', 'Intercept', 'A drop-in proxy sits between your MCP client and server.'],
+                ['1', 'Intercept', 'A hook in your agent, or a proxy in front of an MCP server, asks AirLock before a tool runs.'],
                 ['2', 'Decide', 'policy.wasm returns allow, step-up or deny in microseconds. Unknown means deny.'],
-                ['3', 'Seal', 'Every decision is hashed, signed and chained before anything runs.'],
+                ['3', 'Seal', 'The proxy signs each decision before it forwards the call. Agent hooks save it before the call runs, then sign when the agent’s turn ends.'],
               ].map(([n, t, d]) => (
                 <div key={n} className="flex items-start gap-3">
                   <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-bark font-mono text-butter text-[11px] font-medium">{n}</span>

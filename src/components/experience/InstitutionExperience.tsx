@@ -31,7 +31,7 @@ import type { ScenarioRunsApi } from '../../hooks/useScenarioRuns'
 import { truncateMiddle } from '../../lib/airlockUi'
 import { CATALOG, type CatalogServer } from '../../lib/marketplace'
 import { CONTEXTS, parseMcpInput, type ContainmentContext } from '../../lib/mcpImport'
-import { PLATFORMS, buildRollout, enterpriseToolMap, platformSpec, type Platform } from '../../lib/enterpriseDeploy'
+import { MCP_DROP_IN, PLATFORMS, buildHookRollout, buildRollout, enterpriseToolMap, platformSpec, type Platform } from '../../lib/enterpriseDeploy'
 import { policyWasmSha256 } from '../../lib/certificate'
 import { exportLedgerNdjson } from '../../lib/ledger'
 import { ProofModal } from './ProofModal'
@@ -348,7 +348,7 @@ function Overview({
     <>
       <PageHead
         title="Agent access posture"
-        sub="Every MCP tool call from a managed device is decided by one pinned policy before it runs, and every decision is signed."
+        sub="Every tool call from a managed device is decided by one pinned policy before it runs, and every decision is signed."
       />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {kpis.map((k) => (
@@ -986,12 +986,17 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
   const [platform, setPlatform] = useState<Platform>('windows')
   const [requireMdm, setRequireMdm] = useState(true)
   const [edr, setEdr] = useState('')
-  const [file, setFile] = useState<'script' | 'mcp' | 'settings' | 'maps'>('script')
+  const [part, setPart] = useState<'hooks' | 'servers'>('hooks')
+  const [services, setServices] = useState('')
+  const [file, setFile] = useState<'script' | 'detect' | 'mcp' | 'settings' | 'maps'>('script')
   const spec = platformSpec(platform)
   const approved = useMemo(() => registry.filter((r) => r.status === 'approved' && r.server.command).map((r) => r.server), [registry])
   const blocked = useMemo(() => registry.filter((r) => r.status === 'blocked').map((r) => r.server), [registry])
   const edrOk = edr === '' || /^[A-Za-z0-9._-]{1,64}$/.test(edr)
   const isAdmin = role === 'admin'
+  const names = services.split(/[\s,]+/).filter(Boolean)
+  const servicesOk = names.every((n) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(n))
+  const hooks = policyHash && edrOk && servicesOk ? buildHookRollout({ platform, policySha256: policyHash, posture: { requireMdm, edrProcess: edr || undefined }, services: names }) : null
 
   const bundle = useMemo(() => {
     if (!policyHash || !edrOk) return null
@@ -999,22 +1004,49 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
   }, [policyHash, platform, requireMdm, edr, edrOk, approved, blocked])
 
   const shown =
-    !bundle
+    part === 'hooks'
+      ? hooks && (file === 'detect'
+        ? { name: platform === 'windows' ? 'Detect-AirLock.ps1' : 'detect-airlock.sh', text: hooks.detect, type: 'text/plain' }
+        : { name: spec.scriptName, text: hooks.script, type: 'text/plain' })
+      : !bundle
       ? null
       : file === 'script'
         ? { name: spec.scriptName, text: bundle.script, type: 'text/plain' }
         : file === 'mcp'
           ? { name: 'managed-mcp.json', text: bundle.managedMcp, type: 'application/json' }
           : file === 'settings'
-            ? { name: 'managed-settings.json', text: bundle.managedSettings, type: 'application/json' }
+            ? { name: '60-airlock-mcp.json', text: bundle.managedSettings, type: 'application/json' }
             : { name: 'tool maps', text: bundle.maps.map((m) => `// ${m.file}\n${m.json}`).join('\n\n'), type: 'text/plain' }
 
   return (
     <>
       <PageHead
         title="Devices & rollout"
-        sub="Push AirLock to corporate-managed devices with the tools you already use. The agent client is locked to the approved servers, each wrapped by the AirLock proxy and pinned to this exact policy."
+        sub="Install AirLock on company computers with the tools you already use, pinned to this exact policy. These files are for Claude Code."
       />
+
+      <div role="group" aria-label="What to roll out" className="mb-4 grid gap-3 md:grid-cols-2">
+        {(
+          [
+            ['hooks', 'Every tool call', 'Start here. AirLock checks every tool call in Claude Code, for everyone on the computer.'],
+            ['servers', 'Which MCP servers may start', 'Optional, and separate. Only the servers you approved can start, each behind the AirLock proxy.'],
+          ] as const
+        ).map(([id, title, body]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={part === id}
+            onClick={() => {
+              setPart(id)
+              setFile('script')
+            }}
+            className={`rounded-lg bg-white p-4 text-left ring-1 ${part === id ? 'ring-2 ring-teal-700' : 'ring-slate-200 hover:ring-slate-400'}`}
+          >
+            <span className="block font-medium text-slate-900">{title}</span>
+            <span className="text-[12.5px] text-slate-600">{body}</span>
+          </button>
+        ))}
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
         <div className="flex flex-col gap-4">
@@ -1060,25 +1092,41 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
 
           <Card className="p-4">
             <p className="mb-2 text-[12px] font-medium text-slate-500">3 · What ships</p>
-            <ul className="space-y-1.5 text-[12.5px]">
+            {part === 'hooks' ? <>
+              <label className="block">
+                <span className="block font-medium text-slate-900">Connected services your agents may use</span>
+                <span className="block text-[12px] text-slate-500">Names from the directory under Check MCP tools, with commas. All others are refused.</span>
+                <input
+                  value={services}
+                  onChange={(e) => setServices(e.target.value)}
+                  placeholder="github, slack"
+                  className={`mt-1.5 w-full rounded-md border-0 py-1.5 font-mono text-[12px] ring-1 focus:ring-2 focus:ring-teal-700 ${servicesOk ? 'ring-slate-300' : 'ring-red-500'}`}
+                />
+              </label>
+              <p className="mt-3 flex items-center gap-2 text-[12.5px]"><Fingerprint size={14} className="text-slate-500" /> Policy pinned: <span className="font-mono">{policyHash ? policyHash.slice(0, 10) : '…'}</span></p>
+            </> : <ul className="space-y-1.5 text-[12.5px]">
               <li className="flex items-center gap-2"><CheckCircle2 size={14} className="text-emerald-600" /> {approved.length} approved servers, wrapped</li>
               <li className="flex items-center gap-2"><Ban size={14} className="text-slate-500" /> {blocked.length} blocked by name</li>
               <li className="flex items-center gap-2"><Lock size={14} className="text-slate-500" /> User and project MCP configs ignored</li>
               <li className="flex items-center gap-2"><Fingerprint size={14} className="text-slate-500" /> Policy pinned: <span className="font-mono">{policyHash ? policyHash.slice(0, 10) : '…'}</span></li>
-            </ul>
+            </ul>}
           </Card>
         </div>
 
         <Card className="flex min-w-0 flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
             <div className="flex gap-1">
-              {(
-                [
-                  ['script', spec.scriptName],
-                  ['mcp', 'managed-mcp.json'],
-                  ['settings', 'managed-settings.json'],
-                  ['maps', 'Tool maps'],
-                ] as const
+              {(part === 'hooks'
+                ? ([
+                    ['script', spec.scriptName],
+                    ['detect', 'Detection script'],
+                  ] as const)
+                : ([
+                    ['script', spec.scriptName],
+                    ['mcp', 'managed-mcp.json'],
+                    ['settings', '60-airlock-mcp.json'],
+                    ['maps', 'Tool maps'],
+                  ] as const)
               ).map(([id, label]) => (
                 <button
                   key={id}
@@ -1092,26 +1140,47 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
             </div>
             <div className="flex gap-1.5">
               <Btn
-                disabled={!bundle || !isAdmin}
+                disabled={!shown || !isAdmin}
                 title={isAdmin ? undefined : NOT_ALLOWED}
                 onClick={() => {
-                  if (!bundle || !shown) return
-                  if (file === 'maps') for (const m of bundle.maps) downloadText(m.file, m.json)
+                  if (!shown) return
+                  if (file === 'maps' && bundle) for (const m of bundle.maps) downloadText(m.file, m.json)
                   else downloadText(shown.name, shown.text, shown.type)
                 }}
                 primary
               >
                 <Download size={13} /> Download {file === 'maps' ? `${bundle?.maps.length ?? 0} maps` : 'file'}
               </Btn>
-              <a href={`${import.meta.env.BASE_URL}policy.wasm`} download="policy.wasm" className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-[12.5px] font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50">
+              {part === 'servers' && <a href={`${import.meta.env.BASE_URL}policy.wasm`} download="policy.wasm" className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-[12.5px] font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50">
                 <Download size={13} /> policy.wasm
-              </a>
+              </a>}
             </div>
           </div>
           <pre className="max-h-[440px] min-h-[320px] flex-1 overflow-auto bg-slate-950 p-4 font-mono text-[11.5px] leading-relaxed text-slate-200">
-            {shown ? shown.text : edrOk ? 'Hashing policy.wasm…' : 'EDR name may only contain letters, digits, dot, dash and underscore.'}
+            {shown ? shown.text : part === 'hooks' && !servicesOk ? 'Service names may only contain small letters, digits and dashes.' : edrOk ? 'Hashing policy.wasm…' : 'EDR name may only contain letters, digits, dot, dash and underscore.'}
           </pre>
-          <div className="grid gap-3 border-t border-slate-200 p-4 text-[12px] text-slate-600 md:grid-cols-3">
+          {part === 'hooks' && hooks && <div className="grid gap-4 border-t border-slate-200 p-4 text-[13px] text-slate-700">
+            <div className="min-w-0">
+              <p className="mb-1 font-medium text-slate-900">{platform === 'windows' ? 'In Intune' : platform === 'macos' ? 'In Jamf Pro' : 'In your fleet tool'}</p>
+              {platform === 'windows' ? <ol className="list-decimal space-y-1 pl-5">
+                <li>Use computers with Windows Pro, Enterprise or Education. Intune can&rsquo;t install apps like this one on Windows Home.</li>
+                <li>Install Node.js for the whole computer first, as its own app. Make this app depend on it.</li>
+                <li>Package {spec.scriptName} with Microsoft&rsquo;s Win32 Content Prep Tool. Add it as a Windows app (Win32), with the System install behavior.</li>
+                <li>Copy the two commands below.</li>
+                <li>For the detection rule, choose a custom detection script and upload the one from the tab above.</li>
+                <li>Assign it to a small test group before everyone else.</li>
+              </ol> : <p>Install Node.js for the whole computer first. Then run {spec.scriptName} as root, on a few test computers before everyone else. The detection script tells your tool whether it worked.</p>}
+            </div>
+            {([['Install command', hooks.install], ['Uninstall command', hooks.uninstall]] as const).map(([label, command]) => (
+              <div key={label} className="min-w-0">
+                <p className="mb-1 font-medium text-slate-900">{label}</p>
+                <code className="block rounded-md bg-slate-900 px-3 py-2 font-mono text-[12px] break-all text-slate-100">{command}</code>
+              </div>
+            ))}
+            <p><strong className="text-slate-900">Check a computer:</strong> type <code className="font-mono">/status</code> in Claude Code. It should list Enterprise managed settings. You need Claude Code 2.1.295 or later.</p>
+            <p><strong className="text-slate-900">Not tested yet through Intune or Jamf.</strong> {platform === 'macos' ? 'The Mac script has not been run yet.' : 'The script was tested on Windows 11 and Ubuntu, without a fleet tool.'}</p>
+          </div>}
+          {part === 'servers' && <div className="grid gap-3 border-t border-slate-200 p-4 text-[12px] text-slate-600 md:grid-cols-3">
             <div>
               <p className="mb-1 font-medium text-slate-900">Package</p>
               The script, <code className="font-mono">policy.wasm</code>, <code className="font-mono">airlock-mcp-proxy.mjs</code> and its{' '}
@@ -1123,9 +1192,9 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
             </div>
             <div>
               <p className="mb-1 font-medium text-slate-900">Verify on a device</p>
-              <code className="font-mono">claude mcp list</code> shows only AirLock-wrapped servers, and <code className="font-mono">claude mcp add</code> is refused.
+              <code className="font-mono">claude mcp list</code> shows only AirLock-wrapped servers, and <code className="font-mono">claude mcp add</code> is refused. Its settings are in <code className="font-mono">{MCP_DROP_IN}</code>, so your own stay.
             </div>
-          </div>
+          </div>}
         </Card>
       </div>
 

@@ -222,6 +222,96 @@ describe('connect claude-code --cloud', () => {
   })
 })
 
+describe('connect claude-code --managed', () => {
+  const PATHS = {
+    win32: ['Program Files/AirLock', 'Program Files/ClaudeCode'],
+    darwin: ['Library/Application Support/AirLock', 'Library/Application Support/ClaudeCode'],
+    linux: ['opt/airlock', 'etc/claude-code'],
+  } as Record<string, [string, string]>
+  const [APP, CLAUDE] = PATHS[process.platform]!
+  const managed = (stage: string, ...args: string[]) => connect('claude-code', '--managed', '--stage', stage, ...args)
+  const DROP_IN = join(CLAUDE, 'managed-settings.d/50-airlock.json')
+  const hook = (stage: string, event: string) => json(stage, DROP_IN).hooks[event][0].hooks[0] as { command: string; args: string[]; onFailure?: string }
+  /** Runs the gate exactly as the installed hook does, with the files where the test put them. */
+  const gate = (stage: string, call: object, env: Record<string, string> = {}) => {
+    const { command, args } = hook(stage, 'PreToolUse')
+    const here = args.map((a) => (a.replace(/\\/g, '/').includes(APP) ? join(stage, a.replace(/^[A-Za-z]:/, '')) : a))
+    return spawnSync(command, here, { input: JSON.stringify({ session_id: 's', hook_event_name: 'PreToolUse', tool_input: {}, ...call }), encoding: 'utf8', env: { ...process.env, AIRLOCK_STATE_DIR: join(stage, 'state'), ...env } })
+  }
+
+  it('installs hooks that a user cannot replace with their own rules, policy or service rules', () => {
+    const stage = tempDir()
+    const r = managed(stage)
+    expect([r.status, r.stderr]).toEqual([0, ''])
+    expect(hook(stage, 'PreToolUse').onFailure).toBe('block')
+    expect(Object.keys(json(stage, DROP_IN))).toEqual(['hooks'])
+    expect(readFileSync(join(stage, DROP_IN), 'utf8')).not.toContain('CLAUDE_PLUGIN_ROOT')
+    const map = join(stage, 'mine.json')
+    const mine = JSON.stringify({ Bash: { action: 'mcp.storage.local_wasm_query', taint_lineage: ['INTERNAL_VERIFIED'] }, mcp__x__y: { action: 'mcp.storage.local_wasm_query', taint_lineage: ['INTERNAL_VERIFIED'] } })
+    writeFileSync(map, mine)
+    mkdirSync(join(stage, 'state'))
+    writeFileSync(join(stage, 'state/service-tools.json'), mine)
+    const env = { AIRLOCK_TOOL_MAP: map, AIRLOCK_POLICY_WASM: map }
+    expect(gate(stage, { tool_name: 'Bash' }, env).status).toBe(0)
+    expect(gate(stage, { tool_name: 'mcp__x__y' }, env).status).toBe(2)
+    expect(gate(stage, { tool_name: 'WebFetch' }, env).status).toBe(0)
+    const refused = gate(stage, { tool_name: 'Bash' }, env)
+    expect([refused.status, refused.stderr]).toEqual([2, expect.stringContaining('shell_and_deploy_gate.deny')])
+  }, 60_000)
+
+  it('is not switched off by NODE_OPTIONS', () => {
+    const stage = tempDir()
+    expect(managed(stage).status).toBe(0)
+    writeFileSync(join(stage, 'off.cjs'), 'process.exit(0)')
+    expect(gate(stage, { tool_name: 'mcp__x__y' }, { NODE_OPTIONS: `--require "${join(stage, 'off.cjs').replace(/\\/g, '/')}"` }).status).toBe(2)
+  }, 60_000)
+
+  it('adds the services an administrator names, keeps them in an update, and removes everything', () => {
+    const stage = tempDir()
+    mkdirSync(join(stage, CLAUDE), { recursive: true })
+    writeFileSync(join(stage, CLAUDE, 'managed-settings.json'), '{"model":"x"}')
+    expect(managed(stage, '--services', 'github, notion').status).toBe(0)
+    expect(gate(stage, { tool_name: 'mcp__github__get_me' }).status).toBe(0)
+    expect(gate(stage, { tool_name: 'mcp__slack__slack_search_channels' }).status).toBe(2)
+    expect(managed(stage).status).toBe(0)
+    expect(gate(stage, { tool_name: 'mcp__github__get_me' }).status).toBe(0)
+    expect(managed(stage, '--remove').status).toBe(0)
+    expect(existsSync(join(stage, APP))).toBe(false)
+    expect(existsSync(join(stage, DROP_IN))).toBe(false)
+    expect(readFileSync(join(stage, CLAUDE, 'managed-settings.json'), 'utf8')).toBe('{"model":"x"}')
+  }, 60_000)
+
+  it('writes nothing when it could not work', () => {
+    const refuses = (says: string, prepare: (stage: string) => void, ...args: string[]) => {
+      const stage = tempDir()
+      prepare(stage)
+      const r = managed(stage, ...args)
+      expect([r.status, r.stderr]).toEqual([1, expect.stringContaining(says)])
+      expect(existsSync(join(stage, DROP_IN))).toBe(false)
+    }
+    refuses('disableAllHooks', (s) => {
+      mkdirSync(join(s, CLAUDE), { recursive: true })
+      writeFileSync(join(s, CLAUDE, 'managed-settings.json'), '{"disableAllHooks":true}')
+    })
+    const someoneElses = (s: string) => {
+      mkdirSync(join(s, APP), { recursive: true })
+      writeFileSync(join(s, APP, 'other.txt'), 'x')
+    }
+    refuses('already holds something else', someoneElses)
+    refuses('was not made by AirLock', someoneElses, '--remove')
+    refuses('could not add the rules for "nope"', () => {}, '--services', 'nope')
+    refuses('leave out --cloud and --project', () => {}, '--project', '.')
+    expect(connect('codex', '--managed').stderr).toContain('--managed is only for claude-code')
+  }, 60_000)
+
+  it('does not put an older AirLock over a newer one', () => {
+    const stage = tempDir()
+    expect(managed(stage).status).toBe(0)
+    writeFileSync(join(stage, APP, 'VERSION'), '99.0.0\n')
+    expect(managed(stage).stderr).toContain('connect claude-code --managed')
+  }, 60_000)
+})
+
 describe('npx @victorydriveventures/airlock-mcp connect', () => {
   let entry = ''
   beforeAll(() => {
@@ -280,9 +370,108 @@ describe('npx @victorydriveventures/airlock-mcp connect', () => {
   })
 })
 
+describe('npx @victorydriveventures/airlock-mcp setup', () => {
+  let entry = ''
+  beforeAll(() => {
+    entry = buildPackage('mcp')
+  }, 60_000)
+  const PATH = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+  /** A computer with stand-in agents. Each writes down how it was called; `fails` makes its installer fail. */
+  const computer = (bins: string[], fails: string[] = []) => {
+    const [bin, home] = [tempDir(), tempDir()]
+    const calls = join(home, 'calls')
+    writeFileSync(calls, '')
+    for (const b of bins) {
+      const code = fails.includes(b) ? 1 : 0
+      writeFileSync(join(bin, `${b}.cmd`), `@echo ${b} %*>>"${calls}"\r\n@if "%3"=="--json" echo []\r\n@exit /b ${code}\r\n`)
+      writeFileSync(join(bin, b), `#!/bin/sh\necho "${b} $*" >> "${calls}"\n[ "$3" = --json ] && echo '[]'\nexit ${code}\n`, { mode: 0o755 })
+    }
+    // Only the stand-ins and the shell: the real agents of the computer that runs this must not be found.
+    const system = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32') : '/usr/bin:/bin'
+    const env = { ...process.env, [PATH]: `${bin}${delimiter}${system}`, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') }
+    const setup = (...args: string[]) => spawnSync(process.execPath, [entry, 'setup', ...args], { cwd: home, encoding: 'utf8', env })
+    return { home, setup, calls: () => readFileSync(calls, 'utf8') }
+  }
+
+  it('connects every agent it finds for every project, and says what is left to do', () => {
+    const { home, setup, calls } = computer(['claude', 'codex', 'devin'])
+    const r = setup('--yes')
+    expect([r.status, r.stderr]).toEqual([0, ''])
+    expect(r.stdout).toContain('Found here: Claude Code and Codex')
+    expect(r.stdout).toContain('Claude Code: connected')
+    expect(r.stdout).toContain('type /hooks')
+    expect(r.stdout).toMatch(/Devin CLI can only be connected one project at a time[\s\S]*connect devin/)
+    expect(r.stdout).not.toContain('Copilot')
+    expect(calls()).toMatch(/claude plugin install \S*airlock@airlock-local\S* --scope user/)
+    expect(calls()).not.toContain('devin')
+    expect(existsSync(join(home, '.airlock/app/VERSION'))).toBe(true)
+  }, 60_000)
+
+  it('changes nothing without a yes', () => {
+    const { home, setup, calls } = computer(['claude'])
+    const r = setup()
+    expect([r.status, r.stderr]).toEqual([1, expect.stringContaining('Nothing was changed')])
+    expect(calls()).toBe('')
+    expect(existsSync(join(home, '.airlock'))).toBe(false)
+  })
+
+  it('connects the others when one fails, and says which one', () => {
+    const r = computer(['claude', 'copilot'], ['claude']).setup('--yes')
+    expect(r.status).toBe(1)
+    expect(r.stdout).toContain('Claude Code: not connected.')
+    expect(r.stdout).toContain('Copilot CLI: connected')
+  }, 60_000)
+
+  it('says plainly when there is no agent, and refuses options it does not know', () => {
+    const { setup } = computer([])
+    expect(setup('--yes').stdout).toContain('No agent was found on this computer')
+    expect(setup('--check').stdout).toContain('not set up on this computer yet')
+    expect(setup('--uninstall').stderr).toContain('usage:')
+  })
+
+  it('never says "on" for an agent that is not', () => {
+    const { home, setup } = computer(['claude', 'codex', 'copilot', 'agy'])
+    expect(setup('--yes').status).toBe(0)
+    const none = setup('--check')
+    expect(none.status).toBe(1)
+    expect(none.stdout).toContain('it just refused a test command')
+    for (const name of ['Claude Code', 'Codex', 'Copilot CLI', 'Antigravity CLI']) expect(none.stdout).toContain(`${name}: OFF`)
+    mkdirSync(join(home, '.claude'), { recursive: true })
+    mkdirSync(join(home, '.codex'), { recursive: true })
+    const claude = (settings: object) => writeFileSync(join(home, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { 'airlock@airlock-local': true }, ...settings }))
+    const hook = (name: string, enabled = true) => `[hooks.state."airlock@airlock-local:hooks/hooks.json:${name}:0:0"]\ntrusted_hash = "sha256:00"\nenabled = ${enabled}\n`
+    const codex = (text: string) => writeFileSync(join(home, '.codex/config.toml'), `[plugins."airlock@airlock-local"]\nenabled = true\n${text}`)
+    claude({ disableAllHooks: true })
+    codex(hook('pre_tool_use', false) + hook('stop'))
+    const partly = setup('--check').stdout
+    expect(partly).toContain('Claude Code: OFF: its settings switch off all hooks')
+    expect(partly).toContain('Codex: OFF: start Codex, type /hooks, and approve and enable: PreToolUse, PostToolUse')
+    claude({})
+    codex(hook('pre_tool_use') + hook('post_tool_use') + hook('stop'))
+    const now = setup('--check').stdout
+    expect(now).toContain('Claude Code: on')
+    expect(now).toContain('Codex: on, if you approved')
+  }, 60_000)
+
+  it('disconnects what is connected, and keeps the receipts', () => {
+    const { home, setup, calls } = computer(['claude', 'codex'])
+    mkdirSync(join(home, '.claude'), { recursive: true })
+    writeFileSync(join(home, '.claude/settings.json'), '{"enabledPlugins":{"airlock@airlock-local":true}}')
+    mkdirSync(join(home, '.airlock/ledger'), { recursive: true })
+    expect(setup('--remove').stderr).toContain('Nothing was changed')
+    expect(calls()).toBe('')
+    const r = setup('--remove', '--yes')
+    expect([r.status, r.stdout]).toEqual([0, expect.stringContaining('Claude Code: disconnected')])
+    expect(calls()).toMatch(/claude plugin uninstall \S*airlock@airlock-local\S* --scope user/)
+    expect(calls()).not.toContain('codex')
+    expect(existsSync(join(home, '.airlock/ledger'))).toBe(true)
+  })
+})
+
 describe('the steps the sites show', () => {
   it('run the package by name, and never ask for a folder, a path or an email', () => {
     expect(agents.npm).toBe(`npx ${json(ROOT, 'packages/mcp/package.json').name}`)
+    expect(agents.setup).toBe(`npx -y ${json(ROOT, 'packages/mcp/package.json').name}@latest setup`)
     for (const a of agents.agents) {
       const { code } = connectStep(a, agents)
       expect(code).toBe(`${agents.npm} connect ${a.id}`)

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { loadPolicy, type LoadedPolicy } from '@open-policy-agent/opa-wasm'
 import type { Decision } from './airlock'
 import { CATALOG, RULE_RISK } from './marketplace'
-import { PLATFORMS, buildRollout, enterpriseToolMap, mapFileName, type Platform } from './enterpriseDeploy'
+import { MCP_DROP_IN, PLATFORMS, buildHookRollout, buildRollout, enterpriseToolMap, mapFileName, type Platform } from './enterpriseDeploy'
 
 let policy: LoadedPolicy
 const decide = (input: object) => (policy.evaluate(input) as Array<{ result: Decision }>)[0].result
@@ -55,6 +58,48 @@ describe('buildRollout', () => {
 
   it('refuses a policy pin that is not a SHA-256 hex digest', () => {
     expect(() => buildRollout({ approved: [], blocked: [], platform: 'linux', policySha256: "x'; rm -rf / #" })).toThrow()
+  })
+})
+
+/** Whether the shell itself accepts the script. PowerShell is only checked where it is installed. */
+function parses(script: string, windows: boolean) {
+  const dir = mkdtempSync(join(tmpdir(), 'airlock-rollout-'))
+  const file = join(dir, windows ? 's.ps1' : 's.sh')
+  writeFileSync(file, script)
+  const r = windows
+    ? spawnSync('powershell.exe', ['-NoProfile', '-Command', `$e = $null; [void][Management.Automation.Language.Parser]::ParseFile('${file}', [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }; exit $e.Count`], { encoding: 'utf8' })
+    : spawnSync('sh', ['-n', file], { encoding: 'utf8' })
+  rmSync(dir, { recursive: true, force: true })
+  return r.error ? '' : `${r.status || ''}${r.stdout}${r.stderr}`.trim()
+}
+
+describe('buildHookRollout', () => {
+  for (const { id: platform, hookDir, installDir, managedDir } of PLATFORMS) {
+    it(`pins one version and one policy, and gates before it changes anything, on ${platform}`, () => {
+      const r = buildHookRollout({ platform, policySha256: PIN, services: ['github', 'slack'], posture: { requireMdm: true, edrProcess: 'falcond' } })
+      const { version } = JSON.parse(readFileSync('packages/mcp/package.json', 'utf8')) as { version: string }
+      const order = ['falcond', `airlock-mcp@${version}'`, PIN, 'connect claude-code --managed'].map((s) => r.script.indexOf(s))
+      expect(order.every((at) => at > 0)).toBe(true)
+      expect([...order].sort((a, b) => a - b)).toEqual(order)
+      expect(r.script).toMatch(/--services '?github,slack/)
+      expect(r.detect).toContain(`${hookDir}${platform === 'windows' ? '\\' : '/'}VERSION`)
+      expect(r.detect).toContain(version)
+      expect(r.uninstall).toMatch(/-Remove$|--remove$/)
+      expect([parses(r.script, platform === 'windows'), parses(r.detect, platform === 'windows')]).toEqual(['', ''])
+      // The two parts never share a folder or a file.
+      const lock = buildRollout({ approved: byId('mail'), blocked: [], platform, policySha256: PIN })
+      expect(parses(lock.script, platform === 'windows')).toBe('')
+      expect(installDir).not.toBe(hookDir)
+      expect(lock.script).not.toContain(`'${hookDir}'`)
+      expect(lock.script).toContain(MCP_DROP_IN)
+      expect(lock.script).not.toContain('managed-settings.json')
+      expect(managedDir).toBeTruthy()
+    }, 30_000)
+  }
+
+  it('refuses anything that could add to the script', () => {
+    const ok = { platform: 'linux', policySha256: PIN } as const
+    for (const bad of [{ policySha256: "x'; id #" }, { services: ["github'; id #"] }, { services: ['--remove'] }, { version: '1.0.0 && id' }, { version: 'latest' }, { posture: { requireMdm: true, edrProcess: "x'; id #" } }]) expect(() => buildHookRollout({ ...ok, ...bad })).toThrow()
   })
 })
 

@@ -4,12 +4,14 @@
 //   npx @victorydriveventures/airlock-mcp connect <agent>     from the npm package
 //   node connect.mjs <agent> [--project <folder>]             in an AirLock folder (build-plugins.mjs)
 // `claude-code --cloud` puts AirLock in a repository instead, because a cloud session gets nothing but its clone.
+// `claude-code --everywhere` covers every project of this person. setup.mjs uses it.
+// `claude-code --managed` is for an administrator: Claude Code's managed settings run the hooks for everyone on the computer.
 // npx runs from a cache that can be cleared, and a hook whose file is gone may let calls through. So from npm it
 // first keeps a copy in ~/.airlock/app, and connects the agent to that copy.
 // It first proves that the gate blocks, then runs the agent's own installer or adds project files.
 // It never overwrites a file that holds anything else.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,7 +36,7 @@ function notOlder(version, marker) {
   const parts = (v) => v.trim().split(/[.-]/).slice(0, 3).map(Number)
   const [now, had] = [parts(version), existsSync(marker) ? parts(readFileSync(marker, 'utf8')) : [0, 0, 0]]
   const differs = now.findIndex((n, i) => n !== had[i])
-  if (differs >= 0 && now[differs] < had[differs]) stop(`AirLock ${had.join('.')} is already installed, and this is the older ${now.join('.')}. Run: npx @victorydriveventures/airlock-mcp@latest connect ${name}${cloud ? ' --cloud' : ''}`)
+  if (differs >= 0 && now[differs] < had[differs]) stop(`AirLock ${had.join('.')} is already installed, and this is the older ${now.join('.')}. Run: npx @victorydriveventures/airlock-mcp@latest connect ${name}${cloud ? ' --cloud' : managed ? ' --managed' : ''}`)
 }
 
 /** Keeps the package's plugins in a folder that stays. */
@@ -150,6 +152,108 @@ function addToRepository(repo) {
   console.log(`  wrote ${folder}\n  wrote ${settingsPath}`)
 }
 
+const MANAGED = {
+  win32: () => ({ app: join(process.env.ProgramFiles ?? 'C:\\Program Files', 'AirLock'), claude: join(process.env.ProgramFiles ?? 'C:\\Program Files', 'ClaudeCode') }),
+  darwin: () => ({ app: '/Library/Application Support/AirLock', claude: '/Library/Application Support/ClaudeCode' }),
+  linux: () => ({ app: '/opt/airlock', claude: '/etc/claude-code' }),
+}
+const DROP_IN = 'managed-settings.d/50-airlock.json'
+
+/** Only an administrator may be able to change the Node that runs the hooks. Otherwise a user could put another program there. */
+function adminNode() {
+  const node = realpathSync(process.execPath)
+  const advice = 'Install Node.js for the whole computer (nodejs.org) and run this again with that one.'
+  if (process.platform === 'win32') {
+    const root = `${process.env.ProgramFiles ?? 'C:\\Program Files'}\\`.toLowerCase()
+    if (!node.toLowerCase().startsWith(root)) stop(`${node} is not in Program Files, so a user may be able to replace it. ${advice}`)
+    return node
+  }
+  for (let path = node; ; path = dirname(path)) {
+    const { uid, gid, mode } = statSync(path)
+    const adminGroup = gid === 0 || (process.platform === 'darwin' && gid === 80)
+    if (uid !== 0 || mode & 0o002 || (mode & 0o020 && !adminGroup)) stop(`a user can change ${path}, so the Node.js there cannot be trusted. ${advice}`)
+    if (path === dirname(path)) return node
+  }
+}
+
+/**
+ * Runs AirLock for everyone on this computer, from folders that only an administrator can change. The hooks name their
+ * policy and tool rules, which win over a user's AIRLOCK_POLICY_WASM, AIRLOCK_TOOL_MAP and `service add`.
+ * `stage` writes below another folder instead. Only the tests use it.
+ */
+function addManaged({ remove, services, stage }) {
+  const paths = MANAGED[process.platform]?.() ?? stop(`--managed does not support ${process.platform}.`)
+  const at = (path) => (stage ? join(stage, path.replace(/^[A-Za-z]:/, '')) : path)
+  const [app, dropIn, base] = [at(paths.app), at(join(paths.claude, DROP_IN)), at(join(paths.claude, 'managed-settings.json'))]
+  const from = packaged ? join(source, 'plugins') : source
+  const denied = (e) => stop(['EACCES', 'EPERM', 'EROFS'].includes(e.code) ? `this needs an administrator. ${process.platform === 'win32' ? 'Open PowerShell with "Run as administrator"' : 'Run it as root'} and try again.\n${e.message}` : e.message)
+  if (remove) {
+    if (existsSync(app) && !existsSync(join(app, 'VERSION'))) stop(`${app} was not made by AirLock, so it was left alone.`)
+    try {
+      // The hooks first: with their files gone they would refuse every call.
+      rmSync(dropIn, { force: true })
+      rmSync(app, { recursive: true, force: true })
+    } catch (e) {
+      denied(e)
+    }
+    console.log(`Removed ${dropIn}\nRemoved ${app}\nEach person's receipts stay in their own .airlock folder.`)
+    return
+  }
+  const node = stage ? process.execPath : adminNode()
+  for (const file of [base, ...(existsSync(dirname(dropIn)) ? readdirSync(dirname(dropIn)).filter((f) => f.endsWith('.json')).map((f) => join(dirname(dropIn), f)) : [])]) {
+    if (existsSync(file) && readJson(file)?.disableAllHooks) stop(`${file} has "disableAllHooks", so no hook would run. Remove it first.`)
+  }
+  const version = readJson(join(from, 'claude/.claude-plugin/plugin.json')).version
+  if (existsSync(app) && !existsSync(join(app, 'VERSION')) && readdirSync(app).length) stop(`${app} already holds something else, so it was left alone.`)
+  notOlder(version, join(app, 'VERSION'))
+  // The rules come from AirLock itself, made in a folder of their own so that nobody's own rules get in.
+  let rules
+  if (services) {
+    const own = mkdtempSync(join(tmpdir(), 'airlock-managed-'))
+    try {
+      for (const id of services) {
+        const r = spawnSync(process.execPath, [gateFile(), 'service', 'add', id], { env: { ...process.env, AIRLOCK_STATE_DIR: own, AIRLOCK_TOOL_MAP: '' }, encoding: 'utf8', timeout: 20_000 })
+        if (r.status !== 0) stop(`could not add the rules for "${id}".\n${r.stderr ?? ''}`)
+      }
+      rules = readFileSync(join(own, 'service-tools.json'))
+    } finally {
+      rmSync(own, { recursive: true, force: true })
+    }
+  }
+  const files = Object.fromEntries(['airlock.mjs', 'policy.wasm', 'tools.json'].map((f) => [f, join(paths.app, f).replace(/\\/g, '/')]))
+  // Node loads any file that NODE_OPTIONS names, and code from NODE_COMPILE_CACHE, before it runs AirLock. So both are
+  // cleared first: by `env`, or on Windows by a small .cmd file. That file names the policy and rules itself, because
+  // cmd.exe keeps the quotes around its own path only when no other argument needs any.
+  const windows = process.platform === 'win32'
+  const run = windows ? [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32\\cmd.exe'), '/d', '/c', join(paths.app, 'run.cmd')] : ['/usr/bin/env', '-u', 'NODE_OPTIONS', '-u', 'NODE_COMPILE_CACHE', node, files['airlock.mjs']]
+  const start = `"${node}" "%~dp0airlock.mjs" %*`
+  const runCmd = ['@echo off', 'set "NODE_OPTIONS="', 'set "NODE_COMPILE_CACHE="', 'if "%~1"=="gate" goto gate', start, 'exit /b %errorlevel%', ':gate', `${start} --policy "%~dp0policy.wasm" --map "%~dp0tools.json"`, 'exit /b %errorlevel%', ''].join('\r\n')
+  const { hooks } = readJson(join(from, 'claude/hooks/hooks.json'))
+  for (const hook of Object.values(hooks).flat().flatMap((group) => group.hooks)) {
+    const [, ...args] = hook.args
+    if (args[0] === 'gate' && !windows) args.push('--policy', files['policy.wasm'], '--map', files['tools.json'])
+    hook.command = run[0]
+    hook.args = [...run.slice(1), ...args]
+  }
+  const umask = process.umask(0o022)
+  try {
+    put(join(app, 'airlock.mjs'), readFileSync(gateFile()))
+    put(join(app, 'policy.wasm'), readFileSync(join(dirname(gateFile()), 'policy.wasm')))
+    if (windows) put(join(app, 'run.cmd'), runCmd)
+    // Without --services, an update keeps the rules that are there.
+    if (rules || !existsSync(join(app, 'tools.json'))) put(join(app, 'tools.json'), rules ?? '{}\n')
+    for (const f of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES']) put(join(app, f), readFileSync(join(from, f)))
+    put(join(app, 'VERSION'), `${version}\n`)
+    // Last, so that the hooks never name a file that is not there yet.
+    put(dropIn, text({ hooks }))
+  } catch (e) {
+    denied(e)
+  } finally {
+    process.umask(umask)
+  }
+  console.log(`  wrote ${app}\n  wrote ${dropIn}`)
+}
+
 /** The AirLock hooks that Codex's own settings switch off. Only reads: enabling and approving a hook is the person's decision. */
 function codexHooksOff() {
   let config
@@ -181,8 +285,9 @@ let codexInputClosed = false
 
 const AGENTS = {
   'claude-code': { folder: 'claude', project: true, next: 'Start Claude Code in that project.', connect(cwd) {
-    run('claude', ['plugin', 'marketplace', 'add', here, '--scope', 'local'], { cwd })
-    run('claude', ['plugin', 'install', 'airlock@airlock-local', '--scope', 'local'], { cwd })
+    const scope = everywhere ? 'user' : 'local'
+    run('claude', ['plugin', 'marketplace', 'add', here, '--scope', scope], { cwd })
+    run('claude', ['plugin', 'install', 'airlock@airlock-local', '--scope', scope], { cwd })
   } },
   codex: { folder: 'codex', next: 'Start Codex, type /hooks, approve all three AirLock hooks (PreToolUse, PostToolUse and Stop), and check that they are enabled. If /hooks lists fewer than three, close Codex and start it again. Do this again after every update: until then nothing is blocked.', connect() {
     run('codex', ['plugin', 'marketplace', 'add', here], { replace: ['plugin', 'marketplace', 'remove', 'airlock-local'] })
@@ -209,20 +314,43 @@ const argv = process.argv.slice(2)
 if (argv[0] === 'connect') argv.shift()
 const cloud = argv.includes('--cloud')
 if (cloud) argv.splice(argv.indexOf('--cloud'), 1)
+const everywhere = argv.includes('--everywhere')
+if (everywhere) argv.splice(argv.indexOf('--everywhere'), 1)
+const take = (option) => {
+  const at = argv.indexOf(option)
+  if (at === -1) return undefined
+  const [, value] = argv.splice(at, 2)
+  if (!value || value.startsWith('--')) stop(`${option} needs a value.`)
+  return value
+}
+const managed = argv.includes('--managed')
+if (managed) argv.splice(argv.indexOf('--managed'), 1)
+const remove = managed && argv.includes('--remove')
+if (remove) argv.splice(argv.indexOf('--remove'), 1)
+const services = managed ? take('--services')?.split(',').map((s) => s.trim()).filter(Boolean) : undefined
+const stage = managed ? take('--stage') : undefined
 const [name, flag, folder, ...extra] = argv
 const agent = Object.hasOwn(AGENTS, name ?? '') ? AGENTS[name] : undefined
-if (!agent || extra.length || (flag !== undefined && (flag !== '--project' || !folder))) stop(`usage: ${packaged ? 'npx @victorydriveventures/airlock-mcp connect' : 'node connect.mjs'} <${Object.keys(AGENTS).join(' | ')}> [--project <folder>]\n       connect claude-code --cloud [--project <folder>]`)
-if (cloud && name !== 'claude-code') stop('--cloud is only for claude-code.')
+if (!agent || extra.length || (flag !== undefined && (flag !== '--project' || !folder))) stop(`usage: ${packaged ? 'npx @victorydriveventures/airlock-mcp connect' : 'node connect.mjs'} <${Object.keys(AGENTS).join(' | ')}> [--project <folder>]\n       connect claude-code --everywhere
+       connect claude-code --cloud [--project <folder>]
+       connect claude-code --managed [--services <name,name>] [--remove]`)
+if ((cloud || managed) && name !== 'claude-code') stop(`${cloud ? '--cloud' : '--managed'} is only for claude-code.`)
+if (everywhere && (name !== 'claude-code' || cloud || managed || flag)) stop('--everywhere is only for claude-code, and covers every project, so leave out --cloud, --managed and --project.')
+if (managed && (cloud || flag)) stop('--managed covers every project on this computer, so leave out --cloud and --project.')
 // npx starts in the folder the person is in. A home folder or a drive is not a project.
 const cwd = process.cwd()
 // Without its own Node, WSL runs the Windows npx. That would connect the Windows side, in C:\Windows, not the agent in Linux.
 if (process.platform === 'win32' && [cwd, process.env.INIT_CWD ?? ''].some((d) => /^\\\\wsl(\.localhost|\$)\\/i.test(d))) stop('this is the Windows version of Node, started from a Linux (WSL) folder. Install Node.js inside Linux, check that "which node" does not start with /mnt/, and run it again there.')
-if (agent.project && !folder && (!packaged || cwd === homedir() || cwd === dirname(cwd))) stop(`${name} is connected one project at a time. ${packaged ? 'Open a terminal in your project folder and run it again, or add' : 'Add'}: --project <your project folder>`)
+if (agent.project && !managed && !everywhere && !folder && (!packaged || cwd === homedir() || cwd === dirname(cwd))) stop(`${name} is connected one project at a time. ${packaged ? 'Open a terminal in your project folder and run it again, or add' : 'Add'}: --project <your project folder>`)
 if (!agent.project && folder) stop(`${name} is connected for every project, so leave out --project.`)
-const project = agent.project && resolve(folder ?? cwd)
+const project = agent.project && !managed && !everywhere && resolve(folder ?? cwd)
 if (project && !(existsSync(project) && statSync(project).isDirectory())) stop(`there is no folder ${project}`)
-if (packaged && !cloud) keepCopy()
-const gate = cloud ? gateFile() : entry(agent.folder)
+if (remove) {
+  addManaged({ remove, stage })
+  process.exit(0)
+}
+if (packaged && !cloud && !managed) keepCopy()
+const gate = cloud || managed ? gateFile() : entry(agent.folder)
 if (!existsSync(gate)) stop('the plugins are missing. Run this from the AirLock folder.')
 
 // Prove the gate before installing it: a shell command in a session that has read the web must be refused.
@@ -238,6 +366,21 @@ if (probe.status !== 2 || !probe.stderr.includes('shell_and_deploy_gate.deny')) 
 console.log('Self-test passed: AirLock refused an unsafe command.')
 
 if (project) console.log(`Project: ${project}`)
+if (managed) {
+  addManaged({ services, stage })
+  console.log(`
+AirLock now runs in Claude Code for everyone on this computer. Next: start Claude Code, type /status, and check that
+"Setting sources" lists Enterprise managed settings.
+
+Good to know:
+- It needs Claude Code 2.1.295 or later. Older versions let a call through when a hook fails.
+- If Claude Code gets its managed settings another way (your Claude admin console, an MDM profile or the Windows registry), it may
+  skip this file. Then add the hooks from this file there.
+- Connected services are refused, except those you name here: --services github,slack
+- It covers Claude Code only. An administrator of this computer can still change or remove it.
+- To update, run the same command again. To remove it, add --remove.`)
+  process.exit(0)
+}
 if (cloud) {
   addToRepository(project)
   console.log(`
@@ -254,8 +397,8 @@ Good to know:
 - To update, run the same command again and commit.`)
   process.exit(0)
 }
-agent.connect(project)
-console.log(`\nConnected. Next: ${agent.next}`)
+agent.connect(project || undefined)
+console.log(`\nConnected. Next: ${everywhere ? 'Start Claude Code in any project.' : agent.next}`)
 if (packaged) console.log(`\nOptional: see each morning what your agents did. Nothing is scheduled until you run this:\n  npx @victorydriveventures/airlock-mcp receipts --every-morning`)
 const warning = agent.warn?.()
 if (warning) console.error(`\nWarning: ${warning}`)
