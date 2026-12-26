@@ -11,15 +11,15 @@ d(i) := r if {
 
 code(i) := d(i).reason_code
 
-root := {"actions": ["read", "write"], "resources": ["repo:a", "repo:b"], "expires_at": 5000, "max_uses": 10, "uses": 0, "delegation_depth": 0, "parent_lease_hash": null}
+root := {"actions": ["read", "write"], "resources": ["repo:a", "repo:b"], "expires_at": 5000, "max_uses": 10, "uses": 0, "reserved": 0, "delegation_depth": 0, "parent_lease_hash": null}
 
-child := {"actions": ["read"], "resources": ["repo:a"], "expires_at": 4000, "max_uses": 5, "uses": 0, "delegation_depth": 1, "parent_lease_hash": "ph"}
+child := {"actions": ["read"], "resources": ["repo:a"], "expires_at": 4000, "max_uses": 5, "uses": 0, "reserved": 0, "delegation_depth": 1, "parent_lease_hash": "ph"}
 
 req := {"action": "read", "resource": "repo:a"}
 
-on_root := {"lease": root, "now": 1000, "max_depth": 2, "revoked_chain": false, "request": req}
+on_root := {"lease": root, "admission": false, "now": 1000, "max_depth": 2, "revoked_chain": false, "request": req}
 
-on_child := {"lease": child, "parent": root, "parent_hash": "ph", "now": 1000, "max_depth": 2, "revoked_chain": false, "request": req}
+on_child := {"lease": child, "parent": root, "parent_hash": "ph", "admission": false, "now": 1000, "max_depth": 2, "revoked_chain": false, "request": req}
 
 with_child(patch) := object.union(on_child, {"lease": object.union(child, patch)})
 
@@ -93,3 +93,45 @@ test_max_depth_wrong_type if code(object.union(on_child, {"max_depth": "9"})) ==
 test_request_null if code(object.union(on_root, {"request": null})) == "lease_action_not_granted"
 
 test_request_wrong_type if code(object.union(on_root, {"request": "read repo:a"})) == "lease_action_not_granted"
+
+# ---------------------------------------------------------------- shared budgets (v2.7)
+
+admit_child := object.union(on_child, {"admission": true})
+
+test_admission_flag_required if {
+	code(object.remove(on_root, ["admission"])) == "lease_malformed"
+	code(object.union(on_root, {"admission": "yes"})) == "lease_malformed"
+}
+
+test_reserved_required if {
+	# object.union merges deeply: replace the whole object by removing it first.
+	code(object.union(object.remove(on_root, ["lease"]), {"lease": object.remove(root, ["reserved"])})) == "lease_malformed"
+	code(object.union(on_root, {"lease": object.union(root, {"reserved": -1})})) == "lease_malformed"
+	code(object.union(on_root, {"lease": object.union(root, {"reserved": "0"})})) == "lease_malformed"
+	code(object.union(object.remove(on_child, ["parent"]), {"parent": object.remove(root, ["reserved"])})) == "lease_parent_missing"
+}
+
+test_child_fits_parent_budget if code(admit_child) == "lease_ok"
+
+test_child_exactly_fills_budget if {
+	code(object.union(admit_child, {"parent": object.union(root, {"uses": 3, "reserved": 2})})) == "lease_ok"
+}
+
+test_child_over_remaining_budget if {
+	code(object.union(admit_child, {"parent": object.union(root, {"uses": 3, "reserved": 3})})) == "lease_budget_exceeded"
+	code(object.union(admit_child, {"parent": object.union(root, {"uses": 10})})) == "lease_budget_exceeded"
+}
+
+# At use time the parent's reservation already includes this child: no budget check.
+test_budget_not_rechecked_on_use if {
+	code(object.union(on_child, {"parent": object.union(root, {"uses": 5, "reserved": 5})})) == "lease_ok"
+}
+
+test_reservation_exhausts_the_parent if {
+	code(object.union(on_root, {"lease": object.union(root, {"uses": 4, "reserved": 6})})) == "lease_exhausted"
+	code(object.union(on_root, {"lease": object.union(root, {"uses": 3, "reserved": 6})})) == "lease_ok"
+}
+
+test_escalation_reported_before_budget if {
+	code(object.union(object.union(admit_child, {"lease": object.union(child, {"max_uses": 11})}), {"parent": object.union(root, {"reserved": 10})})) == "lease_uses_escalation"
+}

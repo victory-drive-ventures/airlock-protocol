@@ -81,6 +81,9 @@ describe('AIRLOCK-WIRE-v2.4 §10.1 cascade + principal grants', () => {
     const call = { principal: 'bob', resource: 'surface:chat/channel/42', action: { tool: 'chat.post', mutating: true }, grant: env, nowSec: now }
 
     expect((await resolver.resolve(call)).reason_code).toBe('cascade_allow')
+    // The verified grant's parties are exposed so a composing policy can bind other stages to it.
+    expect((await resolver.facts(call)).grant).toMatchObject({ grantee: 'bob', grantor: 'alice' })
+    expect((await resolver.facts({ ...call, grant: null })).grant).toMatchObject({ grantee: null, grantor: null })
     expect((await resolver.resolve({ ...call, action: { tool: 'payments.wire', mutating: true } })).reason_code).toBe('org_no_wires')
     expect((await resolver.resolve({ ...call, resource: 'surface:chat/channel/43' })).reason_code).toBe('grant_wrong_principal')
     expect((await resolver.resolve({ ...call, nowSec: now + 7200 })).reason_code).toBe('grant_expired')
@@ -94,6 +97,8 @@ describe('AIRLOCK-WIRE-v2.4 §10.1 cascade + principal grants', () => {
     r2.applyDirectoryEvent({ kind: 'upsert', source: 'oidc', seq: 1, entry: { principal: 'alice', org: 'acme', dept: 'eng', team: 'platform' } })
     r2.applyDirectoryEvent({ kind: 'upsert', source: 'oidc', seq: 2, entry: { principal: 'bob', org: 'acme', dept: 'eng', team: 'platform' } })
     expect((await r2.resolve({ ...call, grant: forged })).reason_code).toBe('grant_unverified')
+    // An unverified grant names nobody: its claimed parties are not trusted.
+    expect((await r2.facts({ ...call, grant: forged })).grant).toMatchObject({ grantee: null, grantor: null })
 
     // Grantor moves team: the grant no longer matches the grantor's place.
     resolver.applyDirectoryEvent({ kind: 'upsert', source: 'oidc', seq: 3, entry: { principal: 'alice', org: 'acme', dept: 'eng', team: 'data' } })

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.victorydriveventures/airlock",
+  "title": "AirLock",
+  "description": "Checks AI agent tool calls against a local Rego policy and verifies signed receipts.",
+  "version": "0.1.0",
+  "websiteUrl": "https://airlock-protocol.netlify.app/",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@victorydriveventures/airlock-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--stdio",
+          "description": "Serve MCP over stdin and stdout.",
+          "isRequired": true
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "AIRLOCK_FAIL_CLOSED",
+          "description": "Only \"true\" is accepted; there is no fail-open mode.",
+          "default": "true"
+        },
+        {
+          "name": "AIRLOCK_STATE_DIR",
+          "description": "Folder for receipts, taint records and public keys. Default: ~/.airlock",
+          "format": "filepath"
+        },
+        {
+          "name": "AIRLOCK_TOOL_MAP",
+          "description": "JSON file that classifies extra tools. Unclassified tools are refused.",
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}

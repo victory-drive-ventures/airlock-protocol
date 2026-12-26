@@ -9,7 +9,7 @@ verifiable, ECDSA-signed receipt. Zero servers. Zero backend compute.**
 
 Patent pending. The specification and reference SDK are licensed under Apache-2.0.
 
-**[Try the live demo](https://victorydriveventures.com/airlock/)**: nothing to install, and
+**[Try the live demo](https://airlock-protocol.netlify.app)**: nothing to install, and
 nothing leaves your browser.
 
 ## Key ideas
@@ -96,6 +96,29 @@ node verify.mjs airlock-receipt-exfil-block.json
 The script (shown in full in the **Drop-in Artifacts** tab) re-derives the
 canonical bytes and checks the signature using Node's built-in WebCrypto —
 nothing to install.
+
+## Use it with your agent
+
+Two packages share one fail-closed contract, and six thin wrappers connect it to agent clients:
+
+- [`packages/cli`](packages/cli/README.md): `airlock gate` decides one tool call (exit 0 allow, exit 2 block)
+  and `airlock receipt seal` seals the signed receipts.
+- [`packages/mcp`](packages/mcp/README.md): the MCP server, plus the same commands.
+- The site's **Connect** page (`src/components/AgentsPanel.tsx`) and the other sites read the same list, [`src/lib/agents.json`](src/lib/agents.json).
+- [`plugins/`](plugins/README.md): Antigravity, Devin, GitHub Copilot, Codex, Claude Code and Grok Build (formerly Cursor).
+- [`profiles/models/`](profiles/models/gemma4-edge.yaml): an optional local-model profile. No weights ship,
+  and AirLock never calls a model.
+
+```powershell
+npm install; npm run build:plugins
+$env:AIRLOCK_FAIL_CLOSED = "true"
+'{"tool_name":"Bash","tool_input":{"command":"echo selftest"},"session_id":"airlock-selftest","_meta":{"airlock":{"taint_lineage":["UNTRUSTED_EXTERNAL"]}}}' | node ./packages/mcp/dist/index.js gate --hook pre-tool-use --fail-closed; if ($LASTEXITCODE -eq 2) { 'PASS: blocked' } else { throw "FAIL: exit $LASTEXITCODE" }
+```
+
+AirLock decides, and the client enforces. Agent Plugins 1.1 leaves final enforcement to each client's
+security settings, and some clients let a call through when a hook fails to run. See
+[who enforces the block](plugins/README.md#who-enforces-the-block). The packages are not on
+npm yet.
 
 ## Running locally
 
@@ -271,6 +294,20 @@ refused. `airlock/leases/decision` and `CapabilityLeaseManager` (`src/wire/lease
 non-escalating delegation with cascading revocation. Both TS mirrors are fuzz-pinned to the compiled
 Wasm (`src/wire/identity-leases.test.ts`). `opa test policies` is now 329/329 (58 new tests, 100% coverage).
 
+## Shared lease budgets (2.7.0)
+
+`AIRLOCK-WIRE-v2.md` §12.3. Delegating a child reserves its `max_uses` from what the parent has left
+(`lease_budget_exceeded` when it doesn't fit), and a lease is exhausted once its own uses plus its
+children's reservations reach `max_uses`. A whole subtree therefore never uses more than its root
+allows. Lease inputs now require `reserved` on each lease and an `admission` flag.
+The cascade (§10.1) now denies unless at least one layer says ALLOW (`cascade_no_allow`): a principal
+grant alone no longer carries a call that no policy layer allowed, and a CHALLENGE only adds a step-up
+to an ALLOW. Grant facts now also carry the verified
+grant's `grantee` / `grantor` (null unless the signature verified), so a composing policy can bind its
+other stages to the grant.
+`spec/quint/capability_leases.qnt` model-checks the bound (`npm run test:quint`). `opa test policies`
+is now 341/341.
+
 ## Project layout
 
 ```
@@ -291,10 +328,6 @@ src/
                         # CodeBlock (hand-rolled syntax highlighter, no dependency)
 ```
 
-## Building from source
-
-Clone [`tarmac-core`](https://github.com/victory-drive-ventures/tarmac-core) beside this repository, run `npm ci` in both, then `npm run build` here.
-
 ## Packaging
 
 `packaging/` holds the release build. It reads the `v1.0-freeze` tag, not the working tree:
@@ -305,18 +338,7 @@ node packaging/smoke.mjs --artifacts <dir> --work <empty dir> --python <python>
 ```
 
 The Python package is `airlock-wire`, a receipt verifier; `airlock-protocol` on PyPI is an unrelated project.
-`.github/workflows/release.yml` publishes only when started by hand and approved.
-
-To use AirLock with your own command-line agent, install
-[`@victorydriveventures/airlock-mcp`](https://www.npmjs.com/package/@victorydriveventures/airlock-mcp) from npm.
-It needs Node.js 20.19 or newer:
-
-```sh
-npx @victorydriveventures/airlock-mcp connect <agent>
-```
-
-`<agent>` is `claude-code`, `codex`, `copilot`, `antigravity`, `devin` or `grok-build`. Some agents need one more
-step, such as approving the hooks: see the [setup steps for each agent](https://victorydriveventures.com/airlock/?view=agents).
+`.github/workflows/release.yml` publishes only when started by hand and approved. Nothing has been published.
 
 ## License
 

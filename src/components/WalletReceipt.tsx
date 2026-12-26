@@ -61,7 +61,7 @@ export function WalletReceipt({
           <Row label="policy limit" value={policyLimitLabel(input, decision)} />
         </dl>
         <p className="text-xs text-zinc-300">
-          <span className="mr-1.5 font-mono text-[10px] tracking-wide text-zinc-500 uppercase">
+          <span className="mr-1.5 font-mono text-[11px] text-zinc-500 ">
             verdict
           </span>
           {decision.reason}
@@ -72,7 +72,7 @@ export function WalletReceipt({
             type="button"
             onClick={onSignPasskey}
             disabled={passkeyRun.phase === 'signing'}
-            className="flex items-center justify-center gap-2 rounded-xl border border-violet-500/40 bg-violet-500/10 px-4 py-2.5 font-mono text-xs font-semibold text-violet-300 transition-colors hover:border-violet-400 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex items-center justify-center gap-2 rounded-xl border border-violet-500/40 bg-violet-500/10 px-4 py-2.5 font-mono text-xs font-medium text-violet-300 transition-colors hover:border-violet-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {passkeyRun.phase === 'signing' ? (
               <Loader2 size={14} className="animate-spin" />
@@ -150,7 +150,7 @@ export function WalletReceipt({
           <button
             type="button"
             onClick={onDownload}
-            className="flex items-center gap-1.5 rounded-full border border-zinc-700 px-3 py-1 text-zinc-300 transition-colors hover:border-zinc-500"
+            className="flex items-center gap-1.5 rounded-[10px] border border-zinc-700 px-3 py-1 text-zinc-300 transition-colors hover:border-zinc-500"
           >
             <Download size={12} />
             download receipt
@@ -158,7 +158,7 @@ export function WalletReceipt({
           <button
             type="button"
             onClick={onToggleTamper}
-            className={`rounded-full border px-3 py-1 transition-colors ${
+            className={`rounded-[10px] border px-3 py-1 transition-colors ${
               tampered
                 ? 'border-red-400/50 bg-red-500/10 text-red-300'
                 : 'border-zinc-700 text-zinc-300 hover:border-zinc-500'
@@ -175,7 +175,7 @@ export function WalletReceipt({
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="flex min-w-0 justify-between gap-3">
-      <dt className="shrink-0 font-mono text-[10px] tracking-wide text-zinc-500 uppercase">{label}</dt>
+      <dt className="shrink-0 font-mono text-[11px] text-zinc-500 ">{label}</dt>
       <dd className={`min-w-0 truncate text-right text-zinc-200 ${mono ? 'font-mono' : ''}`}>{value}</dd>
     </div>
   )

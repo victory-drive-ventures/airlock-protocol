@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "airlock",
+  "version": "0.1.0",
+  "displayName": "AirLock",
+  "description": "Checks every tool call against a local policy and seals signed receipts (Devin).",
+  "author": {
+    "name": "Victory Drive Ventures LLC",
+    "url": "https://victorydriveventures.com/"
+  },
+  "homepage": "https://airlock-protocol.netlify.app/",
+  "license": "Apache-2.0",
+  "keywords": [
+    "policy",
+    "opa",
+    "mcp",
+    "receipts"
+  ]
+}

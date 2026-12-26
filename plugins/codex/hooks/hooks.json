@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/airlock.mjs\" gate --hook pre-tool-use --fail-closed",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/airlock.mjs\" receipt seal --ledger opfs --output agent-plugins",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

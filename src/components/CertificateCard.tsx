@@ -45,14 +45,14 @@ export function CertificateCard({
   }
 
   return (
-    <article className="seal-border relative w-[340px] shrink-0 snap-start overflow-hidden rounded-[22px] bg-[#080a12] text-zinc-200">
+    <article className="seal-border relative w-[340px] shrink-0 snap-start overflow-hidden rounded-[22px] bg-[#0b1512] text-zinc-200">
       <Guilloche seed={c.serial} />
       <div className="relative flex flex-col gap-3 p-5">
         <header className="flex items-start justify-between gap-3">
           <div>
-            <p className="font-mono text-[9px] tracking-[0.3em] text-teal-300/80 uppercase">AirLock · Server certificate</p>
-            <h4 className="font-display mt-1 truncate text-[22px] leading-tight font-semibold text-white">{c.subject.server}</h4>
-            <p className="font-mono text-[10px] text-zinc-500">
+            <p className="text-[15px] font-medium text-teal-300 ">AirLock · Server certificate</p>
+            <h4 className="font-display mt-1 truncate text-[22px] leading-tight font-medium text-white">{c.subject.server}</h4>
+            <p className="font-mono text-[11px] text-zinc-500">
               {c.subject.transport} · {c.context}
             </p>
           </div>
@@ -60,8 +60,8 @@ export function CertificateCard({
         </header>
 
         <div className="flex items-center justify-between">
-          <span className={`font-display text-[13px] font-semibold ${g.tone}`}>{g.label}</span>
-          <span className="font-mono text-[10px] text-zinc-500">
+          <span className={`font-display text-[13px] font-medium ${g.tone}`}>{g.label}</span>
+          <span className="font-mono text-[11px] text-zinc-500">
             {c.posture.tools.length} tools · {c.posture.deny} sealed · {c.posture.step_up} step-up · {c.posture.allow} pass
           </span>
         </div>
@@ -71,7 +71,7 @@ export function CertificateCard({
           <span className="bg-emerald-400" style={{ width: `${(c.posture.allow / total) * 100}%` }} />
         </div>
 
-        <dl className="grid grid-cols-[78px_1fr] gap-x-3 gap-y-1 font-mono text-[10px]">
+        <dl className="grid grid-cols-[78px_1fr] gap-x-3 gap-y-1 font-mono text-[11px]">
           <dt className="text-zinc-500">serial</dt>
           <dd className="truncate text-zinc-300">{truncateMiddle(c.serial, 10)}</dd>
           <dt className="text-zinc-500">policy</dt>
@@ -90,7 +90,7 @@ export function CertificateCard({
           <button
             type="button"
             onClick={() => void verify(false)}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white py-1.5 text-[11.5px] font-semibold text-zinc-900"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white py-1.5 text-[11.5px] font-medium text-zinc-900"
           >
             {check === 'checking' ? <Loader2 size={12} className="animate-spin" /> : <BadgeCheck size={13} />} Verify
           </button>
@@ -98,7 +98,7 @@ export function CertificateCard({
             type="button"
             onClick={() => void verify(!forged)}
             title="Pretend someone edited the certificate to claim a perfect score"
-            className={`rounded-full border px-3 py-1.5 text-[11.5px] font-semibold ${forged ? 'border-red-400 text-red-300' : 'border-white/15 text-zinc-300 hover:border-red-400/60'}`}
+            className={`rounded-[10px] border px-3 py-1.5 text-[11.5px] font-medium ${forged ? 'border-red-400 text-red-300' : 'border-white/15 text-zinc-300 hover:border-red-400/60'}`}
           >
             {forged ? 'Un-forge' : 'Forge'}
           </button>
@@ -112,12 +112,12 @@ export function CertificateCard({
           </button>
         </div>
         {check === 'valid' && (
-          <p className="flex items-center gap-1.5 font-mono text-[10.5px] text-emerald-300">
+          <p className="flex items-center gap-1.5 font-mono text-[12px] text-emerald-300">
             <BadgeCheck size={12} /> Signature valid · certificate untouched
           </p>
         )}
         {check === 'invalid' && (
-          <p className="flex items-center gap-1.5 font-mono text-[10.5px] text-red-300">
+          <p className="flex items-center gap-1.5 font-mono text-[12px] text-red-300">
             <ShieldAlert size={12} /> Signature INVALID{forged ? ': the forged score was caught' : ''}
           </p>
         )}
@@ -130,14 +130,14 @@ export function CertificateCard({
 function ScoreRing({ score }: { score: number }) {
   const r = 22
   const c = 2 * Math.PI * r
-  const color = score >= 100 ? '#34d399' : score >= 80 ? '#5eead4' : score >= 50 ? '#fcd34d' : '#f87171'
+  const color = score >= 100 ? '#21fbac' : score >= 80 ? '#21fbac' : score >= 50 ? '#fcd34d' : '#ff8a75'
   return (
     <div className="relative size-14 shrink-0">
       <svg viewBox="0 0 56 56" className="size-14 -rotate-90">
         <circle cx="28" cy="28" r={r} fill="none" stroke="#ffffff" strokeOpacity="0.08" strokeWidth="5" />
         <circle cx="28" cy="28" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap="round" strokeDasharray={`${(c * score) / 100} ${c}`} />
       </svg>
-      <span className="font-display absolute inset-0 flex items-center justify-center text-[14px] font-bold text-white">{score}</span>
+      <span className="font-display absolute inset-0 flex items-center justify-center text-[14px] font-medium text-white">{score}</span>
     </div>
   )
 }
@@ -156,7 +156,7 @@ function Guilloche({ seed }: { seed: string }) {
   return (
     <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 340 360" preserveAspectRatio="none" aria-hidden>
       {lines.map((p, i) => (
-        <polyline key={i} points={p} fill="none" stroke={i % 2 ? '#a78bfa' : '#5eead4'} strokeOpacity="0.06" strokeWidth="1" />
+        <polyline key={i} points={p} fill="none" stroke={i % 2 ? '#b5ccf0' : '#21fbac'} strokeOpacity="0.06" strokeWidth="1" />
       ))}
     </svg>
   )
@@ -166,11 +166,11 @@ function Seal() {
   return (
     <svg className="pointer-events-none absolute -right-6 -bottom-6 size-28 opacity-[0.13]" viewBox="0 0 100 100" aria-hidden>
       {Array.from({ length: 36 }).map((_, i) => (
-        <rect key={i} x="49" y="2" width="2" height="10" fill="#5eead4" transform={`rotate(${i * 10} 50 50)`} />
+        <rect key={i} x="49" y="2" width="2" height="10" fill="#21fbac" transform={`rotate(${i * 10} 50 50)`} />
       ))}
-      <circle cx="50" cy="50" r="30" fill="none" stroke="#5eead4" strokeWidth="2" />
-      <rect x="38" y="32" width="6" height="36" rx="3" fill="#f87171" />
-      <rect x="56" y="32" width="6" height="36" rx="3" fill="#5eead4" />
+      <circle cx="50" cy="50" r="30" fill="none" stroke="#21fbac" strokeWidth="2" />
+      <rect x="38" y="32" width="6" height="36" rx="3" fill="#ff8a75" />
+      <rect x="56" y="32" width="6" height="36" rx="3" fill="#21fbac" />
     </svg>
   )
 }

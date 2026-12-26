@@ -25,7 +25,7 @@ const INTERLOCK_META: Record<DecisionStatus, InterlockMeta> = {
     frame: 'border-emerald-500/30 bg-emerald-500/[0.04]',
     track: 'border-emerald-500/40 bg-emerald-950/70',
     // bg-emerald-500 is Tailwind's #10B981 -- the exact emerald this interlock's LATCHED/CLEARED state specifies.
-    knob: 'bg-emerald-500 shadow-[0_0_12px_2px_rgba(16,185,129,0.55)]',
+    knob: 'bg-emerald-500 ',
     knobPos: 'top-1',
     text: 'text-emerald-300',
   },
@@ -35,7 +35,7 @@ const INTERLOCK_META: Record<DecisionStatus, InterlockMeta> = {
     frame: 'border-amber-500/30 bg-amber-500/[0.04]',
     track: 'border-amber-500/40 bg-amber-950/70',
     // bg-amber-500 is Tailwind's #F59E0B -- the exact amber this interlock's GUARDED/PASSKEY STEP-UP state specifies.
-    knob: 'bg-amber-500 shadow-[0_0_12px_2px_rgba(245,158,11,0.55)] animate-pulse',
+    knob: 'bg-amber-500 animate-pulse',
     knobPos: 'top-1/2 -translate-y-1/2',
     text: 'text-amber-300',
   },
@@ -44,8 +44,8 @@ const INTERLOCK_META: Record<DecisionStatus, InterlockMeta> = {
     secondary: 'BLOCKED',
     frame: 'border-red-500/30 bg-red-500/[0.04]',
     track: 'border-red-500/40 bg-red-950/70',
-    // bg-red-500 is Tailwind's #EF4444 -- the exact crimson this interlock's OPEN/BLOCKED state specifies.
-    knob: 'bg-red-500 shadow-[0_0_12px_2px_rgba(239,68,68,0.55)]',
+    // bg-red-500 is Tailwind's #ff8a75 -- the exact crimson this interlock's OPEN/BLOCKED state specifies.
+    knob: 'bg-red-500 ',
     knobPos: 'bottom-1',
     text: 'text-red-300',
   },
@@ -74,14 +74,14 @@ export function CircuitBreakerInterlock({
 
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`font-mono text-sm font-bold tracking-wide ${meta.text}`}>
+          <span className={`font-mono text-sm font-medium ${meta.text}`}>
             {meta.primary}
           </span>
-          <span className="font-mono text-[11px] tracking-widest text-zinc-500">
+          <span className="font-mono text-[11px] text-zinc-500">
             &middot; {meta.secondary}
           </span>
           <span
-            className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${BLAST_RADIUS_STYLES[decision.blast_radius]}`}
+            className={`rounded-[10px] px-2 py-0.5 font-mono text-[11px] font-medium ${BLAST_RADIUS_STYLES[decision.blast_radius]}`}
           >
             {decision.blast_radius}
           </span>
@@ -90,10 +90,10 @@ export function CircuitBreakerInterlock({
       </div>
 
       <div className="shrink-0 rounded-lg border border-zinc-700/80 bg-zinc-950 px-3 py-1.5 text-right">
-        <div className="font-mono text-[9px] tracking-widest text-zinc-600 uppercase">
+        <div className="font-mono text-[11px] text-zinc-600 ">
           policy.wasm
         </div>
-        <div className={`font-mono text-sm font-semibold tabular-nums ${meta.text}`}>
+        <div className={`font-mono text-sm font-medium tabular-nums ${meta.text}`}>
           {latencyUs}&micro;s
         </div>
       </div>

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+// The agents AirLock connects to. agents.json is the one list; other sites build their pages from it too.
+import { connectStep, maintain, startStep } from './agent-steps.mjs'
+import data from './agents.json'
+
+export interface AgentStep {
+  title: string
+  code: string
+  note?: string
+}
+export interface Agent {
+  id: string
+  name: string
+  maker: string
+  /** SVG path data on a 24x24 grid. */
+  icon: string[]
+  scope: string
+  /** `account`: the client's maker can switch MCP off for an account, so it is not promised. */
+  mcp: 'tested' | 'account'
+  ifHookFails: string
+  perProject?: boolean
+  connectNote?: string
+  /** What to do after connecting. */
+  steps: AgentStep[]
+}
+
+export const AGENTS = data.agents as Agent[]
+export const { tested: TESTED, trademarks: TRADEMARKS, accessEmail: ACCESS_EMAIL, testPrompt: TEST_PROMPT } = data
+/** Everything from opening a terminal to starting the connected agent. */
+export const startOf = (agent: Agent) => startStep(agent, data)
+export const stepsOf = (agent: Agent): AgentStep[] => [connectStep(agent, data), ...agent.steps]
+export const MAINTAIN = maintain(data)
+export const PUBLISHED = data.published

@@ -126,7 +126,7 @@ function CopyButton({ text }: { text: string }) {
           setTimeout(() => setCopied(false), 1500)
         })
       }}
-      className="flex items-center gap-1.5 rounded-full border border-zinc-700 px-3 py-1 font-mono text-xs text-zinc-300 transition-colors hover:border-zinc-500"
+      className="flex items-center gap-1.5 rounded-[10px] border border-zinc-700 px-3 py-1 font-mono text-xs text-zinc-300 transition-colors hover:border-zinc-500"
     >
       {copied ? <Check size={12} /> : <Copy size={12} />}
       {copied ? 'copied' : 'copy'}

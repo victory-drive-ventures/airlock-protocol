@@ -1,0 +1,45 @@
+# airlock-protocol guardrails (Apache-2.0 open protocol layer).
+# Run: npm run test:semgrep
+rules:
+  - id: airlock-no-llm-imports
+    message: >-
+      airlock-protocol is a deterministic, vendor-agnostic protocol: no LLM, ML or inference
+      library may be imported anywhere in it. Models live in the hosts that use Airlock.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "**/src/**"
+        - "**/spec/**"
+        - "**/scripts/**"
+        - "**/tests/**"
+        - "**/plugins/**"
+        - "**/profiles/**"
+        - "**/package.json"
+    # Import/require sites in code, and dependency keys in package.json.
+    pattern-regex: '(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)[\x22\x27](?:@mlc-ai/|@huggingface/|@xenova/|onnxruntime|@tensorflow/|openai\b|@anthropic-ai/|@google/genai|@google/generative-ai|langchain|@langchain/|ollama\b|llamaindex|node-llama-cpp|@ai-sdk/|ai[\x22\x27/]|transformers\b|cohere-ai|@mistralai/)|[\x22\x27](?:@mlc-ai/[^\x22\x27]*|@huggingface/[^\x22\x27]*|@xenova/[^\x22\x27]*|onnxruntime[^\x22\x27]*|@tensorflow/[^\x22\x27]*|openai|@anthropic-ai/[^\x22\x27]*|@google/genai|@google/generative-ai|langchain|@langchain/[^\x22\x27]*|ollama|llamaindex|node-llama-cpp|@ai-sdk/[^\x22\x27]*|cohere-ai|@mistralai/[^\x22\x27]*)[\x22\x27]\s*:'
+
+
+  - id: airlock-extractable-key
+    message: Signing keys must be non-extractable (spec/airlock-pep.ts, AIRLOCK-WIRE-v1 §4).
+    severity: ERROR
+    languages: [typescript, javascript]
+    pattern-either:
+      - pattern: $S.generateKey($ALG, true, $USAGES)
+      - pattern: generateKey($ALG, true, $USAGES)
+
+  - id: airlock-wire-no-network
+    message: >-
+      The wire reference implementation is transport-agnostic: it builds headers, _meta and
+      JSON-RPC payloads and never performs I/O itself (no decision-service call-out, §3).
+    severity: ERROR
+    languages: [typescript, javascript]
+    paths:
+      include:
+        - "**/src/wire/**"
+    pattern-either:
+      - pattern: fetch(...)
+      - pattern: $G.fetch(...)
+      - pattern: new XMLHttpRequest(...)
+      - pattern: new WebSocket(...)
+      - pattern: navigator.sendBeacon(...)

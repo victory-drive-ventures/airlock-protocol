@@ -181,22 +181,22 @@ export function ConnectMcpPanel({
     <div className="flex flex-col gap-6">
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div className="max-w-2xl">
-          <p className="font-mono text-[11px] tracking-[0.25em] text-teal-300/80 uppercase">Connect MCP</p>
-          <h2 className="font-display mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-            Install tools like apps. <span className="text-seal-gradient">Ship them like a CISO.</span>
+          <p className="text-[15px] font-medium text-teal-300 ">Connect MCP</p>
+          <h2 className="font-display mt-2 text-3xl font-medium tracking-tight text-white sm:text-4xl">
+            Install tools like apps. <span className="signature">Ship them like a CISO.</span>
           </h2>
           <p className="mt-2 text-sm text-zinc-400">
             Add the servers your agent needs, pick how tight the guardrails are, and watch every tool get its verdict
             from the real policy. Then issue each server a signed AirLock certificate and copy the drop-in config.
           </p>
         </div>
-        <div className="glass flex shrink-0 rounded-full p-1 text-[12.5px] font-semibold">
+        <div className="glass flex shrink-0 rounded-full p-1 text-[12.5px] font-medium">
           {(['market', 'paste'] as const).map((m) => (
             <button
               key={m}
               type="button"
               onClick={() => setMode(m)}
-              className={`rounded-full px-4 py-1.5 transition-colors ${mode === m ? 'bg-white text-zinc-900' : 'text-zinc-400 hover:text-white'}`}
+              className={`rounded-[10px] px-4 py-1.5 transition-colors ${mode === m ? 'bg-white text-zinc-900' : 'text-zinc-400 hover:text-white'}`}
             >
               {m === 'market' ? 'Marketplace' : 'Bring your own'}
             </button>
@@ -208,7 +208,7 @@ export function ConnectMcpPanel({
       {mode === 'market' ? (
         <section className="glass flex flex-col gap-4 rounded-3xl p-5">
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex min-w-[200px] flex-1 items-center gap-2 rounded-full border border-white/10 bg-black/40 px-3 py-1.5 text-[13px] sm:max-w-xs">
+            <label className="flex min-w-[200px] flex-1 items-center gap-2 rounded-[10px] border border-white/10 bg-black/40 px-3 py-1.5 text-[13px] sm:max-w-xs">
               <Search size={14} className="text-zinc-500" />
               <input
                 value={query}
@@ -223,7 +223,7 @@ export function ConnectMcpPanel({
                   key={c}
                   type="button"
                   onClick={() => setCategory(c)}
-                  className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-medium ${category === c ? 'bg-teal-400 text-black' : 'text-zinc-400 hover:bg-white/5 hover:text-white'}`}
+                  className={`shrink-0 rounded-[10px] px-3 py-1 text-[12px] font-medium ${category === c ? 'bg-teal-400 text-black' : 'text-zinc-400 hover:bg-white/5 hover:text-white'}`}
                 >
                   {c}
                 </button>
@@ -246,7 +246,7 @@ export function ConnectMcpPanel({
                   <div className="flex items-start justify-between">
                     <span className={`flex size-10 items-center justify-center rounded-xl bg-gradient-to-br text-[19px] shadow-lg ${c.tile}`}>{c.glyph}</span>
                     <span
-                      className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                      className={`flex items-center gap-1 rounded-[10px] px-2 py-0.5 text-[12px] font-medium ${
                         on ? 'bg-teal-400 text-black' : 'bg-white/10 text-zinc-300 group-hover:bg-white group-hover:text-black'
                       }`}
                     >
@@ -255,10 +255,10 @@ export function ConnectMcpPanel({
                     </span>
                   </div>
                   <div>
-                    <p className="text-[13.5px] font-semibold text-white">{c.name}</p>
+                    <p className="text-[13.5px] font-medium text-white">{c.name}</p>
                     <p className="text-[11px] leading-snug text-zinc-500">{c.blurb}</p>
                   </div>
-                  <p className="font-mono text-[10px] text-zinc-600">
+                  <p className="font-mono text-[11px] text-zinc-600">
                     {c.tools.length} tools · {c.category}
                   </p>
                 </button>
@@ -302,7 +302,7 @@ export function ConnectMcpPanel({
       <div className="grid gap-6 xl:grid-cols-[360px_1fr]">
         {/* 2 · Guardrails */}
         <section className="glass flex flex-col gap-4 rounded-3xl p-5">
-          <h3 className="text-[15px] font-semibold text-white">Guardrails</h3>
+          <h3 className="text-[15px] font-medium text-white">Guardrails</h3>
           <div className="grid grid-cols-3 gap-1 rounded-2xl bg-black/40 p-1">
             {PRESETS.map((p) => (
               <button
@@ -313,7 +313,7 @@ export function ConnectMcpPanel({
                   setSessionTainted(p.tainted)
                   setLimitText('')
                 }}
-                className={`flex flex-col items-center rounded-xl py-2 text-[12px] font-semibold transition-colors ${
+                className={`flex flex-col items-center rounded-xl py-2 text-[12px] font-medium transition-colors ${
                   preset === p.id ? 'bg-white text-zinc-900' : 'text-zinc-400 hover:text-white'
                 }`}
               >
@@ -360,7 +360,7 @@ export function ConnectMcpPanel({
                   key={c.id}
                   type="button"
                   onClick={() => setContextSel(c.id)}
-                  className={`rounded-full px-2.5 py-1 text-[11.5px] ${contextSel === c.id ? 'bg-teal-400 font-semibold text-black' : 'bg-white/5 text-zinc-300 hover:bg-white/10'}`}
+                  className={`rounded-[10px] px-2.5 py-1 text-[11.5px] ${contextSel === c.id ? 'bg-teal-400 font-medium text-black' : 'bg-white/5 text-zinc-300 hover:bg-white/10'}`}
                 >
                   {c.emoji} {c.label}
                 </button>
@@ -376,15 +376,15 @@ export function ConnectMcpPanel({
             <div className="flex items-center gap-3">
               <BigScore score={overall} />
               <div>
-                <h3 className="text-[15px] font-semibold text-white">Containment map</h3>
+                <h3 className="text-[15px] font-medium text-white">Containment map</h3>
                 <p className="text-[12px] text-zinc-500">
-                  Guardrail score <span className={`font-semibold ${overallLabel.tone}`}>{overallLabel.label}</span>: the share of risky tools that are sealed, or capped at the limit you set.
+                  Guardrail score <span className={`font-medium ${overallLabel.tone}`}>{overallLabel.label}</span>: the share of risky tools that are sealed, or capped at the limit you set.
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 font-mono text-[10.5px]">
+            <div className="flex items-center gap-1.5 font-mono text-[12px]">
               {(['DENY', 'CHALLENGE_REQUIRED', 'ALLOW'] as const).map((s) => (
-                <span key={s} className={`rounded-full px-2 py-0.5 ring-1 ring-inset ${TONE[s]}`}>
+                <span key={s} className={`rounded-[10px] px-2 py-0.5 ring-1 ring-inset ${TONE[s]}`}>
                   {counts[s]} {SHORT[s]}
                 </span>
               ))}
@@ -400,11 +400,11 @@ export function ConnectMcpPanel({
                 return (
                   <div key={s.name} className="overflow-hidden rounded-2xl border border-white/10">
                     <div className="flex items-center justify-between gap-2 bg-white/[0.03] px-4 py-2">
-                      <span className="flex items-center gap-2 text-[13px] font-semibold text-white">
+                      <span className="flex items-center gap-2 text-[13px] font-medium text-white">
                         {cat && <span className={`flex size-6 items-center justify-center rounded-md bg-gradient-to-br text-[12px] ${cat.tile}`}>{cat.glyph}</span>}
                         {cat?.name ?? s.name}
                       </span>
-                      <span className={`font-mono text-[10.5px] ${guardrailLabel(s.score).tone}`}>
+                      <span className={`font-mono text-[12px] ${guardrailLabel(s.score).tone}`}>
                         {s.score} · {guardrailLabel(s.score).label}
                       </span>
                     </div>
@@ -433,7 +433,7 @@ export function ConnectMcpPanel({
       <section className="glass flex flex-col gap-4 rounded-3xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="flex items-center gap-2 text-[15px] font-semibold text-white">
+            <h3 className="flex items-center gap-2 text-[15px] font-medium text-white">
               <Stamp size={16} className="text-teal-300" /> AirLock certificates
             </h3>
             <p className="text-[12px] text-zinc-500">
@@ -445,7 +445,7 @@ export function ConnectMcpPanel({
             type="button"
             disabled={signingKey.phase !== 'ready' || rows.length === 0 || issuing}
             onClick={() => void issueAll()}
-            className="flex shrink-0 items-center gap-2 rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-zinc-900 disabled:opacity-40"
+            className="flex shrink-0 items-center gap-2 rounded-[10px] bg-white px-4 py-2 text-[13px] font-medium text-zinc-900 disabled:opacity-40"
           >
             {issuing ? <Loader2 size={14} className="animate-spin" /> : <Stamp size={14} />}
             {certs && !certsFresh ? 'Re-issue (config changed)' : certs ? 'Re-issue' : 'Issue certificates'}
@@ -468,8 +468,8 @@ export function ConnectMcpPanel({
       {/* 5 · Deploy */}
       <section className="glass flex flex-col gap-4 rounded-3xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-[15px] font-semibold text-white">Deploy in three steps</h3>
-          <div className="flex rounded-full bg-black/40 p-1 text-[12px] font-semibold">
+          <h3 className="text-[15px] font-medium text-white">Deploy in three steps</h3>
+          <div className="flex rounded-full bg-black/40 p-1 text-[12px] font-medium">
             {(
               [
                 ['install', 'Install', Terminal],
@@ -481,7 +481,7 @@ export function ConnectMcpPanel({
                 key={id}
                 type="button"
                 onClick={() => setDeployTab(id)}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 ${deployTab === id ? 'bg-white text-zinc-900' : 'text-zinc-400 hover:text-white'}`}
+                className={`flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 ${deployTab === id ? 'bg-white text-zinc-900' : 'text-zinc-400 hover:text-white'}`}
               >
                 <Icon size={12} /> {label}
               </button>
@@ -535,7 +535,7 @@ npm install @open-policy-agent/opa-wasm
                     <button
                       type="button"
                       onClick={() => downloadText(file, json)}
-                      className="flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-[10.5px] text-zinc-300 hover:border-teal-400/50"
+                      className="flex items-center gap-1 rounded-[10px] border border-white/10 px-2 py-0.5 text-[12px] text-zinc-300 hover:border-teal-400/50"
                     >
                       <Download size={11} /> Save
                     </button>
@@ -593,7 +593,7 @@ function Toggle({ on, onFlip, title, lesson }: { on: boolean; onFlip: () => void
 function BigScore({ score }: { score: number }) {
   const r = 26
   const c = 2 * Math.PI * r
-  const color = score >= 100 ? '#34d399' : score >= 80 ? '#5eead4' : score >= 50 ? '#fcd34d' : '#f87171'
+  const color = score >= 100 ? '#21fbac' : score >= 80 ? '#21fbac' : score >= 50 ? '#fcd34d' : '#ff8a75'
   return (
     <div className="relative size-16 shrink-0">
       <svg viewBox="0 0 64 64" className="size-16 -rotate-90">
@@ -610,7 +610,7 @@ function BigScore({ score }: { score: number }) {
           className="transition-all duration-500"
         />
       </svg>
-      <span className="font-display absolute inset-0 flex items-center justify-center text-[17px] font-bold text-white">{score}</span>
+      <span className="font-display absolute inset-0 flex items-center justify-center text-[17px] font-medium text-white">{score}</span>
     </div>
   )
 }
@@ -666,7 +666,7 @@ function ToolRow({
         {under && (
           <span
             title={`At $${Math.floor((mapping.limit ?? 0) / 2)}: ${under.reason}`}
-            className={`rounded-full px-2 py-0.5 font-mono text-[10px] ring-1 ring-inset ${TONE[under.status]}`}
+            className={`rounded-[10px] px-2 py-0.5 font-mono text-[11px] ring-1 ring-inset ${TONE[under.status]}`}
           >
             ≤ ${mapping.limit?.toLocaleString()}: {SHORT[under.status]}
           </span>
@@ -674,14 +674,14 @@ function ToolRow({
         {primary ? (
           <span
             title={primary.reason}
-            className={`flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ring-1 ring-inset ${TONE[primary.status]}`}
+            className={`flex items-center gap-1 rounded-[10px] px-2 py-0.5 font-mono text-[11px] font-medium ring-1 ring-inset ${TONE[primary.status]}`}
           >
             {primary.status === 'ALLOW' && <ShieldCheck size={10} />}
             {mapping.amount_arg ? 'over / no amount: ' : ''}
             {SHORT[primary.status]}
           </span>
         ) : (
-          <span className="font-mono text-[10px] text-zinc-600">…</span>
+          <span className="font-mono text-[11px] text-zinc-600">…</span>
         )}
       </div>
     </div>

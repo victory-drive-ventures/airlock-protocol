@@ -11,3 +11,11 @@ state/
 .env.*
 *.pem
 *.key
+dist-public/
+dist-plugins/
+dist-share/
+packages/*/LICENSE
+packages/*/NOTICE
+packages/*/THIRD_PARTY_LICENSES
+scripts/.well-known/
+scripts/airlock-receipts.ndjson

@@ -1,0 +1,42 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/airlock.mjs",
+              "gate",
+              "--hook",
+              "pre-tool-use",
+              "--fail-closed"
+            ],
+            "timeout": 15,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/airlock.mjs",
+              "receipt",
+              "seal",
+              "--ledger",
+              "opfs"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -10,6 +10,13 @@
 #   child.delegation_depth == parent.delegation_depth + 1 <= max_depth
 # Revocation cascades: the host passes `revoked_chain` true when the lease or any
 # ancestor is revoked. Malformed input, a missing parent, or any escalation denies.
+#
+# Use budgets are shared down the tree (WIRE v2.7, reserve at delegation). Each lease carries
+# host state `uses` and `reserved` (the sum of its children's max_uses). When a child is
+# admitted (`admission: true`) it must fit in what its parent has left:
+#   child.max_uses <= parent.max_uses - parent.uses - parent.reserved
+# and a lease is exhausted once uses + reserved >= max_uses. So a whole subtree never uses
+# more than its root's max_uses. Reservations are not refunded when a child is revoked.
 package airlock.leases
 
 import rego.v1
@@ -49,6 +56,9 @@ well_formed(l) if {
 	u := object.get(l, "uses", null)
 	is_number(u)
 	u >= 0
+	rs := object.get(l, "reserved", null)
+	is_number(rs)
+	rs >= 0
 }
 
 max_depth := m if {
@@ -80,10 +90,17 @@ request_action := object.get(request, "action", null)
 
 request_resource := object.get(request, "resource", null)
 
+admission := a if {
+	a := object.get(input, "admission", null)
+	is_boolean(a)
+} else := null
+
 decision := r("lease_malformed") if {
 	not well_formed(lease)
 } else := r("lease_malformed") if {
 	now == null
+} else := r("lease_malformed") if {
+	admission == null
 } else := r("lease_revoked") if {
 	object.get(input, "revoked_chain", true) != false
 } else := r("lease_parent_missing") if {
@@ -112,10 +129,14 @@ decision := r("lease_malformed") if {
 } else := r("lease_uses_escalation") if {
 	is_child
 	lease.max_uses > parent.max_uses
+} else := r("lease_budget_exceeded") if {
+	is_child
+	admission == true
+	lease.max_uses > (parent.max_uses - parent.uses) - parent.reserved
 } else := r("lease_expired") if {
 	now >= lease.expires_at
 } else := r("lease_exhausted") if {
-	lease.uses >= lease.max_uses
+	lease.uses + lease.reserved >= lease.max_uses
 } else := r("lease_action_not_granted") if {
 	not request_action in str_set(lease.actions)
 } else := r("lease_resource_not_granted") if {

@@ -112,9 +112,16 @@ export interface GrantFacts {
   in_window: boolean
   subject_matches: boolean
   mode: GrantMode | null
+  /**
+   * Who the grant is from and to, taken from the signed grant and only when its signature
+   * verified (null otherwise). `cascade_decision` ignores them; a composing policy uses them
+   * to bind other stages (the lease holder, the identity proof) to this grant.
+   */
+  grantee: string | null
+  grantor: string | null
 }
 
-export const NO_GRANT: GrantFacts = { present: false, verified: false, revoked: true, in_window: false, subject_matches: false, mode: null }
+export const NO_GRANT: GrantFacts = { present: false, verified: false, revoked: true, in_window: false, subject_matches: false, mode: null, grantee: null, grantor: null }
 
 /**
  * Verifies a grant envelope. `grantorKeys` resolves the grantor principal to the
@@ -143,6 +150,8 @@ export async function principalGrantFacts(
     in_window: ctx.nowSec >= g.not_before && ctx.nowSec < g.not_after,
     subject_matches: g.grantee === ctx.principal && g.resource === ctx.resource,
     mode: g.mode === 'view' || g.mode === 'interact' ? g.mode : null,
+    grantee: signedByGrantor && typeof g.grantee === 'string' ? g.grantee : null,
+    grantor: signedByGrantor && typeof g.grantor === 'string' ? g.grantor : null,
     grant: g,
   }
 }

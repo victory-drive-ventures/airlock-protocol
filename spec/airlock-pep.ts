@@ -115,7 +115,7 @@ export declare function createAirlockPep(
  * Wraps an MCP server instance so every `tools/call` is evaluated and
  * signed per AIRLOCK-WIRE-v1 before the server's own handler runs.
  *
- *   import { withAirlock } from '@airlock/mcp'
+ *   import { withAirlock } from '@victorydriveventures/airlock-mcp'
  *   const server = withAirlock(new McpServer(), { mode: 'audit' })
  *   // every tools/call is now evaluated + signed; audit mode never blocks.
  *
@@ -136,7 +136,7 @@ export declare function withAirlock<Server>(server: Server, config: AirlockConfi
  * don't control the source of -- generalizes the pattern
  * scripts/airlock-mcp-proxy.mjs already implements by hand in this repo.
  *
- *   npx @airlock/cli wrap --mode audit -- <downstream-command> [args...]
+ *   npx @victorydriveventures/airlock-cli wrap --mode audit -- <downstream-command> [args...]
  */
 export declare function wrapMcpServer<Server>(
   server: Server,

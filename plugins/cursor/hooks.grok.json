@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{AIRLOCK_ENTRY}}\" gate --hook pre-tool-use --fail-closed",
+            "timeout": 15,
+            "failClosed": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{AIRLOCK_ENTRY}}\" receipt seal --ledger opfs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

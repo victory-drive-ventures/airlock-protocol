@@ -1,0 +1,29 @@
+{
+  "name": "@victorydriveventures/airlock-cli",
+  "version": "0.1.0",
+  "description": "Fail-closed policy gate and receipt sealing for AI agent tool calls.",
+  "license": "Apache-2.0",
+  "author": "Victory Drive Ventures LLC",
+  "homepage": "https://airlock-protocol.netlify.app/",
+  "type": "module",
+  "bin": {
+    "airlock": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs cli",
+    "prepublishOnly": "node ../../scripts/daybreak-gate.mjs"
+  }
+}

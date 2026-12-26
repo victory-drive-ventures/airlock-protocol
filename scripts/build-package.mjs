@@ -1,0 +1,58 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: Apache-2.0
+// Bundles packages/<name> into one self-contained file plus the compiled policy.
+//   node scripts/build-package.mjs <cli|mcp> [--out <dir>]
+// Nothing here publishes.
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { writePluginFiles } from './plugin-files.mjs'
+
+const [, , name, flag, dir] = process.argv
+if (!['cli', 'mcp'].includes(name) || (flag !== undefined && (flag !== '--out' || !dir))) {
+  console.error('usage: build-package.mjs <cli|mcp> [--out <dir>]')
+  process.exit(1)
+}
+const root = fileURLToPath(new URL('..', import.meta.url))
+const pkg = join(root, 'packages', name)
+const outdir = resolve(dir ?? join(pkg, 'dist'))
+const { version } = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8'))
+
+mkdirSync(outdir, { recursive: true })
+const result = await build({
+  absWorkingDir: root,
+  entryPoints: [join(pkg, 'src/index.ts')],
+  outfile: join(outdir, 'index.js'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  legalComments: 'none',
+  // yaml and sprintf-js (used by opa-wasm) are CommonJS and call require() for Node built-ins.
+  banner: { js: `#!/usr/bin/env node\n// SPDX-License-Identifier: Apache-2.0\nimport { createRequire as __createRequire } from 'node:module'\nconst require = __createRequire(import.meta.url)` },
+  define: { __AIRLOCK_VERSION__: JSON.stringify(version) },
+  metafile: true,
+  logLevel: 'warning',
+})
+copyFileSync(join(root, 'public/policy.wasm'), join(outdir, 'policy.wasm'))
+const notices = dir ? mkdtempSync(join(tmpdir(), 'airlock-notices-')) : pkg
+for (const f of ['LICENSE', 'NOTICE']) copyFileSync(join(root, f), join(notices, f))
+// The bundle contains these packages, so their notices travel with it.
+const deps = [['@open-policy-agent/opa-wasm', ''], ['sprintf-js', ''], ['yaml', '@open-policy-agent/opa-wasm/node_modules/']]
+writeFileSync(join(notices, 'THIRD_PARTY_LICENSES'), deps.map(([d, under]) => `${d}\n\n${readFileSync(join(root, 'node_modules', under + d, 'LICENSE'), 'utf8').trim()}\n`).join(`\n${'-'.repeat(72)}\n\n`))
+if (name === 'mcp') {
+  // `airlock-mcp connect <agent>`: the setup script, and the plugin files it installs.
+  copyFileSync(join(root, 'scripts/connect.mjs'), join(outdir, 'connect.mjs'))
+  rmSync(join(outdir, 'plugins'), { recursive: true, force: true })
+  writePluginFiles(root, join(outdir, 'plugins'), notices)
+  writeFileSync(join(outdir, 'plugins/VERSION'), `${version}\n`)
+}
+if (dir) rmSync(notices, { recursive: true, force: true })
+
+// One-way boundary, checked on what was really bundled rather than on import strings.
+const allowed = /^(packages\/(cli|mcp)\/src\/|src\/(lib|wire)\/|spec\/|node_modules\/(@open-policy-agent\/opa-wasm|sprintf-js|yaml)\/|(\.\.\/tarmac-core|node_modules\/@airlock\/tarmac)\/)/
+const stray = Object.keys(result.metafile.inputs).map((i) => i.replace(/\\/g, '/')).filter((i) => !allowed.test(i))
+if (stray.length) throw new Error(`bundled files from outside the open layers: ${stray.join(', ')}`)
+console.log(`built ${relative(root, join(outdir, 'index.js'))} (${Math.round(result.metafile.outputs[Object.keys(result.metafile.outputs)[0]].bytes / 1024)} KB, ${Object.keys(result.metafile.inputs).length} inputs)`)

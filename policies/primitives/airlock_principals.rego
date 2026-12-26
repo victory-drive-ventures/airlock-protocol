@@ -6,7 +6,11 @@
 #   cascade_decision          org -> dept -> team -> principal grant. A lower
 #                             layer can only tighten: the first DENY (org first)
 #                             wins, any CHALLENGE challenges, ABSTAIN inherits,
-#                             and the org layer must speak. The call then needs
+#                             and the org layer must speak. At least one layer
+#                             must ALLOW (v2.7): with none there is nothing to
+#                             inherit, so it denies. A CHALLENGE only adds a step-up
+#                             to an ALLOW; it never grants on its own, so turning an
+#                             ABSTAIN into a CHALLENGE can never widen. The call then needs
 #                             a verified, unexpired, unrevoked principal grant
 #                             whose mode covers it (view < interact).   (§10.1)
 #   taint_flow_decision       high-watermark taint: data carrying a marking may
@@ -52,6 +56,11 @@ first_deny := l if {
 	l := denies[0]
 }
 
+allowing_layer if {
+	some l in cascade_layers
+	layer_status(l) == "ALLOW"
+}
+
 any_challenge if {
 	some l in cascade_layers
 	layer_status(l) == "CHALLENGE"
@@ -73,6 +82,8 @@ cascade_decision := deny("cascade_org_missing", "The organization layer did not 
 	count(cascade_malformed) > 0
 } else := deny(layer_code(first_deny), sprintf("Denied by the %s layer; lower layers cannot widen it.", [first_deny]), "HIGH") if {
 	first_deny
+} else := deny("cascade_no_allow", "No policy layer allowed the call; every layer abstained.", "HIGH") if {
+	not allowing_layer
 } else := deny("grant_missing", "No principal grant for this call.", "HIGH") if {
 	not flag(["grant", "present"])
 } else := deny("grant_unverified", "Principal grant signature did not verify.", "HIGH") if {

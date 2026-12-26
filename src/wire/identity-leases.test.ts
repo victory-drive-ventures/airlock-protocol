@@ -122,21 +122,23 @@ describe('non-escalating capability leases', () => {
 
   it('TS mirror matches the compiled Rego under fuzzed and hostile input, reaching every code', async () => {
     const r = rng(11)
-    const root = { v: 1, lease_id: 'L0', holder: 'h', actions: ['read', 'write'], resources: ['repo:a', 'repo:b'], expires_at: 5000, max_uses: 10, uses: 0, delegation_depth: 0, parent_lease_hash: null }
+    const root = { v: 1, lease_id: 'L0', holder: 'h', actions: ['read', 'write'], resources: ['repo:a', 'repo:b'], expires_at: 5000, max_uses: 10, uses: 0, reserved: 0, delegation_depth: 0, parent_lease_hash: null }
     const child = { ...root, lease_id: 'L1', actions: ['read'], resources: ['repo:a'], expires_at: 4000, max_uses: 5, delegation_depth: 1, parent_lease_hash: 'ph' }
-    const valid = (c: boolean) => ({ lease: c ? child : root, parent: c ? root : null, parent_hash: c ? 'ph' : null, revoked_chain: false, max_depth: 2, now: 1000, request: { action: 'read', resource: 'repo:a' } })
+    const valid = (c: boolean) => ({ lease: c ? child : root, parent: c ? root : null, parent_hash: c ? 'ph' : null, admission: r() < 0.5, revoked_chain: false, max_depth: 2, now: 1000, request: { action: 'read', resource: 'repo:a' } })
     const leaseMutations: Record<string, unknown[]> = {
       actions: [['read', 'delete'], [], ['*'], 'read', ['write']],
       resources: [['repo:c'], [''], null, ['repo:a', 'repo:b']],
       expires_at: [6000, 1000, '4000', 4500],
       max_uses: [11, 0, 1],
       uses: [1, 5, 10, -1, '0'],
+      reserved: [1, 4, 6, 10, -1, '0', undefined],
       delegation_depth: [0, 2, 3, -1],
       parent_lease_hash: ['other', null],
     }
     const inputMutations: Record<string, unknown[]> = {
       lease: [null, 'x'],
-      parent: [null, { ...root, actions: [] }, 'p'],
+      parent: [null, { ...root, actions: [] }, 'p', { ...root, uses: 6 }, { ...root, reserved: 6 }, { ...root, uses: 3, reserved: 2 }, { ...root, reserved: undefined }],
+      admission: [true, false, 'yes', undefined],
       parent_hash: ['other', null],
       revoked_chain: [true, 'no', undefined],
       max_depth: [0, 1, '2', undefined],
@@ -144,7 +146,7 @@ describe('non-escalating capability leases', () => {
       request: [{ action: 'write', resource: 'repo:a' }, { action: 'read', resource: 'repo:b' }, null, 'read'],
     }
     const seen = new Set<string>()
-    for (let n = 0; n < 600; n++) {
+    for (let n = 0; n < 1500; n++) {
       const input: Record<string, unknown> = valid(r() < 0.6)
       for (let k = 0, muts = 1 + Math.floor(r() * 2); k < muts; k++) {
         if (r() < 0.5) {
@@ -159,6 +161,37 @@ describe('non-escalating capability leases', () => {
       expect(await wasm(LEASE_DECISION_ENTRYPOINT, input), JSON.stringify(input)).toEqual(ts)
       seen.add(ts.reason_code)
     }
-    expect(seen.size).toBe(14)
+    expect(seen.size).toBe(15)
+  })
+
+  it('budgets are shared down the tree: a subtree never uses more than its root (WIRE v2.7)', async () => {
+    const m = new CapabilityLeaseManager({ maxDepth: 2, nowSec: () => 1000 })
+    const refused = async (p: Promise<unknown>) => ((await p.then(() => null, (e: LeaseError) => e)) as LeaseError | null)?.code
+    const lease = (id: string, max_uses: number) => ({ lease_id: id, holder: `agent:${id}`, actions: ['read'], resources: ['repo:a'], expires_at: 5000, max_uses })
+    const req = { action: 'read', resource: 'repo:a' }
+    const root = await m.issue(lease('R', 3))
+    const a = await m.delegate(root.hash, lease('A', 2))
+    expect(m.remaining(root.hash)).toBe(1)
+    // A second child with 2 uses no longer fits; one with 1 does, and then the root is spent.
+    expect(await refused(m.delegate(root.hash, lease('B', 2)))).toBe('lease_budget_exceeded')
+    const b = await m.delegate(root.hash, lease('B', 1))
+    expect(m.remaining(root.hash)).toBe(0)
+    expect(m.use(root.hash, req).reason_code).toBe('lease_exhausted')
+    expect(await refused(m.delegate(root.hash, lease('C', 1)))).toBe('lease_budget_exceeded')
+    // The children still have their own reserved uses, and no more.
+    expect([m.use(a.hash, req), m.use(a.hash, req), m.use(a.hash, req)].map((d) => d.reason_code)).toEqual(['lease_ok', 'lease_ok', 'lease_exhausted'])
+    expect([m.use(b.hash, req), m.use(b.hash, req)].map((d) => d.reason_code)).toEqual(['lease_ok', 'lease_exhausted'])
+    // Grandchildren draw on their parent's reservation, not the root's.
+    const fresh = new CapabilityLeaseManager({ maxDepth: 2, nowSec: () => 1000 })
+    const r2 = await fresh.issue(lease('R2', 4))
+    const c = await fresh.delegate(r2.hash, lease('C2', 3))
+    expect(fresh.use(c.hash, req).allow).toBe(true)
+    expect(await refused(fresh.delegate(c.hash, lease('G', 3)))).toBe('lease_budget_exceeded')
+    const g = await fresh.delegate(c.hash, lease('G', 2))
+    expect(fresh.remaining(c.hash)).toBe(0)
+    // Re-admitting an identical lease returns it and reserves nothing more.
+    expect((await fresh.delegate(c.hash, lease('G', 2))).hash).toBe(g.hash)
+    expect(fresh.remaining(c.hash)).toBe(0)
+    expect(fresh.remaining(r2.hash)).toBe(1)
   })
 })

@@ -55,15 +55,15 @@ export function BusinessExperience({
   const count = (st: DecisionStatus) => done.filter((r) => r.phase === 'done' && r.decision.status === st).length
 
   return (
-    <div className="overflow-hidden rounded-[28px] bg-[#f3f5f9] text-slate-900 shadow-[0_40px_120px_-40px_rgba(56,189,248,0.35)] ring-1 ring-white/10">
+    <div className="overflow-hidden rounded-[28px] bg-[#f1f1e8] text-slate-900 ring-1 ring-white/10">
       {/* Top bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0b1f3a] px-6 py-3.5 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0d1f1a] px-6 py-3.5 text-white">
         <div className="flex items-center gap-3">
-          <span className="flex size-8 items-center justify-center rounded-md bg-white text-[#0b1f3a]">
+          <span className="flex size-8 items-center justify-center rounded-md bg-white text-[#0d1f1a]">
             <Building size={17} strokeWidth={2.5} />
           </span>
           <div className="leading-tight">
-            <p className="text-[15px] font-semibold tracking-tight">Meridian Works LLC</p>
+            <p className="text-[15px] font-medium tracking-tight">Meridian Works LLC</p>
             <p className="text-[11px] text-sky-200/70">Business operations · AirLock agent controls</p>
           </div>
         </div>
@@ -86,7 +86,7 @@ export function BusinessExperience({
       <div className="grid lg:grid-cols-[220px_1fr_360px]">
         {/* Sidebar */}
         <nav className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white p-3 lg:flex-col lg:border-r lg:border-b-0">
-          <p className="hidden px-3 pt-1 pb-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase lg:block">
+          <p className="hidden px-3 pt-1 pb-2 text-[11px] font-medium text-slate-500 lg:block">
             Agent workflows
           </p>
           {tabs.map((t) => (
@@ -98,7 +98,7 @@ export function BusinessExperience({
                 setSelectedId(t.scenarios[0].id)
               }}
               className={`shrink-0 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors ${
-                t.id === tab.id ? 'bg-[#e8f0fb] text-[#0b3a75]' : 'text-slate-600 hover:bg-slate-50'
+                t.id === tab.id ? 'bg-[#d0f7e5] text-[#1c3a34]' : 'text-slate-600 hover:bg-slate-50'
               }`}
             >
               {t.label}
@@ -110,19 +110,19 @@ export function BusinessExperience({
         <div className="flex flex-col bg-white lg:border-r lg:border-slate-200">
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
             <div>
-              <p className="text-[15px] font-semibold">Agent approvals</p>
+              <p className="text-[15px] font-medium">Agent approvals</p>
               <p className="text-[12px] text-slate-500">Every tool call your agents attempt, checked before it executes.</p>
             </div>
             <button
               type="button"
               disabled={!api.ready}
               onClick={() => api.runMany(tab.scenarios)}
-              className="flex shrink-0 items-center gap-1.5 rounded-md bg-[#0b3a75] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-40"
+              className="flex shrink-0 items-center gap-1.5 rounded-md bg-[#1c3a34] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-40"
             >
               <PlayCircle size={14} /> Re-check all
             </button>
           </div>
-          <div className="hidden grid-cols-[1fr_110px_120px] gap-3 border-b border-slate-100 px-5 py-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase md:grid">
+          <div className="hidden grid-cols-[1fr_110px_120px] gap-3 border-b border-slate-100 px-5 py-2 text-[11px] font-medium text-slate-500 md:grid">
             <span>Request</span>
             <span className="text-right">Amount</span>
             <span className="text-right">Status</span>
@@ -139,24 +139,24 @@ export function BusinessExperience({
                     type="button"
                     onClick={() => setSelectedId(spec.id)}
                     className={`grid w-full grid-cols-[1fr_auto] items-center gap-3 border-b border-slate-100 px-5 py-3.5 text-left transition-colors md:grid-cols-[1fr_110px_120px] ${
-                      active ? 'bg-[#f5f9ff]' : 'hover:bg-slate-50'
+                      active ? 'bg-[#f1f1e8]' : 'hover:bg-slate-50'
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-3">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[#0b3a75]">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[#1c3a34]">
                         {Icon && <Icon size={16} />}
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate text-[13.5px] font-semibold">{spec.title}</span>
+                        <span className="block truncate text-[13.5px] font-medium">{spec.title}</span>
                         <span className="block truncate text-[12px] text-slate-500">{deriveAgentLabel(spec.input.action)}</span>
                       </span>
                     </span>
-                    <span className="hidden text-right text-[13px] font-semibold tabular-nums md:block">
+                    <span className="hidden text-right text-[13px] font-medium tabular-nums md:block">
                       {spec.input.amount !== undefined ? `$${spec.input.amount.toLocaleString()}.00` : '—'}
                     </span>
                     <span className="flex justify-end">
                       {st ? (
-                        <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${st.cls}`}>
+                        <span className={`flex items-center gap-1 rounded-[10px] px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${st.cls}`}>
                           <st.icon size={11} /> {st.label}
                         </span>
                       ) : (
@@ -168,7 +168,7 @@ export function BusinessExperience({
               )
             })}
           </ul>
-          <p className="mt-auto flex items-center gap-1.5 px-5 py-3 text-[11px] text-slate-400">
+          <p className="mt-auto flex items-center gap-1.5 px-5 py-3 text-[11px] text-slate-500">
             <ShieldCheck size={12} /> Decisions are evaluated on this device by policy.wasm. No server sees them.
           </p>
         </div>
@@ -186,8 +186,8 @@ function Kpi({ label, value, sub, tone = 'text-slate-900' }: { label: string; va
   return (
     <div className="bg-white px-5 py-4">
       <p className="text-[11px] font-medium text-slate-500">{label}</p>
-      <p className={`mt-1 text-[26px] leading-none font-semibold tabular-nums ${tone}`}>{value}</p>
-      <p className="mt-1 text-[11px] text-slate-400">{sub}</p>
+      <p className={`mt-1 text-[26px] leading-none font-medium tabular-nums ${tone}`}>{value}</p>
+      <p className="mt-1 text-[11px] text-slate-500">{sub}</p>
     </div>
   )
 }
@@ -197,10 +197,10 @@ function DetailPane({ spec, api, onProof }: { spec: ScenarioSpec; api: ScenarioR
   const pk = api.passkeyRuns[spec.id]
 
   return (
-    <aside className="flex flex-col gap-4 bg-[#f8fafc] p-5">
+    <aside className="flex flex-col gap-4 bg-[#fbfbf6] p-5">
       <div>
-        <p className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">Request details</p>
-        <p className="mt-1 text-[17px] font-semibold">{spec.title}</p>
+        <p className="text-[11px] font-medium text-slate-500 ">Request details</p>
+        <p className="mt-1 text-[17px] font-medium">{spec.title}</p>
         <p className="mt-1 text-[12.5px] text-slate-500">{spec.description}</p>
       </div>
 
@@ -222,7 +222,7 @@ function DetailPane({ spec, api, onProof }: { spec: ScenarioSpec; api: ScenarioR
                 : 'bg-amber-50 ring-amber-200'
           }`}
         >
-          <p className="flex items-center gap-1.5 text-[13px] font-semibold">
+          <p className="flex items-center gap-1.5 text-[13px] font-medium">
             {(() => {
               const S = STATUS[run.decision.status]
               return (
@@ -239,7 +239,7 @@ function DetailPane({ spec, api, onProof }: { spec: ScenarioSpec; api: ScenarioR
               type="button"
               onClick={() => void api.signPasskey(spec)}
               disabled={pk?.phase === 'signing' || (pk?.phase === 'done' && pk.verified)}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-md bg-[#0b3a75] py-2.5 text-[13px] font-semibold text-white disabled:opacity-60"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-md bg-[#1c3a34] py-2.5 text-[13px] font-medium text-white disabled:opacity-60"
             >
               {pk?.phase === 'signing' ? (
                 <Loader2 size={15} className="animate-spin" />
@@ -263,21 +263,21 @@ function DetailPane({ spec, api, onProof }: { spec: ScenarioSpec; api: ScenarioR
         <button
           type="button"
           onClick={onProof}
-          className="flex items-center justify-between rounded-xl bg-white px-4 py-3 text-left ring-1 ring-slate-200 transition-colors hover:ring-[#0b3a75]/40"
+          className="flex items-center justify-between rounded-xl bg-white px-4 py-3 text-left ring-1 ring-slate-200 transition-colors hover:ring-[#1c3a34]/40"
         >
           <span>
-            <span className="block text-[13px] font-semibold">Audit record</span>
+            <span className="block text-[13px] font-medium">Audit record</span>
             <span className="block font-mono text-[11px] text-slate-500">
               ECDSA P-256 · {run.latencyUs}µs{run.ledgerSeq ? ` · ledger #${run.ledgerSeq}` : ''}
             </span>
           </span>
-          <span className="flex items-center gap-1 text-[12px] font-semibold text-[#0b3a75]">
+          <span className="flex items-center gap-1 text-[12px] font-medium text-[#1c3a34]">
             View <ArrowUpRight size={13} />
           </span>
         </button>
       )}
 
-      <p className="mt-auto flex items-center gap-1 text-[11px] text-slate-400">
+      <p className="mt-auto flex items-center gap-1 text-[11px] text-slate-500">
         <ChevronRight size={11} /> Limits are enforced before the tool runs, not reconciled after.
       </p>
     </aside>

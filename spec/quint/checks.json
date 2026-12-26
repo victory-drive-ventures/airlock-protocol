@@ -1,0 +1,62 @@
+{
+  "samples": 10000,
+  "steps": 25,
+  "seed": 1,
+  "specs": [
+    {
+      "file": "spec/quint/capability_leases.qnt",
+      "checks": [
+        {
+          "invariant": "safety",
+          "expect": "hold",
+          "note": "I1-I8 together"
+        },
+        {
+          "invariant": "subtreeUseBudget",
+          "expect": "hold",
+          "note": "P1, holds since v2.7 reservations"
+        },
+        {
+          "invariant": "noUseUnderExhaustedAncestor",
+          "expect": "hold",
+          "note": "P2, holds since v2.7"
+        },
+        {
+          "invariant": "noDelegationFromExhausted",
+          "expect": "hold",
+          "note": "P3, holds since v2.7"
+        },
+        {
+          "invariant": "witnessNoGrandchildUse",
+          "expect": "violate",
+          "note": "witness: depth-2 use reachable"
+        },
+        {
+          "invariant": "witnessNoCascade",
+          "expect": "violate",
+          "note": "witness: 3-lease cascade reachable"
+        },
+        {
+          "invariant": "witnessNoExpiryDeny",
+          "expect": "violate",
+          "note": "witness: expiry deny reachable"
+        },
+        {
+          "invariant": "witnessNoEscalationDeny",
+          "expect": "violate",
+          "note": "witness: escalation deny reachable"
+        },
+        {
+          "invariant": "witnessNoBudgetDeny",
+          "expect": "violate",
+          "note": "witness: budget refusal reachable"
+        },
+        {
+          "invariant": "witnessNoFullBudget",
+          "expect": "violate",
+          "note": "witness: a subtree spends exactly its root's budget"
+        }
+      ]
+    }
+  ]
+}

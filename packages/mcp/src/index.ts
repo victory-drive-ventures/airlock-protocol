@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+// @victorydriveventures/airlock-mcp: the MCP server, plus the same `gate` / `receipt` commands as @victorydriveventures/airlock-cli (shared code),
+// so one entrypoint can serve both a plugin's MCP wiring and its hooks.
+import { existsSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { checkFailClosedEnv, envPath } from '../../cli/src/gate'
+import { err, option, rejectUnknown } from '../../cli/src/io'
+import { dispatch, usage, USAGE } from '../../cli/src/main'
+import { startHttp } from './http'
+import { AirlockServer, rpcError } from './server'
+
+const MCP_USAGE = `${USAGE}  airlock-mcp connect <agent> [--project <folder>]   (one-command setup)
+  airlock-mcp --stdio [--map tools.json] [--policy policy.wasm]
+  airlock-mcp --http <port> (needs AIRLOCK_HTTP_TOKEN, 32 characters or more; binds 127.0.0.1)
+`
+
+async function serve(args: readonly string[]): Promise<number> {
+  try {
+    rejectUnknown(args, ['--http', '--map', '--policy'], ['--stdio'])
+    checkFailClosedEnv()
+    const http = option(args, '--http')
+    if ((http !== undefined) === args.includes('--stdio')) return usage(MCP_USAGE)
+    const server = await AirlockServer.create({ policyPath: option(args, '--policy') ?? envPath('AIRLOCK_POLICY_WASM'), mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP') })
+    if (http !== undefined) {
+      const port = Number(http)
+      const token = process.env.AIRLOCK_HTTP_TOKEN ?? ''
+      if (!Number.isInteger(port) || port < 0 || port > 65535 || token.length < 32) return usage(MCP_USAGE)
+      const address = (await startHttp(server, port, token)).address()
+      err(`airlock-mcp: listening on http://127.0.0.1:${typeof address === 'object' && address ? address.port : port}/mcp\n`)
+      return 0
+    }
+    for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+      if (!line.trim()) continue
+      let message: unknown
+      try {
+        message = JSON.parse(line)
+      } catch {
+        process.stdout.write(JSON.stringify(rpcError(null, -32700, 'Parse error')) + '\n')
+        continue
+      }
+      const reply = await server.handle(message)
+      if (reply) process.stdout.write(JSON.stringify(reply) + '\n')
+    }
+    return 0
+  } catch (e) {
+    err(`airlock-mcp: ${(e as Error).message}\n`)
+    return 2
+  }
+}
+
+const args = process.argv.slice(2)
+// Setup is its own file, next to this one in the npm package. The copies inside plugins do not have it.
+// Look for it only when asked: a hook must not depend on this, whatever path its client starts it from.
+const setup = args[0] === 'connect' ? new URL('./connect.mjs', import.meta.url) : undefined
+if (setup && existsSync(setup)) await import(setup.href)
+else process.exitCode = args[0]?.startsWith('--') && args[0] !== '--help' ? await serve(args) : ((await dispatch(args)) ?? usage(MCP_USAGE))

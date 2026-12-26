@@ -1,7 +1,7 @@
 {
   "name": "airlock-protocol",
   "private": true,
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "A capability policy written in Rego, compiled to WebAssembly, and evaluated entirely in the browser -- every decision sealed into an independently verifiable, ECDSA-signed Contestability Receipt.",
   "license": "Apache-2.0",
   "author": "Victory Drive Ventures LLC",
@@ -29,11 +29,16 @@
     "test": "vitest run",
     "test:rego": "opa test policies -v",
     "test:e2e": "playwright test",
-    "test:semgrep": "semgrep scan --error --metrics=off --config node_modules/@airlock/tarmac/semgrep/primitives.yml",
-    "verify": "npm run test:semgrep && npm run test:rego && tsc -b && npm test && npm run test:e2e",
+    "test:semgrep": "semgrep scan --error --metrics=off --config .semgrep/airlock.yml --config node_modules/@airlock/tarmac/semgrep/primitives.yml",
+    "verify": "npm run test:semgrep && npm run test:rego && npm run test:quint && tsc -b && npm test && npm run test:e2e",
+    "build:packages": "node scripts/build-package.mjs cli && node scripts/build-package.mjs mcp",
+    "build:plugins": "npm run build:packages && node scripts/build-plugins.mjs",
+    "build:share": "npm run build:packages && node scripts/build-plugins.mjs --share",
+    "test:runtimes": "node scripts/test-runtimes.mjs",
     "build:policy": "node scripts/build-policy.mjs",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:quint": "node scripts/quint-check.mjs"
   },
   "dependencies": {
     "@airlock/tarmac": "file:../tarmac-core",
@@ -43,6 +48,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@informalsystems/quint": "^0.35.0",
     "@noble/post-quantum": "0.8.0",
     "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.3.5",

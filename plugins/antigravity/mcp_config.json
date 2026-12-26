@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "airlock": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/airlock.mjs",
+        "--stdio"
+      ],
+      "env": {
+        "AIRLOCK_FAIL_CLOSED": "true"
+      },
+      "eager": true
+    }
+  }
+}

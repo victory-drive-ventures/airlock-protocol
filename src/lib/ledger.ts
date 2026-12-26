@@ -101,14 +101,14 @@ export async function getLedgerHead(): Promise<{ head: string; seq: number }> {
 let appendQueue: Promise<unknown> = Promise.resolve()
 
 /** Appends one decision receipt to the hash-chained OPFS ledger. Never mutates or removes prior lines -- only ever extends the file. Safe to call concurrently. */
-export function appendToLedger(receipt: ContestabilityReceipt): Promise<{ head: string; seq: number }> {
-  const next = appendQueue.then(() => appendNow(receipt))
+export function appendToLedger(receipt: ContestabilityReceipt, actor = 'airlock-browser-session'): Promise<{ head: string; seq: number }> {
+  const next = appendQueue.then(() => appendNow(receipt, actor))
   // Keep the queue alive past a failed append; the caller still sees the rejection.
   appendQueue = next.catch(() => undefined)
   return next
 }
 
-async function appendNow(receipt: ContestabilityReceipt): Promise<{ head: string; seq: number }> {
+async function appendNow(receipt: ContestabilityReceipt, actor: string): Promise<{ head: string; seq: number }> {
   const lines = await readLedgerLines()
   const prevHash = lastEntryHash(lines)
   const seq = lines.length + 1
@@ -133,7 +133,7 @@ async function appendNow(receipt: ContestabilityReceipt): Promise<{ head: string
       version: '1.6.0',
       product: { name: 'Airlock Protocol', vendor_name: 'Airlock Protocol (self-hosted demo)' },
     },
-    actor: { user: { name: 'airlock-browser-session' } },
+    actor: { user: { name: actor } },
     unmapped: { seq, prev_hash: prevHash, entry_hash: entryHash, receipt },
   }
 

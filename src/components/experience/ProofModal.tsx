@@ -40,15 +40,15 @@ export function ProofModal({
       aria-label={`Proof for ${spec.title}`}
     >
       <div
-        className="animate-airlock-in flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-white/10 bg-[#0a0c12] text-zinc-100 shadow-2xl shadow-black sm:rounded-3xl"
+        className="animate-airlock-in flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-white/10 bg-[#0b1512] text-zinc-100 shadow-2xl shadow-black sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 border-b border-white/5 px-5 py-4">
           <div>
-            <p className="font-mono text-[10px] tracking-[0.2em] text-teal-300/80 uppercase">
+            <p className="text-[15px] font-medium text-teal-300 ">
               Contestability receipt
             </p>
-            <h3 className="font-display text-lg font-semibold">{spec.title}</h3>
+            <h3 className="font-display text-lg font-medium">{spec.title}</h3>
           </div>
           <button
             type="button"
@@ -78,7 +78,7 @@ export function ProofModal({
                   {run.decision.output_taint_lineage.map((tag) => (
                     <span
                       key={tag}
-                      className={`rounded-full border px-2 py-0.5 font-mono ${TAINT_TAG_STYLES[tag] ?? 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}
+                      className={`rounded-[10px] border px-2 py-0.5 font-mono ${TAINT_TAG_STYLES[tag] ?? 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}
                     >
                       {tag}
                     </span>

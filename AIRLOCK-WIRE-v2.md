@@ -405,10 +405,17 @@ is fixed:
 - an unknown status is malformed (`cascade_malformed`);
 - the first `DENY`, org first, wins with that layer's `reason_code`: a lower layer can only
   tighten, never widen;
+- at least one layer must say `ALLOW`, or the call is denied (`cascade_no_allow`, v2.7; before it,
+  a grant alone allowed a call every layer abstained on). A `CHALLENGE` adds a step-up to an
+  `ALLOW` and never grants on its own, so turning an `ABSTAIN` into a `CHALLENGE` cannot widen;
 - the call then needs a `PrincipalGrantEnvelope` that is present, verified as signed by its
   named grantor, unrevoked, inside its window and issued to this principal for this resource;
 - grant modes are ordered `view` < `interact`; a mutating call (the default) needs `interact`;
 - any `CHALLENGE` layer then requires a step-up; otherwise allow.
+
+The grant facts also carry the verified grant's `grantee` and `grantor` (null unless its signature
+verified). `cascade_decision` ignores them; a policy that composes the cascade with other decisions
+uses them to bind those decisions to the same principals (v2.7).
 
 A `PrincipalGrant` (predicate `https://airlock.dev/attestation/principal-grant/v1`) names
 grantor, grantee, one resource URI (no wildcards), mode, the grantor's cascade path, a window
@@ -507,7 +514,7 @@ One entrypoint, `airlock/osi/decision` (`policies/primitives/osi_layer_controls.
 `src/wire/osi.ts` builds the three inputs and exports `osiLayerOf(reason_code)`, a telemetry tag that
 agrees with the layer the policy reports (checked against the compiled Wasm in `src/wire/osi.test.ts`).
 
-## 12. Identity proofing and capability leases (v2.6)
+## 12. Identity proofing and capability leases (v2.6; shared budgets v2.7)
 
 ### 12.1 IdentityProofClaim
 
@@ -537,3 +544,24 @@ depth over `max_depth` or not parent + 1, a root with depth, then any escalation
 (`child.actions` not a subset of the parent's, likewise `resources`, a later `expires_at`, more
 `max_uses`), expiry, exhaustion, and an action or resource outside the lease. Revocation of a
 lease revokes every descendant (`CapabilityLeaseManager.revoke`).
+
+### 12.3 Shared use budgets (v2.7)
+
+A lease's `max_uses` caps its whole subtree, not only the lease itself. The host carries two
+counters with each lease: `uses` and `reserved`, the sum of the `max_uses` of every child
+delegated from it. Both are required; a lease without them is `lease_malformed`. The input also
+carries `admission`, a required boolean that is `true` when a lease is being issued or delegated
+and `false` when it is used.
+
+- On admission of a child, after the escalation checks, the child must fit in what its parent has
+  left: `child.max_uses <= parent.max_uses - parent.uses - parent.reserved`, otherwise
+  `lease_budget_exceeded`.
+- A lease is exhausted (`lease_exhausted`) once `uses + reserved >= max_uses`, so a parent cannot
+  spend what its children reserved.
+- Reservations are not refunded when a child is revoked or runs out.
+
+By induction down the tree, the uses of a lease and all its descendants never exceed its
+`max_uses`. In v2.6 each lease counted only its own uses, so a holder could delegate any number of
+children and the root's `max_uses` capped nothing. `CapabilityLeaseManager` keeps `reserved` and
+treats a content-identical lease as the same lease: admitting it again returns it and reserves
+nothing more. The Quint model `spec/quint/capability_leases.qnt` checks the subtree bound.

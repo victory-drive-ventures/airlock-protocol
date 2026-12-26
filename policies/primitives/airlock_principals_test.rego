@@ -48,6 +48,32 @@ test_cascade_grant_checked_before_challenge if {
 	cascade(object.union(allow_all, {"team": {"status": "CHALLENGE"}}), object.union(ok_grant, {"verified": false}), true).reason_code == "grant_unverified"
 }
 
+# v2.7: a grant alone cannot carry a call that no layer allowed.
+test_cascade_all_abstain_denies if {
+	abstain := {"org": {"status": "ABSTAIN"}, "dept": {"status": "ABSTAIN"}, "team": {"status": "ABSTAIN"}}
+	d := cascade(abstain, ok_grant, false)
+	d.status == "DENY"
+	d.reason_code == "cascade_no_allow"
+}
+
+test_cascade_one_allowing_layer_is_enough if {
+	cascade({"org": {"status": "ABSTAIN"}, "dept": {"status": "ABSTAIN"}, "team": {"status": "ALLOW"}}, ok_grant, true).reason_code == "cascade_allow"
+}
+
+# A CHALLENGE only adds a step-up to an ALLOW: on its own it grants nothing, so turning an
+# ABSTAIN into a CHALLENGE can never turn a refusal into a step-up (found by the Quint model).
+test_cascade_challenge_alone_does_not_allow if {
+	d := cascade({"org": {"status": "CHALLENGE"}, "dept": {"status": "ABSTAIN"}, "team": {"status": "ABSTAIN"}}, ok_grant, true)
+	d.status == "DENY"
+	d.reason_code == "cascade_no_allow"
+	cascade({"org": {"status": "ALLOW"}, "dept": {"status": "ABSTAIN"}, "team": {"status": "CHALLENGE"}}, ok_grant, true).status == "CHALLENGE_REQUIRED"
+}
+
+test_cascade_no_allow_reported_before_grant if {
+	abstain := {"org": {"status": "ABSTAIN"}, "dept": {"status": "ABSTAIN"}, "team": {"status": "ABSTAIN"}}
+	cascade(abstain, {}, true).reason_code == "cascade_no_allow"
+}
+
 test_grant_missing if cascade(allow_all, {}, true).reason_code == "grant_missing"
 
 test_grant_unverified if cascade(allow_all, object.union(ok_grant, {"verified": "true"}), true).reason_code == "grant_unverified"

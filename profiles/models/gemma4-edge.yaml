@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Optional: a local model for the agent that AirLock guards, on a 16 GB laptop.
+#
+# AirLock never reads this file and never calls a model. Decisions come from the compiled Rego policy
+# alone, and are the same with this profile, with another model or with none. No weights ship here.
+profile: gemma4-edge
+opt_in: true
+default_tier: edge
+
+model:
+  family: gemma-4
+  license: Apache-2.0 # confirm on the model card before you deploy
+  variants:
+    - id: gemma4-e4b
+      ollama: gemma4:e4b
+      use: default on 16 GB laptops
+    - id: gemma4-12b-q4
+      ollama: gemma4:12b-it-q4_K_M
+      use: stronger, about 8 GB of weights; close other large applications first
+  sha256: null # pin the digest of the file you downloaded
+
+hardware:
+  min_ram_gb: 16
+  gpu: optional
+
+runtime:
+  bind: 127.0.0.1 # never 0.0.0.0
+  ollama:
+    pull: ollama pull gemma4:e4b
+    endpoint: http://127.0.0.1:11434/v1
+  llama_cpp:
+    start: llama-server --host 127.0.0.1 --port 8080 --ctx-size 16384 --model <path-to-your.gguf>
+    endpoint: http://127.0.0.1:8080/v1
+
+airlock:
+  required_model_calls: 0
+  bundled_weights: false

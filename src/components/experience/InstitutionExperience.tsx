@@ -168,7 +168,7 @@ export function InstitutionExperience({
   const roleMeta = ROLES.find((r) => r.id === role)!
 
   return (
-    <div className="overflow-hidden rounded-2xl bg-slate-50 font-sans text-[13px] text-slate-700 shadow-[0_40px_120px_-40px_rgba(15,23,42,0.6)] ring-1 ring-slate-900/10">
+    <div className="overflow-hidden rounded-2xl bg-slate-50 font-sans text-[13px] text-slate-700 ring-1 ring-slate-900/10">
       {/* Top bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
         <div className="flex items-center gap-3">
@@ -176,7 +176,7 @@ export function InstitutionExperience({
             <Lock size={15} />
           </div>
           <div className="leading-tight">
-            <p className="text-[14px] font-semibold text-slate-900">AirLock Admin</p>
+            <p className="text-[14px] font-medium text-slate-900">AirLock Admin</p>
             <p className="text-[11.5px] text-slate-500">Your organization · self-hosted · production policy</p>
           </div>
         </div>
@@ -190,7 +190,7 @@ export function InstitutionExperience({
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as Role)}
-              className="rounded border-0 bg-slate-100 py-0.5 pr-6 pl-2 text-[12px] font-medium text-slate-900 focus:ring-2 focus:ring-blue-600"
+              className="rounded border-0 bg-slate-100 py-0.5 pr-6 pl-2 text-[12px] font-medium text-slate-900 focus:ring-2 focus:ring-teal-700"
             >
               {ROLES.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -211,14 +211,14 @@ export function InstitutionExperience({
               type="button"
               onClick={() => setSection(id)}
               className={`flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-left text-[13px] font-medium transition-colors ${
-                section === id ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                section === id ? 'bg-teal-50 text-teal-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <Icon size={15} /> {label}
             </button>
           ))}
           <div className="mt-auto hidden rounded-lg bg-slate-50 p-3 text-[11.5px] leading-relaxed text-slate-500 ring-1 ring-slate-200 md:block">
-            <p className="mb-1 font-semibold text-slate-700">{roleMeta.label}</p>
+            <p className="mb-1 font-medium text-slate-700">{roleMeta.label}</p>
             {roleMeta.can.map((c) => (
               <p key={c}>· {c}</p>
             ))}
@@ -248,7 +248,7 @@ function PageHead({ title, sub, action }: { title: string; sub: string; action?:
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h3 className="text-[18px] font-semibold tracking-tight text-slate-900">{title}</h3>
+        <h3 className="text-[18px] font-medium tracking-tight text-slate-900">{title}</h3>
         <p className="mt-0.5 max-w-2xl text-[13px] text-slate-500">{sub}</p>
       </div>
       {action}
@@ -284,7 +284,7 @@ function Btn({
       onClick={onClick}
       disabled={disabled}
       className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        primary ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-white text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50'
+        primary ? 'bg-teal-700 text-white hover:bg-teal-700' : 'bg-white text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50'
       }`}
     >
       {children}
@@ -354,7 +354,7 @@ function Overview({
         {kpis.map((k) => (
           <Card key={k.label} className="p-4">
             <p className="text-[12px] font-medium text-slate-500">{k.label}</p>
-            <p className={`mt-1 text-[26px] font-semibold tracking-tight tabular-nums ${k.tone}`}>{k.value}</p>
+            <p className={`mt-1 text-[26px] font-medium tracking-tight tabular-nums ${k.tone}`}>{k.value}</p>
             <p className="text-[12px] text-slate-500">{k.sub}</p>
           </Card>
         ))}
@@ -363,7 +363,7 @@ function Overview({
       <div className="mt-4 grid gap-4 xl:grid-cols-[1.25fr_1fr]">
         <Card>
           <div className="border-b border-slate-200 px-4 py-3">
-            <p className="font-semibold text-slate-900">Rollout checklist</p>
+            <p className="font-medium text-slate-900">Rollout checklist</p>
           </div>
           <ol>
             {steps.map((s, i) => (
@@ -372,13 +372,13 @@ function Overview({
                   {s.done ? (
                     <CheckCircle2 size={18} className="shrink-0 text-emerald-600" />
                   ) : (
-                    <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full ring-1 ring-slate-300 text-[10px] font-semibold text-slate-500">{i + 1}</span>
+                    <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full ring-1 ring-slate-300 text-[11px] font-medium text-slate-500">{i + 1}</span>
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium text-slate-900">{s.title}</span>
                     <span className="block truncate text-[12px] text-slate-500">{s.body}</span>
                   </span>
-                  <ChevronRight size={16} className="text-slate-400" />
+                  <ChevronRight size={16} className="text-slate-500" />
                 </button>
               </li>
             ))}
@@ -387,7 +387,7 @@ function Overview({
 
         <Card className="flex flex-col">
           <div className="border-b border-slate-200 px-4 py-3">
-            <p className="font-semibold text-slate-900">Trust anchors</p>
+            <p className="font-medium text-slate-900">Trust anchors</p>
           </div>
           <dl className="grid flex-1 grid-cols-[120px_1fr] gap-x-3 gap-y-2.5 p-4 text-[12.5px]">
             <dt className="text-slate-500">Policy</dt>
@@ -528,12 +528,12 @@ function RegistryRow({
       <tr className={`border-b border-slate-100 ${isOpen ? 'bg-slate-50' : 'hover:bg-slate-50/60'}`}>
         <td className="px-4 py-3">
           <button type="button" onClick={toggle} className="flex items-center gap-3 text-left">
-            <ChevronRight size={14} className={`shrink-0 text-slate-400 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
+            <ChevronRight size={14} className={`shrink-0 text-slate-500 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-[15px]">{r.server.glyph}</span>
             <span>
               <span className="flex items-center gap-1.5 font-medium text-slate-900">
                 {r.server.name}
-                {r.source === 'uploaded' && <Chip cls="bg-blue-50 text-blue-700 ring-blue-600/20">Uploaded</Chip>}
+                {r.source === 'uploaded' && <Chip cls="bg-teal-50 text-teal-700 ring-teal-700/20">Uploaded</Chip>}
               </span>
               <span className="block whitespace-nowrap text-[12px] text-slate-500">
                 {r.server.tools.length} tools · {CONTEXTS.find((c) => c.id === r.server.context)?.label}
@@ -667,13 +667,13 @@ function UploadPanel({ existing, onClose, onAdd }: { existing: string[]; onClose
     <Card className="mb-4 p-4">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
-          <p className="font-semibold text-slate-900">Upload an MCP server</p>
+          <p className="font-medium text-slate-900">Upload an MCP server</p>
           <p className="text-[12.5px] text-slate-500">
             Paste or upload an <code className="font-mono">mcpServers</code> config with each server&rsquo;s tools. It is parsed in this browser and never sent anywhere.
             New servers start as <b>Pending review</b>.
           </p>
         </div>
-        <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Close">
+        <button type="button" onClick={onClose} className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-700" aria-label="Close">
           <X size={16} />
         </button>
       </div>
@@ -683,12 +683,12 @@ function UploadPanel({ existing, onClose, onAdd }: { existing: string[]; onClose
           onChange={(e) => setText(e.target.value)}
           spellCheck={false}
           placeholder={'{\n  "mcpServers": {\n    "knowledge": {\n      "command": "node",\n      "args": ["./knowledge-mcp.js"],\n      "tools": [{ "name": "search_docs", "description": "Search the intranet" }]\n    }\n  }\n}'}
-          className="h-44 w-full rounded-lg border-0 bg-slate-50 p-3 font-mono text-[12px] text-slate-800 ring-1 ring-slate-200 focus:ring-2 focus:ring-blue-600"
+          className="h-44 w-full rounded-lg border-0 bg-slate-50 p-3 font-mono text-[12px] text-slate-800 ring-1 ring-slate-200 focus:ring-2 focus:ring-teal-700"
         />
         <div className="flex flex-col gap-2.5">
           <label className="text-[12px] font-medium text-slate-600">
             Used for
-            <select value={context} onChange={(e) => setContext(e.target.value as ContainmentContext)} className="mt-1 w-full rounded-md border-0 bg-white py-1.5 text-[12.5px] ring-1 ring-slate-300 focus:ring-2 focus:ring-blue-600">
+            <select value={context} onChange={(e) => setContext(e.target.value as ContainmentContext)} className="mt-1 w-full rounded-md border-0 bg-white py-1.5 text-[12.5px] ring-1 ring-slate-300 focus:ring-2 focus:ring-teal-700">
               {UPLOAD_CONTEXTS.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.label}
@@ -698,7 +698,7 @@ function UploadPanel({ existing, onClose, onAdd }: { existing: string[]; onClose
           </label>
           <label className="text-[12px] font-medium text-slate-600">
             Owner group
-            <input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Knowledge Platform" className="mt-1 w-full rounded-md border-0 py-1.5 text-[12.5px] ring-1 ring-slate-300 focus:ring-2 focus:ring-blue-600" />
+            <input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Knowledge Platform" className="mt-1 w-full rounded-md border-0 py-1.5 text-[12.5px] ring-1 ring-slate-300 focus:ring-2 focus:ring-teal-700" />
           </label>
           <input
             ref={fileRef}
@@ -779,7 +779,7 @@ function Policies({ tabs, api, evaluate }: { tabs: ScenarioTab[]; api: ScenarioR
               setSelectedId(t.scenarios[0].id)
             }}
             className={`-mb-px shrink-0 border-b-2 px-3 py-2 text-[12.5px] font-medium ${
-              t.id === tab.id ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800'
+              t.id === tab.id ? 'border-teal-700 text-teal-700' : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
             {t.label}
@@ -809,7 +809,7 @@ function Policies({ tabs, api, evaluate }: { tabs: ScenarioTab[]; api: ScenarioR
                     <tr
                       key={spec.id}
                       onClick={() => setSelectedId(spec.id)}
-                      className={`cursor-pointer border-b border-slate-100 last:border-0 ${active ? 'bg-blue-50/60' : 'hover:bg-slate-50'}`}
+                      className={`cursor-pointer border-b border-slate-100 last:border-0 ${active ? 'bg-teal-50/60' : 'hover:bg-slate-50'}`}
                     >
                       <td className="px-4 py-2.5">
                         <span className="font-medium text-slate-900">{spec.title}</span>
@@ -819,7 +819,7 @@ function Policies({ tabs, api, evaluate }: { tabs: ScenarioTab[]; api: ScenarioR
                         {spec.input.taint_lineage.length ? spec.input.taint_lineage.join(', ') : '—'}
                       </td>
                       <td className="px-3 py-2.5">
-                        {d ? <Chip cls={DEC_CHIP[d.decision.status]}>{DEC_LABEL[d.decision.status]}</Chip> : <span className="text-slate-400">…</span>}
+                        {d ? <Chip cls={DEC_CHIP[d.decision.status]}>{DEC_LABEL[d.decision.status]}</Chip> : <span className="text-slate-500">…</span>}
                       </td>
                       <td className="px-3 py-2.5 text-[12px] text-slate-600 capitalize">{d?.decision.blast_radius.toLowerCase()}</td>
                       <td className="px-4 py-2.5 text-right font-mono text-[12px] text-slate-500 tabular-nums">{d?.latencyUs ?? ''}</td>
@@ -862,7 +862,7 @@ function Trace({ spec, api, onProof }: { spec: ScenarioSpec; api: ScenarioRunsAp
       <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 py-3">
         <div>
           <p className="text-[11.5px] font-medium text-slate-500">Decision detail</p>
-          <p className="font-semibold text-slate-900">{spec.title}</p>
+          <p className="font-medium text-slate-900">{spec.title}</p>
         </div>
         {d && <Chip cls={DEC_CHIP[d.decision.status]}>{DEC_LABEL[d.decision.status]}</Chip>}
       </div>
@@ -938,7 +938,7 @@ function Assurance({ scenarios, evaluate, ready }: { scenarios: ScenarioSpec[]; 
     <Card className="overflow-x-auto">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
         <div>
-          <p className="font-semibold text-slate-900">Adversarial assurance</p>
+          <p className="font-medium text-slate-900">Adversarial assurance</p>
           <p className="text-[12px] text-slate-500">Attacker-shaped variants of each control. None may be more permissive than the original.</p>
         </div>
         <Chip cls={escalations ? DEC_CHIP.DENY : DEC_CHIP.ALLOW}>
@@ -965,7 +965,7 @@ function Assurance({ scenarios, evaluate, ready }: { scenarios: ScenarioSpec[]; 
                   ) : c.dec ? (
                     <Chip cls={c.escalation ? 'bg-red-600 text-white ring-red-700' : DEC_CHIP[c.dec.status]}>{DEC_LABEL[c.dec.status]}</Chip>
                   ) : (
-                    <span className="text-slate-400">no result</span>
+                    <span className="text-slate-500">no result</span>
                   )}
                 </td>
               ))}
@@ -1038,7 +1038,7 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
           <Card className="p-4">
             <p className="mb-3 text-[12px] font-medium text-slate-500">2 · Device posture gate</p>
             <label className="flex items-start gap-2.5">
-              <input type="checkbox" checked={requireMdm} onChange={(e) => setRequireMdm(e.target.checked)} className="mt-0.5 rounded text-blue-600 focus:ring-blue-600" />
+              <input type="checkbox" checked={requireMdm} onChange={(e) => setRequireMdm(e.target.checked)} className="mt-0.5 rounded text-teal-700 focus:ring-teal-700" />
               <span>
                 <span className="block font-medium text-slate-900">Require MDM enrollment</span>
                 <span className="block text-[12px] text-slate-500">
@@ -1053,7 +1053,7 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
                 value={edr}
                 onChange={(e) => setEdr(e.target.value.trim())}
                 placeholder={platform === 'windows' ? 'service name' : 'process name'}
-                className={`mt-1.5 w-full rounded-md border-0 py-1.5 font-mono text-[12px] ring-1 focus:ring-2 focus:ring-blue-600 ${edrOk ? 'ring-slate-300' : 'ring-red-500'}`}
+                className={`mt-1.5 w-full rounded-md border-0 py-1.5 font-mono text-[12px] ring-1 focus:ring-2 focus:ring-teal-700 ${edrOk ? 'ring-slate-300' : 'ring-red-500'}`}
               />
             </label>
           </Card>
@@ -1113,16 +1113,16 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
           </pre>
           <div className="grid gap-3 border-t border-slate-200 p-4 text-[12px] text-slate-600 md:grid-cols-3">
             <div>
-              <p className="mb-1 font-semibold text-slate-900">Package</p>
+              <p className="mb-1 font-medium text-slate-900">Package</p>
               The script, <code className="font-mono">policy.wasm</code>, <code className="font-mono">airlock-mcp-proxy.mjs</code> and its{' '}
               <code className="font-mono">node_modules</code> from the repo, as one {platform === 'windows' ? 'Intune Win32 app' : platform === 'macos' ? 'Jamf package + policy' : 'fleet job'}, run as {platform === 'windows' ? 'SYSTEM' : 'root'}.
             </div>
             <div>
-              <p className="mb-1 font-semibold text-slate-900">Tamper resistance</p>
+              <p className="mb-1 font-medium text-slate-900">Tamper resistance</p>
               The installer refuses any policy.wasm whose SHA-256 differs from the pin, and leaves {spec.installDir} and {spec.managedDir} writable only by administrators.
             </div>
             <div>
-              <p className="mb-1 font-semibold text-slate-900">Verify on a device</p>
+              <p className="mb-1 font-medium text-slate-900">Verify on a device</p>
               <code className="font-mono">claude mcp list</code> shows only AirLock-wrapped servers, and <code className="font-mono">claude mcp add</code> is refused.
             </div>
           </div>
@@ -1132,7 +1132,7 @@ function Rollout({ registry, role, policyHash }: { registry: RegistryEntry[]; ro
       <Card className="mt-4 flex flex-wrap items-center gap-4 p-4">
         <Building2 size={20} className="text-slate-500" />
         <div className="min-w-0 flex-1">
-          <p className="font-semibold text-slate-900">Run this console inside your tenant</p>
+          <p className="font-medium text-slate-900">Run this console inside your tenant</p>
           <p className="text-[12.5px] text-slate-500">
             It is a static site with no backend: policy evaluation, signing and the audit chain all run in the browser. Build it and serve <code className="font-mono">dist/</code> behind your SSO access proxy or enterprise browser.
           </p>
@@ -1211,12 +1211,12 @@ function Audit({ api, specs, signingKey }: { api: ScenarioRunsApi; specs: Scenar
                   ) : run.verified === false ? (
                     <span className="flex items-center gap-1 text-red-700"><ShieldAlert size={13} /> invalid</span>
                   ) : (
-                    <span className="text-slate-400">…</span>
+                    <span className="text-slate-500">…</span>
                   )}
                 </td>
                 <td className="px-3 py-2 font-mono text-[11.5px] text-slate-500">{run.hashHex.slice(0, 12)}</td>
                 <td className="px-4 py-2 text-right">
-                  <button type="button" onClick={() => setProofFor(spec)} className="text-[12px] font-medium text-blue-700 hover:underline">
+                  <button type="button" onClick={() => setProofFor(spec)} className="text-[12px] font-medium text-teal-700 hover:underline">
                     View
                   </button>
                 </td>
@@ -1260,7 +1260,7 @@ function Identity({ role }: { role: Role }) {
       <div className="grid gap-4 xl:grid-cols-[1fr_1fr]">
         <Card>
           <div className="border-b border-slate-200 px-4 py-3">
-            <p className="font-semibold text-slate-900">Role mapping</p>
+            <p className="font-medium text-slate-900">Role mapping</p>
           </div>
           <table className="w-full text-left text-[12.5px]">
             <thead className="text-[11.5px] text-slate-500">
@@ -1271,7 +1271,7 @@ function Identity({ role }: { role: Role }) {
             </thead>
             <tbody>
               {ROLES.map((r) => (
-                <tr key={r.id} className={`border-t border-slate-100 ${r.id === role ? 'bg-blue-50/60' : ''}`}>
+                <tr key={r.id} className={`border-t border-slate-100 ${r.id === role ? 'bg-teal-50/60' : ''}`}>
                   <td className="px-4 py-2.5 font-medium text-slate-900">{r.label}</td>
                   <td className="px-4 py-2.5 font-mono text-slate-600">{r.group}</td>
                 </tr>
@@ -1281,14 +1281,14 @@ function Identity({ role }: { role: Role }) {
         </Card>
         <Card>
           <div className="border-b border-slate-200 px-4 py-3">
-            <p className="font-semibold text-slate-900">Permissions</p>
+            <p className="font-medium text-slate-900">Permissions</p>
           </div>
           <table className="w-full text-left text-[12.5px]">
             <thead className="text-[11.5px] text-slate-500">
               <tr>
                 <th className="px-4 py-2 font-medium">Action</th>
                 {ROLES.map((r) => (
-                  <th key={r.id} className={`px-2 py-2 text-center font-medium ${r.id === role ? 'text-blue-700' : ''}`}>{r.label}</th>
+                  <th key={r.id} className={`px-2 py-2 text-center font-medium ${r.id === role ? 'text-teal-700' : ''}`}>{r.label}</th>
                 ))}
               </tr>
             </thead>
@@ -1308,7 +1308,7 @@ function Identity({ role }: { role: Role }) {
         </Card>
       </div>
       <Card className="mt-4 p-4 text-[12.5px] text-slate-600">
-        <p className="mb-1 font-semibold text-slate-900">How enforcement is split</p>
+        <p className="mb-1 font-medium text-slate-900">How enforcement is split</p>
         <ul className="list-disc space-y-1 pl-5">
           <li><b>Who</b> the user is: your IdP and the SSO access proxy in front of this console. The role picker above previews each role; this open-source build does not read IdP claims itself.</li>
           <li><b>Which device</b>: your MDM and EDR. The rollout installer refuses to run on devices that fail the posture gate.</li>

@@ -26,7 +26,7 @@ function Toggle({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-full border px-3 py-1.5 font-mono text-xs transition-colors ${
+      className={`rounded-[10px] border px-3 py-1.5 font-mono text-xs transition-colors ${
         active
           ? 'border-teal-500/50 bg-teal-500/10 text-teal-300'
           : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
@@ -98,14 +98,14 @@ export function PlaygroundPanel({
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <section className="flex flex-col gap-5 rounded-2xl border border-zinc-800 bg-panel p-6">
-        <h2 className="font-mono text-xs tracking-widest text-zinc-500 uppercase">Request</h2>
+        <h2 className="font-mono text-xs text-zinc-500 ">Request</h2>
 
         <div className="flex flex-col gap-3">
           <label className="text-sm font-medium text-zinc-300">Capability action</label>
           <div className="flex max-h-80 flex-col gap-4 overflow-y-auto pr-1">
             {ACTION_GROUPS.map((group) => (
               <div key={group.label} className="flex flex-col gap-2">
-                <span className="font-mono text-[11px] tracking-widest text-zinc-600 uppercase">
+                <span className="font-mono text-[11px] text-zinc-600 ">
                   {group.label}
                 </span>
                 {group.actions.map((spec) => {
@@ -194,7 +194,7 @@ export function PlaygroundPanel({
       </section>
 
       <section className="flex flex-col gap-5 rounded-2xl border border-zinc-800 bg-panel p-6">
-        <h2 className="font-mono text-xs tracking-widest text-zinc-500 uppercase">Decision</h2>
+        <h2 className="font-mono text-xs text-zinc-500 ">Decision</h2>
 
         {status.phase === 'loading' && (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 py-12 text-zinc-500">
@@ -220,7 +220,7 @@ export function PlaygroundPanel({
                 {decision.output_taint_lineage.map((tag) => (
                   <span
                     key={tag}
-                    className={`rounded-full border px-2 py-0.5 font-mono ${TAINT_TAG_STYLES[tag] ?? 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}
+                    className={`rounded-[10px] border px-2 py-0.5 font-mono ${TAINT_TAG_STYLES[tag] ?? 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}
                   >
                     {tag}
                   </span>

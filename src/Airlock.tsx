@@ -22,8 +22,9 @@ import {
   type ScenarioTab,
 } from './lib/airlock'
 import { truncateMiddle } from './lib/airlockUi'
+import { AGENTS } from './lib/agents'
 
-type View = 'experiences' | 'connect' | 'lab' | 'proof'
+type View = 'agents' | 'use-cases' | 'guide' | 'experiences' | 'connect' | 'lab' | 'proof'
 
 // VITE_PUBLIC_DEMO=true (set only by `npm run build:public`, and in
 // netlify.toml for the deployed site) omits every raw, copy-paste-ready
@@ -44,6 +45,9 @@ const LazyDropInArtifactsPanel = IS_PUBLIC_DEMO
 
 // Only the consumer experience renders on first paint; the other workspaces load on demand.
 const ConnectMcpPanel = lazy(() => import('./components/ConnectMcpPanel').then((m) => ({ default: m.ConnectMcpPanel })))
+const AgentsPanel = lazy(() => import('./components/AgentsPanel').then((m) => ({ default: m.AgentsPanel })))
+const UseCasesPanel = lazy(() => import('./components/UseCasesPanel').then((m) => ({ default: m.UseCasesPanel })))
+const GuidePanel = lazy(() => import('./components/GuidePanel').then((m) => ({ default: m.GuidePanel })))
 const BusinessExperience = lazy(() =>
   import('./components/experience/BusinessExperience').then((m) => ({ default: m.BusinessExperience })),
 )
@@ -52,8 +56,11 @@ const InstitutionExperience = lazy(() =>
 )
 
 const VIEWS: { id: View; label: string }[] = [
-  { id: 'experiences', label: 'Experiences' },
-  { id: 'connect', label: 'Connect MCP' },
+  { id: 'agents', label: 'Connect' },
+  { id: 'use-cases', label: 'Use cases' },
+  { id: 'guide', label: 'Guide' },
+  { id: 'experiences', label: 'Demo' },
+  { id: 'connect', label: 'Check MCP tools' },
   { id: 'lab', label: 'Policy Lab' },
   { id: 'proof', label: 'Proof' },
 ]
@@ -76,24 +83,24 @@ const LENSES: { id: Lens; kicker: string; title: string; body: string; card: str
     kicker: 'For you',
     title: 'Consumer',
     body: 'Cash, bills, health, trades, trips and games. Your agent runs errands and AirLock holds the leash.',
-    card: 'bg-gradient-to-br from-[#ff6a3d] via-[#ff3d7f] to-[#7b5cff] text-white',
-    chip: 'bg-white/20 text-white',
+    card: 'bg-mint text-forest',
+    chip: 'bg-forest text-white',
   },
   {
     id: 'smb',
     kicker: 'For your business',
     title: 'Solo LLC & SMB',
     body: 'Payouts, refunds, outreach and books, with banking-grade dual control for every agent action.',
-    card: 'bg-gradient-to-br from-[#0b1f3a] via-[#0e2c56] to-[#13407a] text-white',
-    chip: 'bg-sky-300/15 text-sky-100',
+    card: 'bg-haze text-navy',
+    chip: 'bg-navy text-white',
   },
   {
     id: 'institutional',
     kicker: 'For institutions & architects',
     title: 'Institutions & Architects',
     body: 'An admin console for SSO, managed devices and audit: govern the MCP registry, pin one policy, roll out with Intune or Jamf, stream signed decisions to your SIEM.',
-    card: 'bg-slate-50 text-slate-900 ring-1 ring-slate-200',
-    chip: 'bg-blue-600/10 text-blue-700',
+    card: 'bg-butter text-bark',
+    chip: 'bg-bark text-white',
   },
 ]
 
@@ -107,28 +114,35 @@ export function Airlock() {
   // Deep links: ?view=connect&lens=smb opens straight into a workspace.
   const [view, setView] = useState<View>(() => pick(VIEWS.map((v) => v.id), 'view', 'experiences'))
   const [lens, setLens] = useState<Lens>(() => pick(LENSES.map((l) => l.id), 'lens', 'consumer'))
+  const [agentId, setAgentId] = useState(() => pick(AGENTS.map((a) => a.id), 'tool', AGENTS[0].id))
   const [crossOriginIsolated] = useState(() => window.crossOriginIsolated)
   const workspaceRef = useRef<HTMLDivElement | null>(null)
 
-  function go(next: View) {
+  function go(next: View, tool?: string) {
     setView(next)
-    requestAnimationFrame(() => workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    if (tool) setAgentId(tool)
+    remember({ view: next, tool: next === 'agents' ? (tool ?? agentId) : null })
+    // The demo sits under the home page's introduction; every other view is a page of its own.
+    requestAnimationFrame(() => (next === 'experiences' ? workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : window.scrollTo(0, 0)))
+  }
+
+  function home() {
+    setView('experiences')
+    remember({ view: null, tool: null })
+    requestAnimationFrame(() => window.scrollTo(0, 0))
   }
 
   return (
     <div className="relative min-h-screen overflow-x-clip bg-canvas text-zinc-100">
-      <div className="airlock-aurora pointer-events-none absolute inset-x-0 top-0 h-[1100px]" />
-      <div className="airlock-grid pointer-events-none absolute inset-x-0 top-0 h-[900px]" />
-
       {/* Nav */}
-      <header className="sticky top-0 z-40 border-b border-white/5 bg-[#04050a]/75 backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-white/5 bg-canvas">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-8">
-          <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="flex items-center gap-2.5">
+          <button type="button" aria-label="AirLock, home" onClick={home} className="flex items-center gap-2.5">
             <Logo />
-            <span className="font-display text-[19px] font-semibold tracking-tight text-white">
-              Air<span className="text-teal-300">Lock</span>
+            <span className="font-display text-[19px] font-medium tracking-tight text-white">
+              AirLock
             </span>
-            <span className="hidden rounded-full border border-white/10 px-2 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline">
+            <span className="hidden rounded-[10px] border border-white/10 px-2 py-0.5 font-mono text-[11px] text-zinc-400 sm:inline">
               TLS for MCP
             </span>
           </button>
@@ -139,7 +153,7 @@ export function Airlock() {
                 type="button"
                 onClick={() => go(v.id)}
                 aria-current={view === v.id ? 'page' : undefined}
-                className={`shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+                className={`shrink-0 rounded-[10px] px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
                   view === v.id ? 'bg-white text-zinc-900' : 'text-zinc-400 hover:text-white'
                 }`}
               >
@@ -150,7 +164,7 @@ export function Airlock() {
         </div>
         <div className="border-t border-white/5">
           <div className="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto px-4 py-1.5 scrollbar-none sm:px-8">
-            <span className="shrink-0 font-mono text-[10px] tracking-[0.2em] text-zinc-600 uppercase">Live</span>
+            <span className="shrink-0 font-mono text-[11px] text-zinc-600 ">Live</span>
             <WasmPill status={status} />
             <SigningPill state={signingKey} />
             <LedgerPill head={ledger.head} seq={ledger.seq} supported={ledger.supported} />
@@ -163,24 +177,27 @@ export function Airlock() {
       </header>
 
       <main className="relative mx-auto flex max-w-7xl flex-col gap-20 px-4 pb-24 sm:px-8">
-        <Hero
-          status={status}
-          actionCount={ACTION_COUNT}
-          sealed={ledger.seq}
-          onConnect={() => go('connect')}
-          onExplore={() => go('experiences')}
-        />
+        {view === 'experiences' && (
+          <>
+            <Hero
+              status={status}
+              actionCount={ACTION_COUNT}
+              sealed={ledger.seq}
+              onConnect={(tool) => go('agents', tool)}
+              onExplore={() => go('experiences')}
+            />
+            <Story />
+          </>
+        )}
 
-        <Story />
-
-        <div ref={workspaceRef} className="flex scroll-mt-28 flex-col gap-8">
+        <div ref={workspaceRef} className={`flex scroll-mt-28 flex-col gap-8 ${view === 'experiences' ? '' : 'pt-12 sm:pt-16'}`}>
           <Suspense fallback={<div className="glass h-96 animate-pulse rounded-3xl" />}>
           {view === 'experiences' && (
             <>
               <div className="flex flex-col gap-2">
-                <p className="font-mono text-[11px] tracking-[0.25em] text-teal-300/80 uppercase">Pick your airlock</p>
-                <h2 className="font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                  One engine. Three ways in.
+                <p className="text-[15px] font-medium text-teal-300 ">Pick your airlock</p>
+                <h2 className="font-display text-4xl leading-none font-medium tracking-[-0.035em] text-white sm:text-6xl">
+                  One engine. <em className="signature">Three ways in.</em>
                 </h2>
               </div>
               <div role="radiogroup" aria-label="Audience" className="grid gap-3 md:grid-cols-3">
@@ -194,14 +211,14 @@ export function Airlock() {
                       aria-checked={active}
                       onClick={() => setLens(l.id)}
                       className={`relative flex flex-col gap-2 overflow-hidden rounded-3xl p-5 text-left transition-all ${l.card} ${
-                        active ? 'scale-[1.01] shadow-[0_20px_60px_-20px_rgba(94,234,212,0.45)] ring-2 ring-white/80' : 'opacity-70 hover:opacity-100'
+                        active ? 'outline-2 outline-offset-4 outline-white' : 'hover:brightness-95'
                       }`}
                     >
-                      <span className={`w-fit rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold tracking-wide uppercase ${l.chip}`}>
+                      <span className={`w-fit rounded-[10px] px-2.5 py-0.5 text-[12px] font-medium ${l.chip}`}>
                         {l.kicker}
                       </span>
-                      <span className="text-[20px] font-semibold tracking-tight">{l.title}</span>
-                      <span className="text-[12.5px] leading-snug opacity-80">{l.body}</span>
+                      <span className="text-[28px] leading-tight font-medium tracking-[-0.03em]">{l.title}</span>
+                      <span className="text-[15px] leading-snug">{l.body}</span>
                     </button>
                   )
                 })}
@@ -221,14 +238,28 @@ export function Airlock() {
             </>
           )}
 
+          {view === 'agents' && (
+            <AgentsPanel
+              agentId={agentId}
+              onSelect={(id) => {
+                setAgentId(id)
+                remember({ view: 'agents', tool: id })
+              }}
+            />
+          )}
+
+          {view === 'use-cases' && <UseCasesPanel onGo={(next) => go(next)} />}
+
+          {view === 'guide' && <GuidePanel onConnect={() => go('agents')} />}
+
           {view === 'connect' && <ConnectMcpPanel status={status} evaluate={evaluate} signingKey={signingKey} />}
 
           {view === 'lab' && (
             <div className="flex flex-col gap-6">
               <div className="max-w-3xl">
-                <p className="font-mono text-[11px] tracking-[0.25em] text-teal-300/80 uppercase">Policy Lab</p>
-                <h2 className="font-display mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                  Pressure-test the policy yourself.
+                <p className="text-[15px] font-medium text-teal-300 ">Policy Lab</p>
+                <h2 className="font-display mt-2 text-4xl leading-none font-medium tracking-[-0.035em] text-white sm:text-6xl">
+                  Pressure-test the policy <em className="signature">yourself.</em>
                 </h2>
                 <p className="mt-3 text-sm text-zinc-400">
                   Build any request by hand: action, taint lineage, attestation, amount. The compiled policy answers as
@@ -242,9 +273,9 @@ export function Airlock() {
           {view === 'proof' && (
             <div className="flex flex-col gap-6">
               <div className="max-w-3xl">
-                <p className="font-mono text-[11px] tracking-[0.25em] text-teal-300/80 uppercase">Proof</p>
-                <h2 className="font-display mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                  Don&rsquo;t trust this page. Verify it.
+                <p className="text-[15px] font-medium text-teal-300 ">Proof</p>
+                <h2 className="font-display mt-2 text-4xl leading-none font-medium tracking-[-0.035em] text-white sm:text-6xl">
+                  Don&rsquo;t trust this page. <em className="signature">Verify it.</em>
                 </h2>
                 <p className="mt-3 text-sm text-zinc-400">
                   The public key, the audit chain, the standards behind each mechanism, and the artifacts you need to
@@ -263,7 +294,7 @@ export function Airlock() {
                     type="button"
                     onClick={() => void ledger.exportNdjson()}
                     disabled={ledger.seq === 0}
-                    className="flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-700 px-3 py-1.5 font-mono text-xs text-zinc-300 transition-colors hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex shrink-0 items-center gap-1.5 rounded-[10px] border border-zinc-700 px-3 py-1.5 font-mono text-xs text-zinc-300 transition-colors hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Download size={12} />
                     EXPORT AUDIT LEDGER (.NDJSON)
@@ -295,13 +326,23 @@ export function Airlock() {
           </span>
           <span className="font-mono text-[11px]">
             {IS_PUBLIC_DEMO
-              ? '© 2026 AirLock · Technical Preview (Pre-Release Core; Open Specification & Reference SDK licensed under Apache-2.0).'
+              ? '© 2026 Victory Drive Ventures LLC · AirLock Technical Preview · Patent pending · Open Specification & Reference SDK licensed under Apache-2.0.'
               : 'Local developer build · Apache-2.0'}
           </span>
         </div>
       </footer>
     </div>
   )
+}
+
+/** Keeps the address in step with the page, so a copied link opens the same tool. */
+function remember(params: Record<string, string | null>) {
+  const url = new URL(window.location.href)
+  for (const [k, v] of Object.entries(params)) {
+    if (v === null) url.searchParams.delete(k)
+    else url.searchParams.set(k, v)
+  }
+  window.history.replaceState(null, '', url)
 }
 
 function pick<T extends string>(allowed: T[], key: string, fallback: T): T {
@@ -313,20 +354,14 @@ function Logo({ small }: { small?: boolean }) {
   const s = small ? 18 : 28
   return (
     <svg width={s} height={s} viewBox="0 0 32 32" aria-hidden>
-      <defs>
-        <linearGradient id="lg" x1="0" x2="1" y1="0" y2="1">
-          <stop offset="0" stopColor="#5eead4" />
-          <stop offset="1" stopColor="#a78bfa" />
-        </linearGradient>
-      </defs>
-      <circle cx="16" cy="16" r="14" fill="none" stroke="url(#lg)" strokeWidth="2.5" />
-      <rect x="11" y="7" width="3" height="18" rx="1.5" fill="#f87171" />
-      <rect x="18" y="7" width="3" height="18" rx="1.5" fill="url(#lg)" />
+      <circle cx="16" cy="16" r="14" fill="none" stroke="#fbfbf6" strokeWidth="2.5" />
+      <rect x="11" y="7" width="3" height="18" rx="1.5" fill="#ff8a75" />
+      <rect x="18" y="7" width="3" height="18" rx="1.5" fill="#21fbac" />
     </svg>
   )
 }
 
-const PILL = 'flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10.5px]'
+const PILL = 'flex shrink-0 items-center gap-1.5 rounded-[10px] border px-2.5 py-1 font-mono text-[12px]'
 const OK = `${PILL} border-emerald-500/25 bg-emerald-500/[0.07] text-emerald-300`
 const WARN = `${PILL} border-amber-500/25 bg-amber-500/[0.07] text-amber-300`
 const BAD = `${PILL} border-red-500/30 bg-red-500/10 text-red-300`

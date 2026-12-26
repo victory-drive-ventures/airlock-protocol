@@ -1,6 +1,6 @@
 # Security Policy
 
-Airlock Protocol is a client-side demonstration of policy-as-code capability
+AirLock Protocol is a client-side demonstration of policy-as-code capability
 authorization. It has no server, no database, and no user accounts — the
 realistic attack surface is the static site itself (the shipped JS/WASM/CSS)
 and the Rego policy's logic.

@@ -63,7 +63,7 @@ export function AssuranceDrawer() {
           </div>
 
           <div className="flex flex-col gap-2">
-            <h4 className="flex items-center gap-2 font-mono text-xs tracking-widest text-emerald-400 uppercase">
+            <h4 className="flex items-center gap-2 font-mono text-xs text-emerald-400 ">
               <ShieldCheck size={14} />
               Open standards implemented
             </h4>
@@ -78,7 +78,7 @@ export function AssuranceDrawer() {
           </div>
 
           <div className="flex flex-col gap-2">
-            <h4 className="font-mono text-xs tracking-widest text-zinc-500 uppercase">
+            <h4 className="font-mono text-xs text-zinc-500 ">
               Compliance frameworks referenced (not certified)
             </h4>
             <ul className="flex flex-col gap-2">

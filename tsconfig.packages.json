@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.packages.tsbuildinfo",
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "packages"
+  ],
+  "exclude": [
+    "packages/*/dist"
+  ]
+}

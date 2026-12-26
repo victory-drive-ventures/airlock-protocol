@@ -25,7 +25,7 @@ function SummaryCard({ scenario }: { scenario: ScenarioSpec }) {
 function Group({ label, scenarios }: { label: string; scenarios: ScenarioSpec[] }) {
   return (
     <section className="flex flex-col gap-3">
-      <h3 className="font-mono text-xs font-semibold tracking-wide text-zinc-500">
+      <h3 className="font-mono text-xs font-medium text-zinc-500">
         {label.toUpperCase()}
       </h3>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

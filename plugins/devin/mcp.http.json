@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "airlock": {
+      "type": "streamable-http",
+      "url": "https://REPLACE_WITH_YOUR_TUNNEL_HOST/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_AIRLOCK_HTTP_TOKEN"
+      }
+    }
+  }
+}
