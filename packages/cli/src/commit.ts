@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // `airlock commit sign` and `airlock commit verify`: a signed summary of AirLock's record, tied to one Git commit.
 // The signature is made by ssh-keygen with the person's own SSH key: AirLock holds no long-lived key, and a CI job can
-// trust a list of public keys that reviewers control. It is the signer's statement. It does not prove that every line
-// came from an agent AirLock saw, or that the signer's computer was honest.
+// trust a list of public keys that reviewers control. It says for each changed file how much of the change recorded agent edits
+// explain (coverage.ts). It is the signer's statement: it does not prove that the signer's computer was honest.
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { canonicalStringify } from '@airlock/tarmac'
-import type { LedgerEntry } from '../../../src/lib/ledger'
+import type { FileEdit, LedgerEntry } from '../../../src/lib/ledger'
+import { contentMac, coverageOf, pathMac, projectMac, repoName, textOf, type Coverage } from './coverage'
 import { err, GateError, oneLine, option, out, rejectUnknown } from './io'
+import { LATE_EDIT } from './observe'
 import { seal } from './seal'
 import { readLines } from './state'
 
@@ -22,7 +24,7 @@ interface Summary {
   v: 1
   type: typeof NAMESPACE
   commit: string
-  /** Everything AirLock recorded on the signer's computer from `since` to `until`, in every project. */
+  /** What AirLock recorded on the signer's computer from `since` to `until`, in this repository or in a place it does not know. */
   since: string
   until: string
   checked: number
@@ -35,7 +37,18 @@ interface Summary {
   /** SHA-256 of each policy that decided; "unknown" when a receipt does not say. */
   policies: string[]
   ledger: { count: number; head: string }
+  /** The commit's changed files, and how much of each change recorded edits explain. Left out by AirLock 0.1.14 and older. */
+  files?: SignedFile[]
 }
+interface Change {
+  path: string
+  /** Git's ids of the content before and after; zeros when the file is not there. */
+  old: string
+  new: string
+  /** Git's file types, for example 100644. */
+  modes: string
+}
+type SignedFile = Omit<Change, 'modes'> & { coverage: Coverage }
 const COUNTS = ['checked', 'refused', 'needs_approval', 'unchecked', 'refusal_ignored'] as const
 
 /** An absolute path from PATH only: Windows would otherwise look in the repository first, where anyone can put a git.exe. */
@@ -53,8 +66,8 @@ function program(name: string): string {
   throw new Error(`"${name}" was not found`)
 }
 
-function run(name: string, args: readonly string[], input = '', showErrors = false): { ok: boolean; out: string; err: string } {
-  const r = spawnSync(program(name), args, { input, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', showErrors ? 'inherit' : 'pipe'] })
+function run(name: string, args: readonly string[], input = '', showErrors = false, timeout?: number): { ok: boolean; out: string; err: string } {
+  const r = spawnSync(program(name), args, { input, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout, stdio: ['pipe', 'pipe', showErrors ? 'inherit' : 'pipe'] })
   return { ok: r.status === 0, out: r.stdout ?? '', err: oneLine((r.stderr ?? '') || (r.error?.message ?? '')) }
 }
 function git(...args: string[]): string {
@@ -77,17 +90,95 @@ function windowStart(base: string, commit: string): number {
   return seconds.reduce((a, b) => Math.min(a, b)) * 1000 - MARGIN_MS
 }
 
-function summarize(lines: readonly string[], since: number): Pick<Summary, (typeof COUNTS)[number] | 'apps' | 'policies'> {
+/** Recorded edits cover a file's text only. Links and submodules are not files, and becoming executable is a change of its own. */
+function limit(modes: string, found: Coverage): Coverage {
+  const [old, now] = modes.split(' ') as [string, string]
+  if (![old, now].every((m) => m === '000000' || m.startsWith('100'))) return 'unknown'
+  const same = now === '000000' || now === old || (old === '000000' && now === '100644')
+  return found === 'covered' && !same ? 'partly' : found
+}
+/** Every file that differs between the fork point and the commit. A renamed file is one deleted and one added. */
+function changes(base: string, commit: string): Change[] {
+  const r = run('git', ['diff-tree', '-r', '-z', '--raw', '--no-renames', '--no-abbrev', git('merge-base', base, commit), commit])
+  if (!r.ok) throw new Error(`git diff-tree failed: ${r.err}`)
+  const parts = r.out.split('\0')
+  const list: Change[] = []
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const m = /^:(\d{6}) (\d{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) [A-Z]$/.exec(parts[i]!)
+    if (!m) throw new Error('git gave an unexpected list of changed files')
+    list.push({ path: parts[i + 1]!, old: m[3]!, new: m[4]!, modes: `${m[1]} ${m[2]}` })
+  }
+  return list
+}
+const nowhere = (id: string): boolean => /^0+$/.test(id)
+
+/** The text of each Git blob, or undefined for one that is not plain text. */
+function blobs(ids: readonly string[]): Map<string, string | undefined> {
+  const texts = new Map<string, string | undefined>()
+  if (!ids.length) return texts
+  const r = spawnSync(program('git'), ['cat-file', '--batch'], { input: `${ids.join('\n')}\n`, windowsHide: true, maxBuffer: 1024 * 1024 * 1024 })
+  if (r.status !== 0) throw new Error('git cat-file failed')
+  let at = 0
+  for (const id of ids) {
+    const end = r.stdout.indexOf(10, at)
+    const m = /^([0-9a-f]+) blob (\d+)$/.exec(r.stdout.toString('latin1', at, end))
+    if (m?.[1] !== id) throw new Error(`git has no content for ${short(id)}`)
+    const size = Number(m[2])
+    texts.set(id, textOf(r.stdout.subarray(end + 1, end + 1 + size)))
+    at = end + size + 2
+  }
+  return texts
+}
+
+/** Compares the commit's changes with the recorded edits. Every one of this repository's worktrees counts as the same place. */
+function coverage(list: readonly Change[], entries: readonly LedgerEntry[], repo: string): SignedFile[] {
+  const edits = new Map<string, FileEdit[]>()
+  for (const { unmapped: u } of entries) for (const e of u.context?.files ?? []) edits.set(e.path, [...(edits.get(e.path) ?? []), e])
+  const known = list.map((c) => ({ ...c, edits: edits.get(pathMac(repo, c.path)) ?? [] }))
+  const texts = blobs([...new Set(known.filter((c) => c.edits.length && limit(c.modes, 'partly') === 'partly').flatMap((c) => [c.old, c.new]).filter((id) => !nowhere(id)))])
+  return known.map((c) => {
+    const [before, after] = [c.old, c.new].map((id) => (nowhere(id) ? null : texts.get(id)))
+    const found = before === undefined || after === undefined ? (c.edits.length ? 'partly' : 'unknown') : coverageOf(c.edits, contentMac(before), contentMac(after))
+    return { path: c.path, old: c.old, new: c.new, coverage: limit(c.modes, found) }
+  })
+}
+
+/** The label of each file that really changed. One the signer left out, or signed with other content, is unknown. */
+function labels(list: readonly Change[], signed: readonly SignedFile[]): { path: string; coverage: Coverage }[] {
+  const by = new Map(signed.map((f) => [f.path, f]))
+  return list.map((c) => {
+    const f = by.get(c.path)
+    return { path: c.path, coverage: f && f.old === c.old && f.new === c.new ? limit(c.modes, f.coverage) : 'unknown' }
+  })
+}
+const SHOWN = 200
+function report(files: readonly { path: string; coverage: Coverage }[]): string {
+  const n = (c: Coverage): number => files.filter((f) => f.coverage === c).length
+  const open = files.filter((f) => f.coverage !== 'covered')
+  const row = (f: (typeof files)[number]): string => `  ${f.coverage === 'partly' ? 'partly covered' : 'unknown       '}  ${oneLine(f.path).replaceAll('##[', '## [')}\n`
+  return [
+    `Files changed: ${files.length}. Covered by recorded agent edits: ${n('covered')}. Partly covered: ${n('partly')}. Unknown: ${n('unknown')}.\n`,
+    ...open.slice(0, SHOWN).map(row),
+    ...(open.length > SHOWN ? [`  and ${open.length - SHOWN} more\n`] : []),
+    ...(open.length ? ['These can be a person\'s own edits, files a command changed, or an agent that AirLock did not see. AirLock cannot tell which.\n'] : []),
+  ].join('')
+}
+
+/** Calls in this repository, and those that do not say where they were made. */
+const here = (entries: readonly LedgerEntry[], since: number, project: string): LedgerEntry[] =>
+  entries.filter(({ time, unmapped: u }) => time >= since && (u.context?.project === undefined || u.context.project === project))
+
+function summarize(entries: readonly LedgerEntry[]): Pick<Summary, (typeof COUNTS)[number] | 'apps' | 'policies'> {
   const n = { checked: 0, refused: 0, needs_approval: 0, unchecked: 0, refusal_ignored: 0 }
   const apps = new Set<string>()
   const policies = new Set<string>()
-  for (const line of lines) {
-    const { time, unmapped: u } = JSON.parse(line) as LedgerEntry
-    if (time < since) continue
+  for (const { unmapped: u } of entries) {
     const app = /^cli-(?:gate|observe)@([a-z0-9-]+):/.exec(u.receipt.scenario_id)?.[1]
     if (app) apps.add(app)
     if (u.receipt.action === 'airlock.receipt.missing') n.unchecked++
     else if (u.receipt.action === 'airlock.refusal.ignored') n.refusal_ignored++
+    // Its call was counted already.
+    else if (u.receipt.action === LATE_EDIT) continue
     else {
       const { status } = u.receipt.decision
       n.checked++
@@ -113,7 +204,8 @@ function parseSummary(text: string): Summary {
     strings(s.apps, /^[a-z0-9-]{1,64}$/) &&
     strings(s.policies, /^([0-9a-f]{64}|unknown)$/) &&
     Number.isSafeInteger(s.ledger?.count) &&
-    HEX.test(s.ledger.head)
+    HEX.test(s.ledger.head) &&
+    (s.files === undefined || (Array.isArray(s.files) && s.files.every((f) => typeof f?.path === 'string' && [f.old, f.new].every((id) => /^[0-9a-f]{40,64}$/.test(id)) && ['covered', 'partly', 'unknown'].includes(f.coverage))))
   if (!ok) throw new Error('the summary is malformed')
   return s
 }
@@ -133,7 +225,11 @@ function sign(text: string, given: string | undefined): string {
     if (run('git', ['config', '--get', 'gpg.format']).out.trim() === 'ssh') key = run('git', ['config', '--type=path', '--get', 'user.signingkey']).out.trim()
     if (!key) throw new GateError('usage', 'name your SSH key with --key <file>, or set up SSH signing in Git (gpg.format ssh and user.signingkey)')
   }
-  const chosen = key
+  return sshSign(text, key, NAMESPACE)
+}
+
+/** Signs with an SSH key: a file, or one in an SSH agent, a security key or a TPM. */
+export function sshSign(text: string, chosen: string, namespace: string, timeout?: number): string {
   return inTemp((dir) => {
     let file = chosen
     // Git also allows the public key itself here. The private half is then in the SSH agent.
@@ -143,7 +239,7 @@ function sign(text: string, given: string | undefined): string {
     }
     if (!existsSync(file)) throw new Error(`there is no key file ${oneLine(file)}`)
     // Its messages are shown: it may ask for a passphrase, or for a touch on a hardware key.
-    const r = run('ssh-keygen', ['-Y', 'sign', '-f', file, '-n', NAMESPACE], text, true)
+    const r = run('ssh-keygen', ['-Y', 'sign', '-f', file, '-n', namespace], text, true, timeout)
     if (!r.ok || !r.out.includes('BEGIN SSH SIGNATURE')) throw new Error('ssh-keygen did not sign')
     return r.out
   })
@@ -180,30 +276,34 @@ async function signCommit(args: readonly string[]): Promise<number> {
   if (!base) throw new GateError('usage', 'expected: airlock commit sign --base <branch> [--commit <rev>] [--key <file>]')
   const commit = commitOf(option(args, '--commit') ?? 'HEAD')
   const since = windowStart(commitOf(base), commit)
+  const repo = repoName(resolve(git('rev-parse', '--git-common-dir')))
   const { count, head } = await seal()
+  const entries = here(readLines('airlock-ledger.ndjson').slice(0, count).map((line) => JSON.parse(line) as LedgerEntry), since, projectMac(repo))
+  const files = coverage(changes(commitOf(base), commit), entries, repo)
   const summary: Summary = {
     v: 1,
     type: NAMESPACE,
     commit,
     since: new Date(since).toISOString(),
     until: new Date().toISOString(),
-    ...summarize(readLines('airlock-ledger.ndjson').slice(0, count), since),
+    ...summarize(entries),
     ledger: { count, head },
+    files,
   }
   const text = canonicalStringify(summary)
   const note = JSON.stringify({ v: 1, summary: text, signature: sign(text, option(args, '--key')) })
   const r = run('git', ['notes', `--ref=${noteRef(commit)}`, 'add', '-f', '-F', '-', commit], note)
   if (!r.ok) throw new Error(`git could not save the note: ${r.err}`)
-  out(`Signed ${short(commit)}. ${describe(summary)}.\n`)
+  out(`Signed ${short(commit)}. ${describe(summary)}.\n${report(files)}`)
   for (const p of problems(summary)) err(`airlock commit: ${p}. The check in CI will fail.\n`)
   out(`Nothing was sent. To share it, push it together with your branch:\n  git push origin HEAD ${noteRef(commit)}\n`)
   return 0
 }
 
 function verifyCommit(args: readonly string[]): number {
-  rejectUnknown(args, ['--base', '--commit', '--allowed-signers', '--policy'], [])
+  rejectUnknown(args, ['--base', '--commit', '--allowed-signers', '--policy'], ['--require-covered'])
   const [base, signers, policy] = [option(args, '--base'), option(args, '--allowed-signers'), option(args, '--policy')]
-  if (!base || !signers || (policy !== undefined && !HEX.test(policy))) throw new GateError('usage', 'expected: airlock commit verify --base <rev> --allowed-signers <file> [--commit <rev>] [--policy <sha256>]')
+  if (!base || !signers || (policy !== undefined && !HEX.test(policy))) throw new GateError('usage', 'expected: airlock commit verify --base <rev> --allowed-signers <file> [--commit <rev>] [--policy <sha256>] [--require-covered]')
   if (!existsSync(signers) || readFileSync(signers, 'utf8').trim() === '') throw new Error('the signers file is missing or empty')
   const commit = commitOf(option(args, '--commit') ?? 'HEAD')
   const r = run('git', ['notes', `--ref=${noteRef(commit)}`, 'show', commit])
@@ -222,8 +322,15 @@ function verifyCommit(args: readonly string[]): number {
   if (Date.parse(s.since) > windowStart(commitOf(base), commit)) throw new Error('the summary starts too late to cover this work. Sign again with the same --base')
   const wrong = problems(s)
   if (policy) for (const p of s.policies) if (p !== policy) wrong.push(`calls were decided by another policy: ${p}`)
+  const files = s.files && labels(changes(commitOf(base), commit), s.files)
+  if (args.includes('--require-covered')) {
+    const open = files?.filter((f) => f.coverage !== 'covered').length
+    if (open === undefined) wrong.push('the summary does not say which files are covered. Sign again with AirLock 0.1.15 or later')
+    else if (open) wrong.push(`files whose changes AirLock cannot fully explain: ${open}`)
+  }
+  if (wrong.length && files) err(report(files))
   if (wrong.length) throw new Error(`${short(commit)}, signed by ${who}: ${wrong.join('; ')}`)
-  out(`OK: ${short(commit)}, signed by ${who}. ${describe(s)}. None were recorded as unchecked.\n${s.policies.map((p) => `policy ${p}\n`).join('')}`)
+  out(`OK: ${short(commit)}, signed by ${who}. ${describe(s)}. None were recorded as unchecked.\n${files ? report(files) : ''}${s.policies.map((p) => `policy ${p}\n`).join('')}`)
   return 0
 }
 

@@ -126,11 +126,20 @@
       "opa": "1.23.2"
     },
     "0.1.14": {
+      "published": "2026-12-26",
       "airlock": "airlock-mcp-v0.1.14",
       "tarmac": "airlock-mcp-v0.1.12",
       "integrity": "sha512-EUvE9z1UU6JKmiFL3PRhdfmwg+j1gjgZW399SN8aMlRd9EjLUtLKI7ML7Dz4F3FPVnwXpSStyJHPzvGa8PbbWA==",
       "policy_sha256": "5336bc6f38fa73bd47cef40320868f49736ea5dad26b76ef3591f9d83beead81",
       "contents_sha256": "2c13ad8f3e38e7de75985efe0baecb3b7b204eb361a1b0ca50ced609fb01405b",
+      "opa": "1.23.2"
+    },
+    "0.1.15": {
+      "airlock": "airlock-mcp-v0.1.15",
+      "tarmac": "airlock-mcp-v0.1.12",
+      "integrity": "sha512-5l7lnx+Zqs9r+6I0eQDmqq0oKMi/h3UVIfZeGsTmxAZDKyjwJkvJxfDoz8OErNNrjtAR1wgGZsQzoeoTZxcrXA==",
+      "policy_sha256": "4c5f93d38fea207a69779085f59bfe1325e55b358e7a492cbb8b1d2973bf90a7",
+      "contents_sha256": "62e32c4acb24217a21c59ef8e827a2fba69cb67d4e8f12d3962c99fa73fee5b4",
       "opa": "1.23.2"
     }
   }

@@ -102,7 +102,10 @@ function addFiles(project, hookFile, hooks, mcpFile, server) {
   // The same hooks from an AirLock folder that has since moved, or from before 0.1.4 (no --agent), are ours to update.
   // So are Devin's from before 0.1.6, which did not refuse when node was missing.
   const anywhere = (v) => JSON.stringify(v).replace(/node \\"[^"]*airlock\.mjs\\"/g, 'node airlock').replace(/ --agent [a-z0-9-]+/g, '').replaceAll(' || exit 2', '')
-  if (existsSync(hookPath) && anywhere(readJson(hookPath)) !== anywhere(hooks)) stop(`${hookPath} already has other hooks, so it was left alone. Add AirLock's hooks to it by hand.`)
+  // And those from before 0.1.13, which had no hook after a web search.
+  const { PostToolUse: _later, ...earlier } = hooks.hooks ?? hooks
+  const known = [hooks, hooks.hooks ? { ...hooks, hooks: earlier } : earlier].map(anywhere)
+  if (existsSync(hookPath) && !known.includes(anywhere(readJson(hookPath)))) stop(`${hookPath} already has other hooks, so it was left alone. Add AirLock's hooks to it by hand.`)
   const config = existsSync(mcpPath) ? readJson(mcpPath) : {}
   if (config === null || typeof config !== 'object' || Array.isArray(config)) stop(`${mcpPath} is not a JSON object, so it was left alone.`)
   for (const [path, value] of [[hookPath, hooks], [mcpPath, { ...config, mcpServers: { ...config.mcpServers, airlock: server } }]]) {

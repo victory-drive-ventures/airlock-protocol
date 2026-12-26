@@ -24,6 +24,8 @@ to update.
 
 | Version | Known problem |
 |---|---|
+| 0.1.12 and earlier | After reading outside content, an agent could still open any web address, which can carry data out. A shell command that downloads a page did not mark the session |
+| 0.1.12 and earlier | The receipt of every allowed shell command and file edit said "Local read-only test execution / static lint permitted", with risk NONE, whatever the command did. Do not rely on that text or that risk level in older receipts |
 | 0.1.10 and earlier | In Codex, commands typed into a program that was already running skipped AirLock and left no receipt |
 | 0.1.10 and earlier | Small payments, bids and purchases could be allowed after the session had read outside content |
 | 0.1.6 and earlier | Copilot CLI ran commands unchecked when its hook could not find Node.js |
@@ -55,18 +57,27 @@ Use it together with the operating system's own permissions, not in place of the
 - A sealed receipt, lease, pin or commit summary that verifies although it was changed or forged
 - A way for a web page, a file or an MCP server to change AirLock's rules or records
 - Anything AirLock sends off the computer without being told to
+- A way for an agent to approve its own call, or to widen an approval, through the tools the hooks check
 - A published package that does not match its source: see [RELEASES.md](RELEASES.md)
 
 ## Known limits
 
 These are documented, and not vulnerabilities by themselves. A new way to make one of them worse is in scope.
 
-- A program that runs as you can edit or delete AirLock's files, unsealed receipts and rules, and can make its own signing
-  keys. Signing keys are made for the purpose and thrown away: they show that a record was not changed, not who made it.
+- A program that runs as you can edit or delete AirLock's files, unsealed receipts, rules and approvals, and can make its own signing
+  keys. Signing keys are made for the purpose and thrown away: they show that a record was not changed, not who made it. To hold the
+  record against that person too, copy it to a collector that someone else runs, with `audit connect`.
 - In Claude Code, a project's own `.claude/settings.json` can switch the hooks off. An administrator can prevent that with
   `connect claude-code --managed`.
-- AirLock judges the tool, not the command inside it. A shell command that downloads a page does not mark the session as
-  having read outside content, and reading stays allowed afterwards, which can carry data out.
+- AirLock reads commands, addresses and scripts as text. A command put together while it runs, or a program in your project that the
+  session did not write, can download something without marking the session. The same goes for `git clone` and package installs: the files they bring count as local.
+- Commands that can destroy work wait for a person, but AirLock finds them with a list. It does not judge any other command, and its
+  receipt says so.
+- After outside content, a web request can still say a little: which of several known addresses it opens, and the words of a search, which
+  the search company sees. What an agent asks a connected service, that service sees. A host allowed with `web allow` sees everything sent to it.
+- `approve` and `web allow` ask for a typed answer in a terminal, and the hooks refuse them in an agent's shell. A program that
+  runs as you, outside the hooks, can still write an approval.
+- The stdio proxy judges by the tool's name only, and remembers nothing from one call to the next.
 - Local files count as trusted.
 - The policy takes `attestation_scheme` as already checked. The software that calls it must verify the proof first.
 - In Codex, the hosted web search calls no hook, so it does not mark the session.

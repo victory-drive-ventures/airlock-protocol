@@ -162,7 +162,7 @@ async function verify(ledger, seals, readKey) {
 const ACTIONS = {
   'mcp.browser.extract_dom': 'Read outside content', 'mcp.storage.local_wasm_query': 'Read or look up something locally',
   'devops.code.shell_and_deploy_gate': 'Run a command, change a file or deploy', 'aisafety.subagent.privilege_decay': 'Start a helper agent',
-  'mcp.network.post_webhook': 'Send data to another service', 'commerce.p2p.transfer_guard': 'Send a payment', 'bills.autopay.subscription_guard': 'Pay a bill',
+  'mcp.network.post_webhook': 'Send data out', 'airlock.control.change': 'Change AirLock itself', 'commerce.p2p.transfer_guard': 'Send a payment', 'bills.autopay.subscription_guard': 'Pay a bill',
   'biz.fulfillment.payout_gate': 'Pay a vendor or issue a refund', 'cx.support.deflection_and_refund_gate': 'Handle a customer account or refund',
   'gtm.crm.enrichment_and_outreach_gate': 'Use or export customer records', 'markets.equities.order_interlock': 'Place a trade',
   'commerce.auction.bid_ceiling': 'Place a bid', 'comms.messaging.bridge': 'Send a message', 'healthcare.rx.hipaa_interlock': 'Share prescription information',
@@ -171,7 +171,14 @@ const ACTIONS = {
   'workspace.gws.personal_vault': 'Read a personal workspace', 'travel.booking.kyc_interlock': 'Book travel',
   'insurance.claims.policy_interlock': 'Release insurance information', 'gaming.assets.trade_and_wager': 'Place a wager or trade',
   'commerce.merchant.fashion_drop': 'Buy a product', 'airlock.gate.error': 'Make a request AirLock couldn\'t check',
-  'airlock.receipt.missing': 'Ran without an AirLock check', 'airlock.refusal.ignored': 'Ran after AirLock refused it',
+  'airlock.receipt.missing': 'Ran without an AirLock check', 'airlock.refusal.ignored': 'Ran after AirLock refused it', 'airlock.edit.late': 'Finish an edit that was already allowed',
+}
+// What the call held, beyond its tool's name.
+const CONTENT = {
+  destructive: 'The command can destroy work that is hard to get back, so a person has to approve it.',
+  control: 'This would have changed AirLock itself, which only a person may do.', downloads: 'The command downloads something, so it counts as reading outside content.',
+  network_path: 'The file is on another computer, so it counts as outside content.', sends_address: 'The agent had already read outside content, and this web address could carry data out.',
+  sends_search: 'The agent had already read outside content, and this search could carry data out.',
 }
 const LABEL = { ALLOW: 'Allowed', DENY: 'Blocked', CHALLENGE_REQUIRED: 'Needs approval' }
 const AGENTS = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', antigravity: 'Antigravity', devin: 'Devin', 'grok-build': 'Grok Build' }
@@ -180,12 +187,15 @@ const toRow = (line) => {
   const [, kind = '', agent = '', tool = String(r.scenario_id), session = ''] = /^([^:@]+)(?:@([a-z0-9-]+))?:(.*)#([0-9a-f]+)(?:-[^#]*)?$/.exec(r.scenario_id) ?? []
   const unknown = String(r.action).startsWith('mcp.unmapped.')
   const outside = d.status === 'DENY' && !e.unmapped.context?.lease?.refused && r.taint_lineage?.includes('UNTRUSTED_EXTERNAL')
-  const gap = kind === 'cli-observe'
-  const next = gap ? 'Check what this tool did. Then make sure AirLock\'s hooks are on, and start a new agent session.' : d.status === 'CHALLENGE_REQUIRED' ? 'AirLock held this action. If it should happen, a person needs to do it another way.' : d.status !== 'DENY' ? '' : unknown ? 'If you don\'t recognize this tool, leave it blocked. If you trust it, whoever manages AirLock can add a rule for it.' : outside ? 'Nothing, if you didn\'t need this action. To carry on, start a new agent session, which begins without the outside content.' : 'Check the reason above with whoever manages AirLock.'
-  return { e, next, seq: e.unmapped.seq, who: e.unmapped.context?.agent ?? null, app: e.unmapped.context?.app, seen: Boolean(e.unmapped.context?.call), outcome: e.unmapped.context?.outcome, local: e.unmapped.context?.local, at: Date.parse(r.issued_at), status: d.status, session, gap, advisory: kind === 'mcp-check', agent: Object.hasOwn(AGENTS, agent) ? AGENTS[agent] : agent,
+  // Not a call of its own: its edit was allowed, and counted, in an earlier receipt.
+  const late = r.action === 'airlock.edit.late'
+  const gap = kind === 'cli-observe' && !late
+  const content = Object.hasOwn(CONTENT, e.unmapped.context?.content ?? '') ? CONTENT[e.unmapped.context.content] : ''
+  const next = gap ? 'Check what this tool did. Then make sure AirLock\'s hooks are on, and start a new agent session.' : d.status === 'CHALLENGE_REQUIRED' && content ? 'If it should happen, approve the call with the code from the refusal.' : d.status === 'CHALLENGE_REQUIRED' ? 'AirLock held this action. If it should happen, a person needs to do it another way.' : d.status !== 'DENY' ? '' : e.unmapped.context?.content === 'control' ? 'If AirLock should change, do it yourself in a terminal.' : unknown ? 'If you don\'t recognize this tool, leave it blocked. If you trust it, whoever manages AirLock can add a rule for it.' : outside ? 'Nothing, if you didn\'t need this action. To carry on, start a new agent session, which begins without the outside content, or approve the call with the code from the refusal.' : 'Check the reason above with whoever manages AirLock.'
+  return { e, next, seq: e.unmapped.seq, who: e.unmapped.context?.agent ?? null, app: e.unmapped.context?.app, seen: Boolean(e.unmapped.context?.call) && !late, outcome: e.unmapped.context?.outcome, local: e.unmapped.context?.local, at: Date.parse(r.issued_at), status: d.status, session, gap, late, advisory: kind === 'mcp-check', agent: Object.hasOwn(AGENTS, agent) ? AGENTS[agent] : agent,
     tool: r.action === 'airlock.gate.error' ? 'Unknown tool' : tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool,
     what: unknown ? 'Use a tool AirLock has no rule for' : ACTIONS[r.action] ?? String(r.action),
-    why: d.status === 'ALLOW' ? 'Within the rules.' : unknown ? 'No rule covers this tool, and unknown tools are blocked.' : outside ? 'The agent had already read outside content, which could carry hidden instructions.' : String(d.reason) }
+    why: d.status === 'ALLOW' ? (late || e.unmapped.context?.approval ? String(d.reason) : `Within the rules.${content ? ` ${content}` : ''}`) : content && e.unmapped.context.content !== 'downloads' ? content : unknown ? 'No rule covers this tool, and unknown tools are blocked.' : outside ? 'The agent had already read outside content, which could carry hidden instructions.' : String(d.reason) }
 }
 const TOOLS = [[/^(bash|powershell|exec|shell|run_command|run_terminal_command|run_program)$/i, 'Command line'], [/^(web_?search|web_?fetch|web_?run|search_web|read_url_content)$/i, 'Web'], [/^(edit|write|multiedit|notebookedit|apply_patch|write_file|edit_file|write_to_file)$/i, 'File change'], [/^(read|grep|glob|ls|read_file|view_file)$/i, 'Files']]
 const toolName = (t) => { const f = TOOLS.find(([re]) => re.test(t)); return f ? `${f[1]} (${t})` : t }
@@ -261,7 +271,7 @@ function draw() {
   const q = $('q').value.trim().toLowerCase(), days = Number($('when').value), since = days ? Date.now() - days * 864e5 : 0
   const who = $('agent').value
   const base = rows.filter((r) => r.at >= since && (!who || r.agent === who.slice(1)))
-  const live = base.filter((r) => !r.advisory && !r.gap), gaps = base.filter((r) => r.gap)
+  const live = base.filter((r) => !r.advisory && !r.gap && !r.late), gaps = base.filter((r) => r.gap)
   const n = (s) => live.filter((r) => r.status === s).length
   $('totals').replaceChildren(...[['', 'Actions checked', live.length], ...Object.keys(LABEL).map((s) => [s, LABEL[s], n(s)])].map(([s, label, count]) => {
     const b = el('button', { type: 'button', onclick: () => { decision = s; limit = PAGE; draw(); $('totals').querySelector('[aria-pressed=true]').focus() } }, el('b', { className: s, textContent: count.toLocaleString() }), label)
@@ -281,7 +291,7 @@ function draw() {
   const why = new Map()
   for (const r of live) if (r.status !== 'ALLOW') { const k = r.status + r.what + r.why; why.set(k, { r, n: (why.get(k)?.n ?? 0) + 1 }) }
   $('why').replaceChildren(...(why.size ? [...why.values()].sort((a, b) => b.n - a.n).map(({ r, n }) => el('li', {}, el('b', { className: `n ${r.status}`, textContent: n }), el('div', {}, el('b', { textContent: r.what }), el('div', { className: 'soft', textContent: r.why })))) : [el('li', { className: 'one' }, live.length ? 'Every action AirLock checked was within the rules.' : 'No agent actions match these filters.')]))
-  const show = base.filter((r) => (!decision || (r.status === decision && !r.advisory && !r.gap)) && (!q || `${r.agent} ${toolName(r.tool)} ${r.what} ${r.gap ? '' : LABEL[r.status]}`.toLowerCase().includes(q))).reverse()
+  const show = base.filter((r) => (!decision || (r.status === decision && !r.advisory && !r.gap && !r.late)) && (!q || `${r.agent} ${toolName(r.tool)} ${r.what} ${r.gap ? '' : LABEL[r.status]}`.toLowerCase().includes(q))).reverse()
   const extra = base.length - live.length - gaps.length
   $('count').textContent = `${many(show.length, 'receipt')}${who ? (who === '=' ? ' with no agent recorded' : ` from ${who.slice(1)}`) : ''}, newest first.${extra && !decision ? ` Includes ${many(extra, 'advisory check')}, which can't block anything and aren't in the totals.` : ''}`
   let last = ''

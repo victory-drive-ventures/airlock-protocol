@@ -7,13 +7,16 @@ import { canonicalStringify, createWasmPolicy, sha256Hex } from '@airlock/tarmac
 import type { Decision, PolicyInput } from '../../../spec/airlock-pep'
 import type { ReceiptContext } from '../../../src/lib/ledger'
 import { buildReceipt, type WireReceipt } from '../../../src/wire/index'
+import { approvedBy, offer, type Approval } from './approve'
 import { agentTag, appFacts, buildContext, helperOf, type CallFacts } from './context'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
+import { changedFiles, CONTROL, EGRESS, inspect, normal, realPath } from './inspect'
+import { planEdits } from './coverage'
 import { checkLease } from './lease'
 import { fromOutside, readPath } from './localfile'
 import { shippedCheck } from './policycheck'
-import { addTaint, callKey, hasLocal, keepCopies, linkParent, markCall, markLocal, readTaint, restrictive, rootOf, writePending } from './state'
-import { BUILTIN, loadToolMap, toPolicyInput } from './toolmap'
+import { addLinks, addTaint, callKey, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, readHosts, readTaint, restrictive, rootOf, writePending } from './state'
+import { BUILTIN, EXEC, loadToolMap, toPolicyInput, WEB } from './toolmap'
 
 const ENTRYPOINT = 'airlock/authz/decision'
 const STATUSES = ['ALLOW', 'DENY', 'CHALLENGE_REQUIRED']
@@ -75,6 +78,16 @@ const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typ
 
 export const sessionKey = (id: string | undefined): Promise<string> => sha256Hex(id === undefined ? 'airlock:stateless' : `airlock:session:${id}`)
 
+/** These run `airlock observe` after a web search only. Claude Code and Codex run it after every tool. */
+export const SEARCH_APPS: ReadonlySet<string> = new Set(['antigravity', 'devin', 'grok-build'])
+export const SEARCH_TOOLS: ReadonlySet<string> = new Set(['web_search', 'search_web'])
+/** The app's own id for the call, the same before and after the tool. */
+export function callId(v: unknown): string | undefined {
+  if (!isObject(v)) return
+  const id = isObject(v.toolCall) ? v.toolCall.id : v.tool_use_id
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
 export async function parseToolCall(text: string, app?: string): Promise<ToolCall> {
   let v: unknown
   try {
@@ -84,8 +97,8 @@ export async function parseToolCall(text: string, app?: string): Promise<ToolCal
   }
   await linkSubagent(v)
   const call = await toToolCall(v)
-  // Only these apps also run `airlock observe` after their tools, so only their calls need a mark to compare with.
-  const id = (app === 'claude-code' || app === 'codex') && isObject(v) && typeof v.tool_use_id === 'string' && v.tool_use_id !== '' ? v.tool_use_id : undefined
+  // Only calls that `airlock observe` sees afterwards need a mark to compare with.
+  const id = app === 'claude-code' || app === 'codex' || (app !== undefined && SEARCH_APPS.has(app) && SEARCH_TOOLS.has(call.tool)) ? callId(v) : undefined
   return { ...call, facts: { agent: agentTag(v, app, call.session), helper: helperOf(v, app, call.session), app: appFacts(v), cwd: isObject(v) ? v.cwd : undefined, ...(id && { key: callKey(id) }) } }
 }
 
@@ -146,34 +159,77 @@ export async function toToolCall(v: unknown): Promise<ToolCall> {
 }
 
 /** Decides one call and records its receipt. `remember: false` (a what-if check) leaves the session's taint alone. */
-export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOptions & { source: string; remember: boolean }): Promise<{ decision: Decision; receipt: WireReceipt }> {
+export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOptions & { source: string; remember: boolean }): Promise<{ decision: Decision; receipt: WireReceipt; hint?: string }> {
   const map = loadToolMap(options.mapPath)
-  const plain = toPolicyInput(call.tool, call.args, call.profile, map.entries)
+  const listed = toPolicyInput(call.tool, call.args, call.profile, map.entries)
+  const seen = { ...call, cwd: call.facts?.cwd }
+  const { content, brings, urls } = inspect(seen, listed.action, (address) => mayOpen(call.session, address), (file) => hasLink(call.session, written(file)))
+  // Another computer's file is outside content, and AirLock's own controls belong to no action the policy allows.
+  const plain = content === 'control' ? { action: CONTROL, taint_lineage: [] } : content === 'network_path' ? { ...WEB, taint_lineage: [...WEB.taint_lineage] } : listed
   const lease = await checkLease(call.session, call.facts?.helper, call.tool, call.args, plain.action, map)
-  const base = { ...plain, ...lease?.rights }
+  const ordinary = { ...plain, ...lease?.rights }
+  // The policy's own step for what can destroy work: an amount over the limit needs a person.
+  const base = content === 'destructive' ? { ...ordinary, ...STEP_UP } : ordinary
   const t0 = performance.now()
   let input = base
   let decision = evaluate(base)
   const extra = [...new Set([...readTaint(call.session), ...call.labels])].filter((t) => !base.taint_lineage.includes(t))
   if (extra.length) {
     // Not every rule is monotone in taint, so extra tags may only make the outcome stricter.
-    const full = { ...base, taint_lineage: [...base.taint_lineage, ...extra].sort() }
+    // Once something hidden can have written the address or the search, opening it counts as sending data out.
+    const action = extra.includes(OUTSIDE) && content !== undefined && SENDS.includes(content) ? EGRESS : base.action
+    const full = { ...base, action, taint_lineage: [...base.taint_lineage, ...extra].sort() }
     const withTaint = evaluate(full)
     if (decision.allow || !withTaint.allow) [input, decision] = [full, withTaint]
+  }
+  let approval: Approval | undefined
+  let hint: string | undefined
+  if (!decision.allow && content === 'control') hint = CONTROL_HINT
+  else if (!decision.allow && options.remember && !lease?.refused && APPROVABLE.includes(base.action) && personMayAllow(evaluate, ordinary, extra, content === 'destructive')) {
+    approval = approvedBy({ ...seen, key: call.facts?.key })
+    if (approval) decision = { allow: true, status: 'ALLOW', reason: content === 'destructive' ? APPROVED.destructive : APPROVED[approval.scope], reason_code: `airlock.approval.${approval.scope}`, blast_radius: content === 'destructive' ? 'HIGH' : 'MEDIUM', output_taint_lineage: input.taint_lineage }
+    else hint = [input.action === EGRESS && EGRESS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(content === 'destructive' ? ['destructive' as const] : [])])].filter(Boolean).join(' ') || undefined
   }
   // A lease only ever takes away: what the policy refuses stays refused, with the policy's reason.
   if (decision.allow && lease?.refused) decision = { allow: false, status: 'DENY', reason: lease.refused.reason, reason_code: lease.refused.code, blast_radius: 'HIGH', output_taint_lineage: input.taint_lineage }
   const latency = Math.round((performance.now() - t0) * 1000)
   const receipt = buildReceipt(input, decision, latency, `${options.source}:${call.tool}#${call.session.slice(0, 12)}-${randomBytes(4).toString('hex')}`)
   // Both writes come before the answer: an ALLOW that cannot be recorded is not an ALLOW.
-  if (options.remember) addTaint(call.session, [...call.labels, ...decision.output_taint_lineage])
+  if (options.remember) {
+    // A command that downloads something is allowed like any other, and then counts as having read the web.
+    const brought = decision.allow && brings ? evaluate({ ...WEB, taint_lineage: [...input.taint_lineage] }).output_taint_lineage : []
+    addTaint(call.session, [...call.labels, ...decision.output_taint_lineage, ...brought])
+    if (decision.allow) addLinks(call.session, [...urls.flatMap((u) => normal(u) ?? []), ...(listed.action === EXEC.action ? changedFiles(seen).map(written) : [])])
+  }
   if (decision.allow) lease?.started?.()
   if (call.facts?.key) markCall(call.facts.key, decision.allow ? 'allowed' : 'refused')
+  if (call.facts?.key && decision.allow) planEdits(call.facts.key, seen)
   keepCopies([[evaluate.sha256, evaluate.bytes], [map.hashes!.builtin_sha256, BUILTIN], ...(map.bytes ? [[map.hashes!.operator_sha256!, map.bytes] as const] : [])])
   const local = options.remember ? localTrial(call, input, decision, evaluate) : undefined
   const checked = shippedCheck(evaluate.sha256)
-  writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, ...(checked && { policy_check_sha256: checked }), ...(local && { local }), ...(lease?.note && { lease: lease.note }), tool_map: map.hashes }, call.facts ?? {}))
-  return { decision, receipt }
+  writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, ...(checked && { policy_check_sha256: checked }), ...(local && { local }), ...(lease?.note && { lease: lease.note }), ...(content && (!content.startsWith('sends_') || input.action === EGRESS) && { content }), ...(approval && { approval }), tool_map: map.hashes }, call.facts ?? {}))
+  return { decision, receipt, ...(hint !== undefined && { hint }) }
+}
+
+const OUTSIDE = 'UNTRUSTED_EXTERNAL'
+/** A file this session changed, kept as a keyed hash next to the addresses. No address starts like this. */
+const written = (file: string): string => `file ${process.platform === 'win32' ? realPath(file).toLowerCase() : realPath(file)}`
+const SENDS: readonly string[] = ['sends_address', 'sends_search', 'network_path']
+/** Never payments, customer data or anything else a map can name. */
+const APPROVABLE: readonly string[] = [EXEC.action, WEB.action]
+const APPROVED = { destructive: 'A person approved this exact call, which can change production or destroy work that is hard to get back.', call: 'A person approved this exact call after the session had read outside content.', edits: 'A person approved file edits in this folder, for a limited time, after the session had read outside content.' }
+const CONTROL_HINT = 'This would change AirLock itself, which only a person may do, in their own terminal.'
+const EGRESS_HINT = 'A web address or a search can carry data out. After outside content, AirLock opens only addresses a search returned, addresses this session has already opened, and hosts a person allowed with "airlock-mcp web allow <host>".'
+
+const STEP_UP = { amount: 1, limit: 0 }
+/** Whether outside content, or what the command can destroy, is all that is in the way: without that, and with every other label, the policy says yes. */
+const personMayAllow = (evaluate: Evaluate, base: PolicyInput, extra: readonly string[], destroys: boolean): boolean => (destroys || extra.includes(OUTSIDE)) && !base.taint_lineage.includes(OUTSIDE) && evaluate({ ...base, taint_lineage: [...base.taint_lineage, ...extra.filter((t) => t !== OUTSIDE)].sort() }).allow
+
+function mayOpen(session: string, address: string): boolean {
+  const url = normal(address)
+  if (url === undefined) return false
+  const { protocol, host, username, password } = new URL(url)
+  return (protocol === 'https:' && !username && !password && readHosts().includes(host)) || hasLink(session, url)
 }
 
 /** Records what would change if other people's local files counted as outside content. Nothing here can affect the decision. */
@@ -223,11 +279,11 @@ export async function runGate(args: readonly string[]): Promise<never> {
   const copilot = at !== -1 && args[at + 1] === 'copilot'
   const source = gateSource(args.includes('--agent') ? args[args.indexOf('--agent') + 1] : undefined)
   let done = false
-  const finish = (d: Decision): never => {
+  const finish = (d: Decision, hint?: string): never => {
     if (done) process.exit(portable ? 0 : 2)
     done = true
     if (d.allow) process.exit(0)
-    const text = `[${oneLine(d.reason_code)}] ${d.status}: ${oneLine(d.reason)}`
+    const text = `[${oneLine(d.reason_code)}] ${d.status}: ${oneLine(d.reason)}${hint ? ` ${oneLine(hint)}` : ''}`
     err(`airlock ${text}\n`)
     if (portable) out(JSON.stringify({ decision: 'deny', reason: `AirLock ${text}` }) + '\n')
     else if (copilot) out(JSON.stringify({ permissionDecision: 'deny', permissionDecisionReason: `AirLock ${text}` }) + '\n')
@@ -257,8 +313,8 @@ export async function runGate(args: readonly string[]): Promise<never> {
     setTimeout(() => fail(new GateError('timeout', `no decision within ${ms} ms`)), ms)
     const call = await parseToolCall(await readStdin(), agent)
     const evaluate = await loadPolicy(option(args, '--policy') ?? envPath('AIRLOCK_POLICY_WASM'))
-    const { decision } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
-    return finish(decision)
+    const { decision, hint } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
+    return finish(decision, hint)
   } catch (e) {
     return fail(e)
   }

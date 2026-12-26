@@ -12,6 +12,18 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "^web_search$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{AIRLOCK_ENTRY}}\" observe --hook post-tool-use --agent grok-build",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

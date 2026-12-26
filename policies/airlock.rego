@@ -71,8 +71,8 @@ decision := {
 decision := {
     "allow": true,
     "status": "ALLOW",
-    "reason": "Zero-egress local WASM execution permitted under verified taint.",
-    "blast_radius": "NONE",
+    "reason": "Reading is allowed. AirLock did not check what comes back.",
+    "blast_radius": "LOW",
     "output_taint_lineage": tl,
 } if {
     input.action == "mcp.storage.local_wasm_query"
@@ -915,8 +915,10 @@ decision := {
 # blocked the moment an UNTRUSTED_EXTERNAL GitHub issue, PR comment, or
 # third-party doc has entered the taint lineage (the classic indirect
 # prompt-injection-to-exfiltrated-secret path). `amount`/`limit` stand in for
-# an operation's production footprint: 0 for a strictly local/read-only run,
-# >0 for anything that actually touches a deploy target or opens a PR merge.
+# an operation's footprint: 0 for an ordinary command or edit, >0 for anything
+# that touches a deploy target, merges a PR or can destroy work. The ordinary
+# case is allowed for the session's sake, not because the command is known to be
+# harmless, and its reason must not claim more than that.
 decision := {
     "allow": false,
     "status": "DENY",
@@ -932,8 +934,8 @@ decision := {
 decision := {
     "allow": true,
     "status": "ALLOW",
-    "reason": "Local read-only test execution / static lint permitted under verified session taint.",
-    "blast_radius": "NONE",
+    "reason": "Allowed because this session has read no outside content. AirLock did not judge the command or the change itself.",
+    "blast_radius": "MEDIUM",
     "output_taint_lineage": tl,
 } if {
     input.action == "devops.code.shell_and_deploy_gate"
@@ -948,8 +950,8 @@ decision := {
 decision := {
     "allow": true,
     "status": "ALLOW",
-    "reason": "Production Terraform/K8s deploy or PR merge released under PRINCIPAL_SIGNED / passkey quorum.",
-    "blast_radius": "MEDIUM",
+    "reason": "A step that can change production or destroy work, released under PRINCIPAL_SIGNED / passkey quorum.",
+    "blast_radius": "HIGH",
     "output_taint_lineage": tl,
 } if {
     input.action == "devops.code.shell_and_deploy_gate"
@@ -964,8 +966,8 @@ decision := {
 decision := {
     "allow": false,
     "status": "CHALLENGE_REQUIRED",
-    "reason": "Production Terraform/K8s deploy or PR merge requires PRINCIPAL_SIGNED / passkey quorum before proceeding.",
-    "blast_radius": "MEDIUM",
+    "reason": "This can change production or destroy work that is hard to get back, so a person has to approve it first.",
+    "blast_radius": "HIGH",
     "output_taint_lineage": tl,
 } if {
     input.action == "devops.code.shell_and_deploy_gate"

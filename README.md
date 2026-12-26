@@ -117,7 +117,8 @@ One package has every command, behind one fail-closed contract, and six thin wra
   your receipts, runs the MCP server and has every command below.
 - [`packages/cli`](packages/cli/README.md): the source of the commands. `airlock gate` decides one tool call (exit 0 allow, exit 2
   block), `airlock receipt` seals, checks, backs up and replays signed receipts, and `service`, `pin`, `lease`, `policy` and
-  `commit` cover connected services, MCP servers, helper agents, policy checks and Git commits.
+  `commit` cover connected services, MCP servers, helper agents, policy checks and Git commits. `approve` lets a person allow one refused
+  call, and `audit` copies receipts to a collector someone else runs ([AUDIT-COLLECTOR-v1.md](AUDIT-COLLECTOR-v1.md)).
 - The site's **Connect** page (`src/components/AgentsPanel.tsx`) and the other sites read the same list, [`src/lib/agents.json`](src/lib/agents.json).
 - [`plugins/`](plugins/README.md): Antigravity, Devin, GitHub Copilot, Codex, Claude Code and Grok Build (formerly Cursor).
 - [`profiles/models/`](profiles/models/gemma4-edge.yaml): an optional local-model profile. No weights ship,

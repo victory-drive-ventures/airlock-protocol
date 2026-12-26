@@ -3,7 +3,7 @@
 // directory that implements the same handle interface: the record format, the append-only log and the
 // hash chain are the browser ledger's own code (src/lib/ledger.ts), but files are ordinary files that
 // the same OS user can edit. See packages/cli/README.md, "What a receipt proves".
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -44,7 +44,25 @@ function ensure(dir: string): string {
 export function writeNew(dir: string, name: string, data: string | Uint8Array): void {
   const tmp = join(ensure(dir), `${name}.${randomBytes(6).toString('hex')}.tmp`)
   writeFileSync(tmp, data, { flag: 'wx', mode: 0o600 })
-  renameSync(tmp, join(dir, name))
+  try {
+    patiently(() => renameSync(tmp, join(dir, name)))
+  } catch (e) {
+    rmSync(tmp, { force: true })
+    throw e
+  }
+}
+
+/** Windows refuses to replace or open a file for the moment that another process is replacing it. Tries for up to 2 seconds. */
+export function patiently<T>(act: () => T): T {
+  const end = Date.now() + 2000
+  for (;;) {
+    try {
+      return act()
+    } catch (e) {
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '') || Date.now() > end) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 + Math.random() * 15)
+    }
+  }
 }
 
 // ---------------------------------------------------------------- taint: one marker file per tag,
@@ -101,6 +119,93 @@ export function rootOf(key: string): string {
   throw new Error('the chain of parent sessions is damaged')
 }
 
+// ---------------------------------------------------------------- web addresses a session may open again after outside
+// content, as keyed hashes: those it opened before, and those a search returned. `session reset` clears them with the taint.
+
+const linksDir = (key: string): string => join(sessionDir(key), 'links')
+const linkName = (secret: Buffer, url: string): string => createHmac('sha256', secret).update(`airlock:link:${url}`).digest('hex').slice(0, 32)
+export function addLinks(key: string, urls: readonly string[]): void {
+  if (!urls.length) return
+  const [dir, secret] = [ensure(linksDir(key)), actionKey().key]
+  for (const url of urls) writeFileSync(join(dir, linkName(secret, url)), '', { mode: 0o600 })
+}
+export const hasLink = (key: string, url: string): boolean => existsSync(linksDir(key)) && existsSync(join(linksDir(key), linkName(actionKey().key, url)))
+
+// ---------------------------------------------------------------- what a person allowed (`airlock approve`, `airlock web`)
+
+/** A refused call, kept for an hour so that a person can read it before deciding. It holds the call's arguments. */
+export interface Ask {
+  id: string
+  session: string
+  mac: string
+  tool: string
+  /** The arguments, as JSON. */
+  text: string
+  at: number
+  /** What stood in the way. */
+  why?: ('outside' | 'destructive')[]
+  /** The project folder, when this is an edit of an ordinary file in it. */
+  root?: string
+}
+const asksDir = (): string => join(stateDir(), 'asks')
+const grantsDir = (session = ''): string => join(stateDir(), 'grants', session)
+export function writeAsk(ask: Ask): void {
+  try {
+    writeNew(asksDir(), `${ask.id}.json`, JSON.stringify(ask))
+  } catch (e) {
+    // Windows refuses the rename while a parallel hook writes the same call.
+    if (!existsSync(join(asksDir(), `${ask.id}.json`))) throw e
+  }
+}
+export function readAsk(id: string): Ask | undefined {
+  const file = join(asksDir(), `${id}.json`)
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Ask) : undefined
+}
+export const dropAsk = (id: string): void => rmSync(join(asksDir(), `${id}.json`), { force: true })
+/** Refused calls hold arguments, so they do not stay. */
+export function dropOldAsks(minutes: number): void {
+  if (existsSync(asksDir())) for (const f of readdirSync(asksDir())) if (Date.now() - statSync(join(asksDir(), f)).mtimeMs > minutes * 60_000) rmSync(join(asksDir(), f), { force: true })
+  if (existsSync(grantsDir())) for (const s of readdirSync(grantsDir())) if (Date.now() - statSync(grantsDir(s)).mtimeMs > CALL_DAYS * 864e5) rmSync(grantsDir(s), { recursive: true, force: true })
+}
+export const writeGrant = (session: string, mac: string, grant: { id: string; until: number }): void => writeNew(grantsDir(session), `${mac}.once`, JSON.stringify(grant))
+/**
+ * Uses up the approval for one call and returns its code. The rename is what uses it up, so of two calls at once only one gets it.
+ * Two installed copies of the hook judge one call twice; with the app's id for the call, the second gets the same answer.
+ */
+export function takeGrant(session: string, mac: string, call?: string): string | undefined {
+  const used = join(grantsDir(session), `${mac}.by.${call ?? randomBytes(8).toString('hex')}`)
+  if (!existsSync(used)) {
+    try {
+      renameSync(join(grantsDir(session), `${mac}.once`), used)
+    } catch {
+      if (!existsSync(used)) return
+    }
+  }
+  const { id, until } = JSON.parse(readFileSync(used, 'utf8')) as { id: string; until: number }
+  return Date.now() < until ? id : undefined
+}
+export interface EditWindow {
+  id: string
+  root: string
+  until: number
+}
+export const writeEdits = (session: string, w: EditWindow): void => writeNew(grantsDir(session), 'edits.json', JSON.stringify(w))
+export function readEdits(session: string): EditWindow | undefined {
+  const file = join(grantsDir(session), 'edits.json')
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as EditWindow) : undefined
+}
+export function clearApprovals(): void {
+  for (const dir of [asksDir(), grantsDir()]) rmSync(dir, { recursive: true, force: true })
+}
+const hostsFile = (): string => join(stateDir(), 'web-hosts.json')
+export function readHosts(): string[] {
+  if (!existsSync(hostsFile())) return []
+  const d = JSON.parse(readFileSync(hostsFile(), 'utf8')) as unknown
+  if (!Array.isArray(d) || !d.every((h) => typeof h === 'string')) throw new Error(`${hostsFile()} is damaged`)
+  return d
+}
+export const writeHosts = (hosts: readonly string[]): void => writeNew(stateDir(), 'web-hosts.json', JSON.stringify(hosts, null, 2) + '\n')
+
 export const clearTaint = (key: string): void => rmSync(sessionDir(key), { recursive: true, force: true })
 
 // ---------------------------------------------------------------- receipts waiting to be sealed
@@ -135,7 +240,7 @@ const callsDir = (): string => join(stateDir(), 'calls')
 const today = (): number => Math.floor(Date.now() / 864e5)
 export const callKey = (id: string): string => createHash('sha256').update(`airlock:call:${id}`).digest('hex')
 type Outcome = NonNullable<ReceiptContext['outcome']>
-export type CallMark = 'allowed' | 'refused' | 'reported' | Outcome['status']
+export type CallMark = 'allowed' | 'refused' | 'reported' | 'sealed' | Outcome['status']
 
 /** False when the mark was there already. Two gates can judge one call, so a refusal never replaces an ALLOW or the reverse. */
 export function markCall(key: string, mark: CallMark, data = ''): boolean {
@@ -150,7 +255,7 @@ export function markCall(key: string, mark: CallMark, data = ''): boolean {
 const callDays = (): string[] => (existsSync(callsDir()) ? readdirSync(callsDir()).filter((d) => /^\d+$/.test(d)) : [])
 export function callMarks(key: string): ReadonlySet<CallMark> {
   const days = callDays()
-  return new Set((['allowed', 'refused', 'reported'] as const).filter((m) => days.some((d) => existsSync(join(callsDir(), d, `${key}.${m}`)))))
+  return new Set((['allowed', 'refused', 'reported', 'sealed'] as const).filter((m) => days.some((d) => existsSync(join(callsDir(), d, `${key}.${m}`)))))
 }
 /** What `airlock observe` saw: whether the tool ran or failed, and for how long. */
 export function callOutcome(key: string): Outcome | null {
@@ -162,6 +267,18 @@ export function callOutcome(key: string): Outcome | null {
       return { status, ms: /^\d{1,12}$/.test(text) ? Number(text) : null }
     }
   return null
+}
+/** Notes about one call that are more than a mark: what an edit should do, and what it did. The first one written stays. */
+export function writeCallFile(key: string, kind: 'plan' | 'edits', data: string): void {
+  try {
+    writeFileSync(join(ensure(join(callsDir(), String(today()))), `${key}.${kind}`), data, { flag: 'wx', mode: 0o600 })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  }
+}
+export function readCallFile(key: string, kind: 'plan' | 'edits'): string | undefined {
+  const file = callDays().map((d) => join(callsDir(), d, `${key}.${kind}`)).find((f) => existsSync(f))
+  return file && readFileSync(file, 'utf8')
 }
 export function dropOldCalls(): void {
   for (const d of callDays()) if (Number(d) < today() - CALL_DAYS) rmSync(join(callsDir(), d), { recursive: true, force: true })
@@ -292,12 +409,64 @@ export interface Backup {
 export function readBackup(): Backup | undefined {
   const file = join(stateDir(), 'backup.json')
   if (!existsSync(file)) return
-  const b = JSON.parse(readFileSync(file, 'utf8')) as Backup
+  const b = JSON.parse(patiently(() => readFileSync(file, 'utf8'))) as Backup
   if (typeof b?.folder !== 'string' || !/^[0-9a-f]{8}$/.test(b.id) || !Number.isInteger(b.count)) throw new Error('backup.json is damaged; set the backup up again')
   return b
 }
 export const writeBackup = (b: Backup): void => writeNew(stateDir(), 'backup.json', JSON.stringify(b))
 export const dropBackup = (): void => rmSync(join(stateDir(), 'backup.json'), { force: true })
+
+// ---------------------------------------------------------------- where copies of the ledger go (`airlock audit`)
+
+export interface Audit {
+  url: string
+  /** The collector's public key. Its answers must be signed with it. */
+  key: JsonWebKey
+  tokenFile: string
+  deviceKey?: string
+  /** A random name for this record. */
+  ledger: string
+  /** What the collector has signed for, and when. */
+  count: number
+  head: string
+  log: string
+  at?: string
+  /** Why the last try failed. The next one may work. */
+  problem?: string
+  /** This record is not the one the collector has. Only a person can go on from here. */
+  mismatch?: string
+}
+const auditFile = (): string => join(stateDir(), 'audit.json')
+export function readAudit(): Audit | undefined {
+  if (!existsSync(auditFile())) return
+  const a = JSON.parse(readFileSync(auditFile(), 'utf8')) as Audit
+  if (typeof a?.url !== 'string' || typeof a.key !== 'object' || typeof a.tokenFile !== 'string' || !/^[0-9a-f]{32}$/.test(a.ledger) || !Number.isInteger(a.count)) throw new Error('audit.json is damaged; connect the collector again')
+  return a
+}
+export const writeAudit = (a: Audit): void => writeNew(stateDir(), 'audit.json', JSON.stringify(a))
+export const dropAudit = (): void => rmSync(auditFile(), { force: true })
+export const addAck = (line: string): void => writeFileSync(join(ensure(stateDir()), 'audit-acks.ndjson'), line + '\n', { flag: 'a', mode: 0o600 })
+export function readAcks(): string[] {
+  const file = join(stateDir(), 'audit-acks.ndjson')
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+}
+/** One sender at a time; false when another one is at work. A lock older than any try is from a crash. */
+export async function oneAtATime(run: () => Promise<void>): Promise<boolean> {
+  const lock = join(ensure(stateDir()), 'audit.lock')
+  if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 300_000) rmSync(lock, { force: true })
+  try {
+    writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
+  } catch (e) {
+    if (['EEXIST', 'EPERM'].includes((e as NodeJS.ErrnoException).code ?? '')) return false
+    throw e
+  }
+  try {
+    await run()
+    return true
+  } finally {
+    rmSync(lock, { force: true })
+  }
+}
 
 /** Installs a file-backed `navigator.storage.getDirectory()` so src/lib/ledger.ts runs unchanged in Node. */
 export function installOpfs(): void {

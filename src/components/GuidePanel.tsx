@@ -9,15 +9,18 @@ import { ViewHeading } from './ViewHeading'
 const TOPICS: { id: string; title: string; body: ReactNode }[] = [
   { id: 'refused', title: 'My agent was refused. What now?', body: <>
     <p>The message names the rule and the reason. The usual one: the agent read a web page, so shell commands and file edits are off for the rest of that session.</p>
-    <p><strong>Start a new session</strong> to get them back. If you have checked what the agent read, you can clear the session yourself:</p>
+    <p><strong>To allow just that call,</strong> read it and approve it in your own terminal, with the code from the message. Then tell the agent to try again:</p>
+    <Code>{`${NPM} approve <code>`}</Code>
+    <p>For an edit, add <code>--edits 15</code> to allow file edits in that project for 15 minutes.</p>
+    <p><strong>Start a new session</strong> to get everything back. If you have checked what the agent read, you can clear the session yourself:</p>
     <Code>{`${NPM} session reset --session <id>`}</Code>
     <p>To see what caused a refusal, use the receipt’s number:</p>
     <Code>{`${NPM} receipt replay 12`}</Code>
   </> },
   { id: 'default', title: 'What does it allow by default?', body: <ul>
     <li><strong>Reading files and searching code:</strong> allowed.</li>
-    <li><strong>Reading the web:</strong> allowed, but it turns off the two below.</li>
-    <li><strong>Shell commands and file edits:</strong> allowed until the session reads the web.</li>
+    <li><strong>Reading the web:</strong> allowed, but it turns off the two below. After that, the agent can still search, and open pages it has opened before or that a search found. Any other address could carry data out, so it is refused.</li>
+    <li><strong>Shell commands and file edits:</strong> allowed until the session reads the web. Commands that can destroy work, such as deleting your whole project or a forced push, always wait for your approval.</li>
     <li><strong>Tools nobody has classified,</strong> including your other MCP servers: refused until you add rules for them.</li>
   </ul> },
   { id: 'mcp', title: 'Allow one of my own MCP tools', body: <>
@@ -35,11 +38,11 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
   </> },
   { id: 'limits', title: 'What doesn’t it do?', body: <ul>
     <li><strong>It is a guardrail, not a sandbox.</strong> AirLock decides, and your agent’s own software enforces the answer.</li>
-    <li><strong>It doesn’t read shell output.</strong> A page fetched with <code>curl</code> in a shell command doesn’t count as reading the web.</li>
+    <li><strong>It reads commands as text.</strong> <code>curl</code> in a shell command counts as reading the web, and so does a script the agent wrote to do it. A program that was already in your project does not.</li>
     <li><strong>It works in command-line tools only.</strong> Desktop apps are not supported.</li>
     <li><strong>It does not work in Slack.</strong> Claude in Slack skips a repository’s hooks, and AirLock needs a hook to block anything.</li>
   </ul> },
-  { id: 'privacy', title: 'Does anything leave my computer?', body: <p>AirLock sends nothing to us or anyone else. The policy, the signing key and the receipts all stay on your device, with two exceptions that you choose: the optional cloud setup, which runs on Anthropic’s computer, and <code>receipt anchor</code>, which sends a scrambled fingerprint to public timestamp servers. Your agent still talks to its own provider as usual.</p> },
+  { id: 'privacy', title: 'Does anything leave my computer?', body: <p>AirLock sends nothing to us or anyone else. The policy, the signing key and the receipts all stay on your device, with three exceptions that you choose: the optional cloud setup, which runs on Anthropic’s computer, <code>audit connect</code>, which copies receipts to your organization’s collector, and <code>receipt anchor</code>, which sends a scrambled fingerprint to public timestamp servers. Your agent still talks to its own provider as usual.</p> },
 ]
 
 export function GuidePanel({ onConnect, onReceipts, onDocs }: { onConnect: () => void; onReceipts: () => void; onDocs: () => void }) {

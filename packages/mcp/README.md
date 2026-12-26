@@ -124,16 +124,38 @@ git push origin HEAD refs/notes/airlock/<commit>  # `commit sign` prints this li
 ```
 
 The summary is a Git note. It has the commit, the time span, how many tool calls were checked, refused, sent for approval or ran
-unchecked, the names of the agents, the hashes of the policies, and the ledger's length and hash. It covers **everything AirLock
-recorded on your computer in that time, in every project**, and anyone who can read the repository can read it. The time span
-starts a day before the work did, and `verify` works that out again from the commits.
+unchecked, the names of the agents, the hashes of the policies, the ledger's length and hash, and a label for each changed file. It
+counts the calls made in this repository, and those that do not say where they were made (all calls from before 0.1.15). Anyone who
+can read the repository can read it. The time span starts a day before the work did, and `verify` works that out again from the commits.
+
+### Which changes the record explains
+
+Since 0.1.15, for Claude Code and Codex, both commands list the changed files:
+
+| Label | Meaning |
+|---|---|
+| Covered | Recorded agent edits lead, without a gap, from the old text of the file to the new text |
+| Partly covered | Agent edits were recorded, but something else changed the file too |
+| Unknown | No recorded edit explains the change |
+
+**AirLock cannot tell a person's own edit from an agent that got around it.** Both are unknown. So is a file that a shell command, a
+formatter or a package manager changed, a renamed file, a notebook, a link, and any work done before you updated. A label says
+where a change came from, not that it is safe.
+
+Before an edit, AirLock works out what the file should become. It records the edit only if the file became exactly that, so a change
+made while you were being asked for permission is not covered. Your receipts get keyed hashes, without file names or text. The signed
+summary has the file names, which are in the commit anyway. `verify` works out the list of changed files itself, so a file that the
+summary leaves out is unknown.
+
+The labels do not fail the check. To require that every change is covered, add `--require-covered`. Most projects should not start there.
 
 `commit verify` exits 1 when:
 
 - the commit has no summary, or the summary was signed for another commit, edited, or signed with a key that is not listed;
 - it does not go back far enough to cover the commits since `--base`;
 - a tool ran without being checked, or although AirLock had refused it;
-- `--policy <sha256>` is given and another policy decided a call. A passing run prints the hashes it saw.
+- `--policy <sha256>` is given and another policy decided a call. A passing run prints the hashes it saw;
+- `--require-covered` is given and a changed file is partly covered or unknown.
 
 Refused calls do not fail it: a refusal is AirLock working.
 
@@ -149,7 +171,7 @@ Then add `.github/workflows/airlock.yml`:
 
 ```yaml
 name: airlock
-on: pull_request_target
+on: pull_request
 permissions:
   contents: read
 jobs:
@@ -158,25 +180,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - env:
           HEAD: ${{ github.event.pull_request.head.sha }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch origin "$HEAD"
           git fetch origin "+refs/notes/airlock/$HEAD:refs/notes/airlock/$HEAD" || true
-          npx -y @victorydriveventures/airlock-mcp@0.1.14 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
+          npx -y @victorydriveventures/airlock-mcp@0.1.15 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
 ```
 
-`pull_request_target` takes this file and the signers list from your default branch, so a pull request cannot change its own check.
-Keep it that way: never check out or run the pull request's code in this job. To block merges, make the check required in the
-branch's rules. Every new commit, also after a rebase, needs a new `commit sign`. Pull requests from forks have no summary in your
-repository, so they fail. The commands were tested on Windows and Ubuntu; the workflow has not been run on GitHub yet.
+The signers list comes from the base branch, so a pull request cannot add a key for itself. GitHub takes the workflow file from the pull
+request, so **a pull request can change its own check**. Require a code owner's review for changes under `.github/`. Never check out or run
+the pull request's code in this job. To block merges, make the check required in the branch's rules. Every new commit, also after a rebase,
+needs a new `commit sign`. Pull requests from forks have no summary in your repository, so they fail.
+
+Up to 0.1.14 this page used `pull_request_target`, which GitHub now blocks in public repositories by default. The check then fails to
+start. Use the workflow above instead of turning that protection off. A [public test](https://github.com/victory-drive-ventures/airlock-coverage-test)
+has nine example branches, and planted changes that the check has to find.
 
 ### What it proves
 
 It proves that someone with a listed key signed this summary for this commit. It is that person's statement, not proof of which
-lines an agent wrote:
+lines an agent wrote. The labels come from the signer's computer too, and someone who controls it can sign false ones:
 
 - Work done while AirLock was off, or on another computer, is not in it. "No agent activity" can mean either.
 - Only Claude Code and Codex report tools that ran unchecked. For other agents that count stays 0.
@@ -218,7 +246,7 @@ Your agent talks to the service directly, so nothing passes through AirLock's ma
 | Is on the service's refused list: such as merging, deleting records, moving money, deciding who has access, changing security settings, or running any code or API call it is given. `service add` prints the list | Refused |
 | Anything else, including tools the service adds later | Refused |
 
-So an agent that has read a page, an issue or a channel cannot edit or post in the same session. Start a new session for that.
+So an agent that has read a page, an issue or a channel cannot edit or post in the same session, unless you [approve the call](#allow-one-refused-call).
 A documentation lookup counts as outside content too, and Playwright can open and read pages but not click or type.
 
 Some servers put reading and changing, or every kind of change, behind one tool. A rule that sees only the name cannot tell those
@@ -233,9 +261,49 @@ interface. Patient records it reads also go to the company behind your agent's m
 Not covered yet: the records in a Veeva Vault, whose tools differ in each company. Vanta and Kong don't publish the names of their tools, each company picks its own tools in Workday and Snowflake, and
 Rippling, Composio, Cloudflare and Square have one tool that can do almost anything. AirLock refuses their tools unless you write rules of your own.
 
-**Reading stays allowed after outside content, and that can carry data out:** a web address or a search text that the agent sends
-may hold something it has read. This is true of an agent's own web tools as well. The rules go by a tool's name and do not look
-at what is in the call.
+**Reading a service stays allowed after outside content,** and what the agent asks a service, that service sees. Tools that open any web
+address are held more tightly: see below.
+
+## After outside content
+
+Once a session has read something other people can write, hidden instructions may be steering the agent. AirLock then refuses:
+
+- **Commands, edits and posts.** `curl`, `wget`, `gh issue view` and the like in a shell command, or in a script it runs, count as reading outside content too.
+- **Web addresses it does not know,** because an address can carry data out. The agent can still open a page it has opened before,
+  one a search returned (not in Copilot CLI, which has no search tool), and any page on a host you allowed with `web allow <host>`.
+- **Searches** that are very long, or hold an unknown address or something that looks like a key or an email address.
+
+### Commands that can destroy work
+
+`rm -rf` on your whole project or outside it, a forced push, `git reset --hard`, `terraform destroy`, `DROP TABLE` and similar commands wait for a person,
+even when the session has read nothing. Ordinary cleaning, such as `rm -rf dist`, does not. It is a list, so it does not catch every
+harmful command, and the receipt of an allowed command says that AirLock did not judge it.
+
+### Allow one refused call
+
+The refusal ends with a code. In your own terminal:
+
+```sh
+npx @victorydriveventures/airlock-mcp approve 4f2a1c9e                # this exact call, once
+npx @victorydriveventures/airlock-mcp approve 4f2a1c9e --edits 15     # or file edits in this project, for 15 minutes
+```
+
+It shows you the whole call first. The agent cannot run this itself, the session stays marked, and the receipt says that you approved it. Payments
+and customer records can't be approved this way. [What it covers](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/packages/cli/README.md#approve-and-web).
+
+## Keep a copy your computer cannot change
+
+Your receipts are signed on your own computer, so someone who controls it could replace them all. An organization can run a collector that
+keeps its own copy and signs for it with its own key:
+
+```sh
+npx @victorydriveventures/airlock-mcp audit connect https://audit.example.com --key collector.jwk --token-file token.txt
+```
+
+Off until you connect it. Receipts name tools, agents and decisions, and hold no arguments and no output. This package has no collector:
+[what one must do](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/AUDIT-COLLECTOR-v1.md).
+
+## How the service rules are applied
 
 The rules also go by the server's name in your agent: give it the name above, and the service's own address. They are in
 `~/.airlock/service-tools.json`, which AirLock ignores when `AIRLOCK_TOOL_MAP` names a file of your own.
@@ -288,7 +356,7 @@ npx @victorydriveventures/airlock-mcp receipt verify --ledger opfs --require-pq
 ```
 
 The signatures show that sealed receipts were not changed. They do not stop someone who can replace the whole folder, keys
-included; `receipt backup` is for that.
+included; `receipt backup` and `audit` are for that.
 
 **Stronger setting.** Set `AIRLOCK_PQ=ML-DSA-87` where your agent runs, to seal with ML-DSA-87 and a SHA-384 of the ledger. AirLock then
 seals with nothing weaker: without Node 24 it keeps the receipts and exits 1. With it set, `--require-pq` also refuses ML-DSA-65.

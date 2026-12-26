@@ -31,6 +31,8 @@ that decided it (since 0.1.10), so you can trace one decision back to these rule
 
 ## What to know
 
+- **The policy changes in 0.1.15,** so its hash does too. Receipts no longer call an allowed command read-only or free of risk. What the
+  Rego allows and refuses is the same. Versions up to 0.1.14 are compared with their own tag, and still match npm.
 - **Line endings.** Most versions up to 0.1.13 were packed on Windows, and some of their text files have Windows line endings on
   npm. The script ignores that difference, and says how many files it applies to.
 - **0.1.0 to 0.1.4.** npm's `policy.wasm` has other bytes than the Rego compiles to now. For 0.1.2 to 0.1.4 that is because OPA wrote

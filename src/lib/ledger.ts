@@ -47,6 +47,13 @@ export interface LedgerEntry {
   }
 }
 
+/** One file an agent's editing tool changed: keyed hashes of its path and of its content before and after, or `absent`. */
+export interface FileEdit {
+  path: string
+  before: string
+  after: string
+}
+
 /** What a v1 receipt has no field for. See packages/cli/README.md, "The context record". */
 export interface ReceiptContext {
   v: 1
@@ -68,6 +75,14 @@ export interface ReceiptContext {
    * agent. `refused`: the lease did not cover the call. `parent` and `requested`: the rights compared when a helper was started.
    */
   lease?: { sha256: string | null; refused?: string; parent?: string[]; requested?: string[] }
+  /**
+   * What the call held beyond what its tool's name says. `control`: it would change AirLock itself. `destructive`: a command
+   * that can destroy work, so a person has to approve it. `downloads`: a command that brings in outside content. `network_path`: a file on another computer. `sends_address`, `sends_search`: after outside content,
+   * a web address or a search that could carry data out.
+   */
+  content?: 'control' | 'destructive' | 'downloads' | 'network_path' | 'sends_address' | 'sends_search'
+  /** The policy did not allow this call by itself, because of outside content or what it can destroy, and a person approved it: `id` is the code they typed. */
+  approval?: { id: string; scope: 'call' | 'edits' }
   /** Keyed, because a plain hash of a short argument can be guessed. The key never leaves the state folder. */
   action: { alg: 'HMAC-SHA256'; kid: string; mac: string }
   /** `main`, a short hash naming one subagent of the session, or null when the app does not say. */
@@ -81,6 +96,10 @@ export interface ReceiptContext {
    * Null: no result was seen, so it may have been declined, stopped partway or still running.
    */
   outcome: { status: 'ran' | 'failed' | 'finished'; ms: number | null } | null
+  /** The Git repository the app was working in, as a keyed hash. Left out when that is not known. */
+  project?: string
+  /** The files this call changed exactly as it asked to. Added when sealed, like `outcome`. */
+  files?: FileEdit[]
 }
 
 const SEVERITY_ID: Record<BlastRadius, number> = {

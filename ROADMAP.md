@@ -1,14 +1,15 @@
 # Roadmap
 
-**Nothing on this page is built yet.** It says what we plan to try, and what each idea can't do. What AirLock does today is in the
+**Part 1 is in version 0.1.15. Nothing else on this page is built yet.** It says what we plan to try, and what each idea can't do. What
+AirLock does today is in the
 [README](README.md) and in [the package's own page](packages/mcp/README.md).
 
 The aim is a signed, checkable record of what your coding agents did before you merge.
 
 ## 1. Show what the record missed
 
-`airlock commit sign` signs a summary of what AirLock recorded. It can't show what AirLock never saw. We plan a check for pull
-requests that compares each changed file with the receipts:
+`airlock commit sign` signs a summary of what AirLock recorded. Up to 0.1.14, it couldn't show what AirLock never saw. Now a check for pull
+requests compares each changed file with the receipts:
 
 | Result | Meaning |
 |---|---|
@@ -16,12 +17,13 @@ requests that compares each changed file with the receipts:
 | Partly covered | Some edits were recorded, but something else also changed the file |
 | Unknown | No recorded edit explains the change |
 
-To do this, AirLock would record a hash of a file before and after each edit. The summary would cover one repository, not everything on
+To do this, AirLock records a hash of a file before and after each edit. The summary covers one repository, not everything on
 the computer. The first version is for Claude Code and Codex.
 
 **What it can't do:** tell a person's own edit from an agent that got around AirLock. Both are "unknown".
 
-**Done when** it catches planted bypasses in a public test repository.
+**Done:** it catches the planted bypasses in a [public test repository](https://github.com/victory-drive-ventures/airlock-coverage-test).
+**Not known yet:** how many changes are "unknown" in everyday projects. Files changed by a shell command or a formatter always are.
 
 ## 2. Use a shared format
 

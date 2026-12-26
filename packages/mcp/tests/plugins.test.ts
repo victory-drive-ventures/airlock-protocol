@@ -29,7 +29,7 @@ const line = (c: Command) => [c.command, ...(c.args ?? [])].join(' ')
 
 const HOOK = 'gate --hook pre-tool-use --fail-closed'
 const AGENT: Record<string, string> = { antigravity: 'antigravity', claude: 'claude-code', codex: 'codex', copilot: 'copilot', cursor: 'grok-build', devin: 'devin' }
-const OBSERVE: Record<string, string> = { claude: 'observe --hook post-tool-use --agent claude-code', codex: 'observe --hook post-tool-use --agent codex' }
+const OBSERVE: Record<string, string> = { claude: 'observe --hook post-tool-use --agent claude-code', codex: 'observe --hook post-tool-use --agent codex', antigravity: 'observe --hook post-tool-use --agent antigravity', cursor: 'observe --hook post-tool-use --agent grok-build', devin: 'observe --hook post-tool-use --agent devin' }
 const SEAL = 'receipt seal --ledger opfs'
 // What the client's shell does when node cannot run. Codex, Claude Code and Grok Build have a setting for it instead.
 const GUARD: Record<string, string> = { antigravity: ' || cat ./unavailable.json || type unavailable.json', devin: ' || exit 2' }
@@ -47,7 +47,7 @@ describe('plugins/', () => {
     expect([...new Set(gates.map((c) => c.plugin))].sort()).toEqual(NAMES)
     // Evidence after the fact, where the client's post-tool events were checked. It never stands in for the gate.
     const observers = commands(PLUGINS).filter((c) => line(c).includes(' observe '))
-    expect(observers.map((c) => c.plugin)).toEqual([...Array(4).fill('claude'), 'codex'])
+    expect(observers.map((c) => c.plugin)).toEqual(['antigravity', ...Array(4).fill('claude'), 'codex', 'cursor', 'devin'])
     for (const c of observers) expect(line(c).endsWith(OBSERVE[c.plugin]!)).toBe(true)
     for (const c of gates) expect(line(c).endsWith(`${HOOK} --agent ${AGENT[c.plugin]}` + (output[c.plugin] ?? '') + (GUARD[c.plugin] ?? ''))).toBe(true)
   })

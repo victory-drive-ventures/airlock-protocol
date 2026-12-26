@@ -44,7 +44,7 @@ test_local_read_allowed_with_internal_verified if {
         "taint_lineage": ["INTERNAL_VERIFIED"],
     }
     d.allow
-    d.blast_radius == "NONE"
+    d.blast_radius == "LOW"
 }
 
 test_local_read_allowed_with_principal_signed if {
@@ -679,7 +679,9 @@ test_devops_gate_allows_local_test_and_lint if {
         "limit": 0,
     }
     d.allow
-    d.blast_radius == "NONE"
+    # This rule sees no command, so its receipt may not call one read-only or harmless.
+    contains(d.reason, "did not judge the command")
+    d.blast_radius == "MEDIUM"
 }
 
 test_devops_gate_denied_local_run_without_verified_taint_regression if {
@@ -714,7 +716,7 @@ test_devops_gate_allows_prod_deploy_with_quorum if {
         "limit": 0,
     }
     d.allow
-    d.blast_radius == "MEDIUM"
+    d.blast_radius == "HIGH"
 }
 
 test_gov_gate_denied_on_cross_classification_spill if {
@@ -876,22 +878,29 @@ threshold_gated_actions := [
     {"action": "travel.booking.kyc_interlock", "taint_lineage": [], "attestation_scheme": "Noir/UltraHonk"},
 ]
 
-is_unescalated_allow(d) if {
+is_unescalated_allow(_, d) if {
     d.allow == true
     d.blast_radius in {"LOW", "NONE"}
+}
+
+# An ordinary command can do anything, so its receipt says MEDIUM, and the
+# escalated ones say HIGH.
+is_unescalated_allow("devops.code.shell_and_deploy_gate", d) if {
+    d.allow == true
+    d.blast_radius == "MEDIUM"
 }
 
 test_invariant_at_cap_is_unescalated_allow if {
     every case in threshold_gated_actions {
         d := decision with input as object.union(case, {"amount": 50.00, "limit": 50.00})
-        is_unescalated_allow(d)
+        is_unescalated_allow(case.action, d)
     }
 }
 
 test_invariant_penny_over_cap_always_escalates if {
     every case in threshold_gated_actions {
         d := decision with input as object.union(case, {"amount": 50.01, "limit": 50.00})
-        not is_unescalated_allow(d)
+        not is_unescalated_allow(case.action, d)
     }
 }
 

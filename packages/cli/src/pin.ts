@@ -154,7 +154,7 @@ async function relay(name: string, command: string, args: readonly string[]): Pr
 
 const hash = (text: string): string => sha256(text).slice(0, 12)
 /** Shows characters that a terminal would hide or act on, so nothing in a description goes unseen. */
-const visible = (text: string): string => text.replace(/[^\P{C}\n]|[\ufe00-\ufe0f]|[\u2028\u2029\u115f\u1160\u3164\uffa0]|[\u{e0100}-\u{e01ef}]/gu, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
+export const visible = (text: string): string => text.replace(/[^\P{C}\n]|[\ufe00-\ufe0f]|[\u2028\u2029\u115f\u1160\u3164\uffa0]|[\u{e0100}-\u{e01ef}]/gu, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
 const pretty = (text: string): string[] => {
   const value: unknown = text === TWICE ? text : JSON.parse(text)
   // Lines of a description stay separate lines, so a change shows up where it is.

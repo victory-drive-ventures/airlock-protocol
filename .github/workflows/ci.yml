@@ -114,6 +114,18 @@ jobs:
         with: { node-version: '${{ matrix.node }}', package-manager-cache: false }
       - run: sh packages/cli/tests/fail-closed.sh
 
+  package-windows:
+    name: package fails closed, Windows PowerShell
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *tarmac
+      - *node
+      - *install
+      - run: npm run build:packages
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File packages/cli/tests/fail-closed.ps1
+
   release:
     name: npm package matches this source
     runs-on: ubuntu-latest

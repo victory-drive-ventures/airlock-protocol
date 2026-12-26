@@ -12,6 +12,18 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "search_web",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/airlock.mjs observe --hook post-tool-use --agent antigravity",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "type": "command",

@@ -99,6 +99,19 @@ CLI on Windows 11 and Ubuntu, each in an empty profile. `connect claude-code --m
 and as root on Ubuntu. A normal user could not change it, and a real model's command after a web read was refused, also in a project
 that sets `disableAllHooks`, `NODE_OPTIONS` and `AIRLOCK_TOOL_MAP`. It has not been tried on macOS, or through Intune or Jamf.
 
+For 0.1.15 (2026-12-26), the labels of `commit sign`: Claude Code 2.1.358 with a real model edited three files on Windows 11, and Codex
+0.180.0 with a stand-in model patched four on Ubuntu. Their own edits were covered. A line added to one of those files by hand, a file
+made by hand and files changed by a shell command were not.
+
+Also for 0.1.15 (2026-12-26), commands: in Claude Code with a real model on Windows 11, `terraform destroy` waited for a person in a clean
+session, and after a `curl` download the next command was refused. On Ubuntu, `approve` was run in a real terminal: a wrong code
+changed nothing, the right one allowed that command once, and the same command was refused the time after.
+
+Also for 0.1.15 (2026-12-26, Windows 11, real models), the hook that records what a web search returned: Devin searched, AirLock allowed a
+page the search had found (Devin's own prompt then declined it), and refused another address and a command. Antigravity searched and was
+refused a command; it had no tool for reading a page in that mode. In Grok Build the search result was captured, but the account reached its
+usage limit before a full session, so its hooks were only run on the captured calls.
+
 For 0.1.14 (2026-12-26), Claude Code on Windows 11 ran against live Stripe, Sentry, Datadog, Atlassian, Figma, Vercel, PostHog,
 PagerDuty, Okta, HubSpot and Salesforce accounts. In each one a real read worked and AirLock refused a call
 it does not allow; in Atlassian, sending feedback was refused only after outside content had been read. The
@@ -198,7 +211,7 @@ printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo selftest"},"sessi
 
 - **Reading the web locks the shell.** After a web fetch or search, the session is tainted
   `UNTRUSTED_EXTERNAL`, and the policy refuses shell commands and file edits for the rest of that
-  session. A person can lift it with
+  session. A person can allow one call with the code in the refusal (`approve <code>`), or lift it all with
   `node ./packages/mcp/dist/index.js session reset --session <id>`.
 - **Unknown tools are refused.** This includes every MCP tool that you have not classified. Add them:
 
@@ -209,7 +222,10 @@ printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo selftest"},"sessi
 - **Clients without a session id** (MCP 2026-07-28 sends an opaque `requestState` instead) share one
   taint record, because a new `requestState` must not wash taint away. Reset it with
   `session reset --stateless`.
-- **Shell output is not inspected.** `curl` in a shell command does not taint the session.
+- **Web addresses are checked too.** After outside content, only known ones open. Those are pages the session
+  has already opened, pages a search returned, and hosts a person allowed with `web allow <host>`. Copilot CLI has no search tool.
+- **Commands are read as text.** `curl` in a shell command taints the session. So does a
+  shell script or `npm run` command that uses it, and any script the session wrote itself. Your project's other programs do not.
 
 ## Devin Cloud
 

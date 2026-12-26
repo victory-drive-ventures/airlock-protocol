@@ -131,6 +131,19 @@ describe('connect.mjs', () => {
     }
   })
 
+  it('updates its own hooks from before 0.1.13, which did not run after a web search', () => {
+    for (const [agent, file] of [['devin', '.devin/hooks.v1.json'], ['grok-build', '.grok/hooks/airlock.json']] as const) {
+      const dir = project()
+      expect(connect(agent, '--project', dir).status).toBe(0)
+      const now = readFileSync(join(dir, file), 'utf8')
+      const old = JSON.parse(now)
+      delete (old.hooks ?? old).PostToolUse
+      writeFileSync(join(dir, file), JSON.stringify(old))
+      expect(connect(agent, '--project', dir).status).toBe(0)
+      expect(readFileSync(join(dir, file), 'utf8')).toBe(now)
+    }
+  })
+
   it('leaves the project untouched when it already has other hooks or broken JSON', () => {
     const dir = project()
     mkdirSync(join(dir, '.devin'))

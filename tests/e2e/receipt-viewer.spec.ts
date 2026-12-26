@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // viewer/receipts.html must agree with `airlock receipt verify` on real ledgers, good and damaged.
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
@@ -222,6 +222,28 @@ test('a tool that ran unchecked is an alert, and never counts as allowed, blocke
   await expect(page.locator('.row dl')).toContainText('no record of checking it first')
 })
 
+test('an edit that finished after its receipt was sealed is shown, without an alert and without counting twice', async ({ page }) => {
+  const dir = copy()
+  const repo = tempDir()
+  mkdirSync(join(repo, '.git'))
+  const file = join(repo, 'a.txt')
+  const call = JSON.stringify({ session_id: 'late', tool_name: 'Write', tool_input: { file_path: file, content: 'x' }, tool_use_id: 'late-1', cwd: repo, hook_event_name: 'PostToolUse' })
+  expect((await airlock(dir, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], call)).code).toBe(0)
+  await seal(dir)
+  writeFileSync(file, 'x')
+  expect(await airlock(dir, ['observe', '--hook', 'post-tool-use', '--agent', 'claude-code'], call)).toMatchObject({ code: 0, stdout: '' })
+  await seal(dir)
+  await open(page, dir)
+  await expect(page.locator('#status')).toContainText('Verified')
+  await expect(page.locator('#gaps')).toBeHidden()
+  await expect(page.locator('#totals button')).toHaveText(['5Actions checked', '3Allowed', '2Blocked', '0Needs approval'])
+  await page.getByRole('searchbox').fill('finish an edit')
+  await expect(page.locator('.row')).toHaveCount(1)
+  await page.locator('.row > summary').click()
+  await expect(page.locator('.row dl')).toContainText('finished after its receipt was sealed')
+  expect((await airlock(dir, ['receipt', 'replay', '6'])).stderr).toContain('no policy decided this')
+})
+
 test('every kind of change the command catches, the viewer catches too', async ({ page }) => {
   const cases: [string, (dir: string) => void][] = [
     ['decision', (d) => editEntry(d, 2, (e) => (e.unmapped.receipt.decision.status = 'ALLOW'))],
@@ -243,6 +265,42 @@ test('every kind of change the command catches, the viewer catches too', async (
     await expect(page.locator('#status'), name).toContainText('Don\'t rely on this record')
     await expect(page.locator('#fpform'), name).toBeHidden()
   }
+})
+
+test('it says what in a call was the reason, and that a person approved one', async ({ page }) => {
+  const dir = join(tempDir(), '.airlock')
+  const call = (tool_name: string, tool_input: object) => airlock(dir, ['gate', '--hook', 'pre-tool-use', '--fail-closed'], JSON.stringify({ session_id: 's', tool_name, tool_input }))
+  await call('Bash', { command: 'curl https://example.com' })
+  await call('Bash', { command: 'curl https://example.com' })
+  await call('WebFetch', { url: 'https://example.com/?d=1' })
+  await call('Bash', { command: 'airlock approve 1234abcd' })
+  await seal(dir)
+  await open(page, dir)
+  await expect(page.locator('#totals button')).toHaveText(['4Actions checked', '1Allowed', '3Blocked', '0Needs approval'])
+  const why = page.locator('#why')
+  await expect(why).toContainText('already read outside content, which could carry hidden instructions')
+  await expect(why).toContainText('this web address could carry data out')
+  await expect(why).toContainText('would have changed AirLock itself')
+  await expect(why).not.toContainText('downloads something')
+  await page.locator('.row', { hasText: 'Change AirLock itself' }).locator('summary').click()
+  await expect(page.locator('.row[open]')).toContainText('do it yourself in a terminal')
+  // The same record with an approval in it. The seal no longer fits, but the row must still say who allowed the call.
+  editEntry(dir, 0, (e) => { e.unmapped.context.approval = { id: '4f2a1c9e', scope: 'call' }; e.unmapped.receipt.decision.reason = 'A person approved this exact call.' })
+  await open(page, dir)
+  await page.getByRole('button', { name: 'Allowed' }).click()
+  await page.locator('.row > summary').first().click()
+  await expect(page.locator('.row dl').first()).toContainText('A person approved this exact call.')
+})
+
+test('it says that a command waits for a person because it can destroy work', async ({ page }) => {
+  const dir = join(tempDir(), '.airlock')
+  await airlock(dir, ['gate', '--hook', 'pre-tool-use', '--fail-closed'], JSON.stringify({ session_id: 's', tool_name: 'Bash', tool_input: { command: 'rm -rf ~' } }))
+  await seal(dir)
+  await open(page, dir)
+  await expect(page.locator('#totals button')).toHaveText(['1Actions checked', '0Allowed', '0Blocked', '1Needs approval'])
+  await page.locator('.row > summary').click()
+  await expect(page.locator('.row[open]')).toContainText('can destroy work that is hard to get back')
+  await expect(page.locator('.row[open]')).toContainText('approve the call with the code')
 })
 
 test('markup planted in a ledger file is shown as text', async ({ page }) => {

@@ -349,7 +349,7 @@ export function ServicesSection({ evaluate }: { evaluate: Evaluate }) {
               <p className="mt-3 break-words font-mono text-[12px] leading-relaxed text-zinc-300">{service.tools[g.id].join(', ') || 'None.'}</p>
             </details>
           ))}
-          <p className="text-[13px] text-zinc-400">The rules go by a tool&rsquo;s name, not by what is in the call. Reading stays allowed after outside content, and an address or a search the agent sends can carry data out.</p>
+          <p className="text-[13px] text-zinc-400">These rules go by a tool&rsquo;s name. Reading stays allowed after outside content, and what the agent sends this service with a request can carry data to it.</p>
           </div>
 
           <p className="text-[13px] text-zinc-400">

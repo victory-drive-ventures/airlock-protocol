@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The command contract. @victorydriveventures/airlock-mcp and the hooks inside the plugins dispatch here.
+import { runApprove, runWeb } from './approve'
+import { runAudit } from './audit'
 import { runCommit } from './commit'
 import { runGate, sessionKey } from './gate'
 import { err, out } from './io'
@@ -19,12 +21,15 @@ export const USAGE = `Usage:
   airlock receipt backup (--folder <path> | --off)
   airlock receipt anchor [--check]
   airlock receipt replay <number | hash>
+  airlock audit (connect <https address> --key <public key file> --token-file <file> [--device-key <SSH key file>] | status | send | off)
   airlock policy check [--json]
   airlock commit sign --base <branch> [--commit <rev>] [--key <file>]
-  airlock commit verify --base <rev> --allowed-signers <file> [--commit <rev>] [--policy <sha256>]
+  airlock commit verify --base <rev> --allowed-signers <file> [--commit <rev>] [--policy <sha256>] [--require-covered]
   airlock service (list | add <name> | remove <name>)
   airlock lease (list | limit <helper type> --can read,web,change,agents | unlimit <helper type> | verify <hash>)
   airlock pin (run <name> -- <server command> | show <name> [tool] | approve <name>)
+  airlock approve (<code> [--edits <minutes>] | revoke)
+  airlock web (list | allow <host> | remove <host>)
   airlock session reset (--session <id> | --stateless)
 `
 
@@ -32,6 +37,9 @@ export const USAGE = `Usage:
 export async function dispatch(args: readonly string[]): Promise<number | null> {
   const [command, ...rest] = args
   if (command === 'gate') return runGate(rest)
+  if (command === 'approve') return runApprove(rest)
+  if (command === 'audit') return runAudit(rest)
+  if (command === 'web') return runWeb(rest)
   if (command === 'observe') return runObserve(rest)
   if (command === 'receipt') return runReceipt(rest)
   if (command === 'commit') return runCommit(rest)

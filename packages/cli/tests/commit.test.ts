@@ -62,7 +62,7 @@ describe('airlock commit', () => {
     expect((await r.verify('--policy', policy)).code).toBe(0)
     expect(await r.verify('--policy', '0'.repeat(64))).toMatchObject(fails('another policy'))
     const { summary } = JSON.parse(r.note(sha))
-    expect(Object.keys(JSON.parse(summary)).sort()).toEqual(['apps', 'checked', 'commit', 'ledger', 'needs_approval', 'policies', 'refusal_ignored', 'refused', 'since', 'type', 'unchecked', 'until', 'v'])
+    expect(Object.keys(JSON.parse(summary)).sort()).toEqual(['apps', 'checked', 'commit', 'files', 'ledger', 'needs_approval', 'policies', 'refusal_ignored', 'refused', 'since', 'type', 'unchecked', 'until', 'v'])
     // What CI has: the commits, the note and the signers file, and no AirLock folder.
     const clone = tempDir()
     execFileSync('git', ['clone', '-q', '--bare', r.dir, clone])

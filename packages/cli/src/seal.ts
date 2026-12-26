@@ -5,16 +5,19 @@ import { createHash } from 'node:crypto'
 import type { HorizonTextSignature } from '@airlock/tarmac/internal/cove'
 import type { ContestabilityReceipt } from '../../../src/lib/airlock'
 import { appendToLedger, type LedgerEntry, type ReceiptContext } from '../../../src/lib/ledger'
+import { ASK_MINUTES } from './approve'
 import { runAnchor } from './anchor'
+import { auditAfterSeal } from './audit'
 import { backupAfterSeal, setUpBackup } from './backup'
 import { parseContext } from './context'
+import { editsOf } from './coverage'
 import { err, GateError, option, out, rejectUnknown } from './io'
 import { checkSeal, signSeal, strongPq } from './pq'
 import { runReplay } from './replay'
-import { callOutcome, dropOldCalls, dropOldLeases, dropPending, installOpfs, publishKey, readKey, readLines, readPending, withLock } from './state'
+import { callOutcome, dropOldCalls, dropOldAsks, dropOldLeases, dropPending, installOpfs, markCall, publishKey, readKey, readLines, readPending, withLock } from './state'
 
 export const LEDGER = 'airlock-ledger.ndjson'
-const SEALS = 'airlock-seals.ndjson'
+export const SEALS = 'airlock-seals.ndjson'
 const GENESIS = '0'.repeat(64)
 
 /** Signs the ledger head. `prev` chains seals, so one cannot be removed from the middle. */
@@ -128,6 +131,11 @@ function readContext(file: string, text: string): ReceiptContext {
   return context
 }
 
+const withEdits = (key: string): Pick<ReceiptContext, 'files'> => {
+  const files = editsOf(key)
+  return files ? { files } : {}
+}
+
 export function seal(): Promise<LedgerState> {
   return withLock(async () => {
     const strong = strongPq()
@@ -141,7 +149,9 @@ export function seal(): Promise<LedgerState> {
       if (context && context.receipt_sha256 !== rid) throw new Error('a pending receipt has the context of another receipt')
       // Already appended by a run that stopped before it could clear the pending file.
       if (before.rids.has(rid)) continue
-      ;({ seq: count, head } = await appendToLedger(receipt, 'airlock-mcp', /^cli-(?:gate|observe)@([a-z0-9-]+):/.exec(receipt.scenario_id)?.[1], context?.call ? { ...context, outcome: callOutcome(context.call) } : context))
+      // Marked before the edits are read, and `airlock observe` looks for the mark after it saved them: one of the two always sees the other.
+      if (context?.call) markCall(context.call, 'sealed')
+      ;({ seq: count, head } = await appendToLedger(receipt, 'airlock-mcp', /^cli-(?:gate|observe)@([a-z0-9-]+):/.exec(receipt.scenario_id)?.[1], context?.call ? { ...context, outcome: callOutcome(context.call), ...withEdits(context.call) } : context))
     }
     if (count > before.sealed) {
       let { log: digest } = before
@@ -158,6 +168,7 @@ export function seal(): Promise<LedgerState> {
     for (const p of pending) dropPending(p.file)
     dropOldCalls()
     dropOldLeases()
+    dropOldAsks(ASK_MINUTES)
     return { ...before, count, head, sealed: count }
   })
 }
@@ -193,7 +204,10 @@ export async function runReceipt(args: readonly string[]): Promise<number> {
     const output = option(rest, '--output')
     if (output !== undefined && output !== 'agent-plugins' && output !== 'exit-code') throw new GateError('usage', '--output must be exit-code or agent-plugins')
     const s = verb === 'seal' ? await seal() : await verifyLedger()
-    if (verb === 'seal') backupAfterSeal()
+    if (verb === 'seal') {
+      backupAfterSeal()
+      await auditAfterSeal(s.sealed)
+    }
     if (s.count === 0) {
       err('airlock: no receipts yet\n')
       return 0
