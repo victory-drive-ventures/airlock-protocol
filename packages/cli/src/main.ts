@@ -6,7 +6,7 @@ import { runReceipt } from './seal'
 import { clearTaint } from './state'
 
 export const USAGE = `Usage:
-  airlock gate --hook pre-tool-use --fail-closed [--output exit-code|agent-plugins] [--map tools.json] [--policy policy.wasm]
+  airlock gate --hook pre-tool-use --fail-closed [--output exit-code|agent-plugins] [--agent name] [--map tools.json] [--policy policy.wasm]
   airlock receipt seal --ledger opfs [--output exit-code|agent-plugins]
   airlock receipt verify --ledger opfs
   airlock session reset (--session <id> | --stateless)

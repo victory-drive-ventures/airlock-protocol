@@ -83,6 +83,18 @@ describe('connect.mjs', () => {
     expect(codex(state('stop', false) + state('pre_tool_use', false))).toContain('PreToolUse and Stop. AirLock blocks nothing until you enable them')
   }, 30_000)
 
+  it('updates its own hooks from before 0.1.4, which did not name the agent', () => {
+    for (const [agent, file] of [['devin', '.devin/hooks.v1.json'], ['grok-build', '.grok/hooks/airlock.json']] as const) {
+      const dir = project()
+      expect(connect(agent, '--project', dir).status).toBe(0)
+      const now = readFileSync(join(dir, file), 'utf8')
+      expect(now).toContain(` --agent ${agent}`)
+      writeFileSync(join(dir, file), now.replace(` --agent ${agent}`, ''))
+      expect(connect(agent, '--project', dir).status).toBe(0)
+      expect(readFileSync(join(dir, file), 'utf8')).toBe(now)
+    }
+  })
+
   it('leaves the project untouched when it already has other hooks or broken JSON', () => {
     const dir = project()
     mkdirSync(join(dir, '.devin'))

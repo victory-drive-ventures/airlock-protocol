@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- AirLock receipt viewer. One file, no build step, no network: the policy below blocks every request. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width">
+<title>AirReceipts by AirLock</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#000503);--panel:light-dark(#f1f5f3,#0b1512);--ink:light-dark(#0c1713,#eef6f2);--soft:light-dark(#4a5a53,#a5b8af);--line:light-dark(#cbd7d1,#23352d);--seal:light-dark(#00694a,#21fbac);--on:light-dark(#fff,#00140c);--bad:light-dark(#b3201c,#ff8a80);--hold:light-dark(#7a4d00,#ffc861)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main,header{max-width:1080px;margin:0 auto;padding:0 max(4vw,16px)}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding-block:20px}
+h1{font-size:20px;margin:0}h2{font-size:20px;margin:36px 0 10px}p{margin:0 0 10px;max-width:70ch}
+.soft{color:var(--soft)}
+button,select,input{font:inherit;font-size:16px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 14px}
+button{cursor:pointer}.main{background:var(--seal);color:var(--on);border-color:var(--seal);font-weight:600}
+:focus-visible{outline:3px solid var(--seal);outline-offset:2px}
+#start{padding-block:6vh 40px}#start h2{font-size:clamp(30px,5vw,44px);line-height:1.1;margin:0 0 14px}
+code{font:14px Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
+#status{border-radius:14px;padding:22px 24px;background:var(--seal);color:var(--on)}
+#status h2{margin:0 0 4px;font-size:clamp(24px,4vw,34px);line-height:1.15}#status p{margin:0}
+#status.fail{background:light-dark(#b3201c,#ff8a80);color:light-dark(#fff,#2a0300)}
+#status.warn{background:light-dark(#ffd98a,#ffc861);color:#2b1a00}
+#totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+#totals button{text-align:left;padding:12px 16px;background:var(--panel);height:auto}
+#totals b{display:block;font-size:34px;line-height:1.1}#totals [aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.ALLOW{color:var(--seal)}.DENY{color:var(--bad)}.CHALLENGE_REQUIRED{color:var(--hold)}
+#why{list-style:none;margin:0;padding:0}#why li{display:grid;grid-template-columns:56px 1fr;gap:4px 12px;padding:12px 0;border-top:1px solid var(--line)}#why b.n{font-size:26px;line-height:1.1}
+#filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}#q{flex:1 1 240px}
+.row{border-top:1px solid var(--line)}
+#rows h3{font-size:16px;margin:22px 0 6px}#rows h3:first-child{margin-top:8px}
+summary{display:grid;grid-template-columns:100px 1fr auto 16px;gap:14px;padding:11px 6px;cursor:pointer;list-style:none;align-items:center}.w b{display:block;font-weight:600}.w span{font-size:14px;overflow-wrap:anywhere}
+summary::after{content:'';width:8px;height:8px;border:solid var(--soft);border-width:0 2px 2px 0;transform:rotate(45deg)}[open]>summary::after{transform:rotate(225deg)}
+.pill{display:inline-flex;gap:7px;align-items:center;border:1px solid currentColor;border-radius:99px;padding:3px 12px 3px 9px;font-size:14px;font-weight:600;white-space:nowrap}
+.steps{list-style:none;margin:0 0 14px;padding:0}.steps li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:6px 0}.steps li+li{border-top:1px dashed var(--line)}.steps .t{width:84px;color:var(--soft);font-size:14px}.steps .g{flex:1 1 90px}
+.body h4{margin:0 0 4px;font-size:15px}.raw>summary{display:list-item;list-style:disclosure-closed inside;text-decoration:underline}.raw[open]>summary{list-style-type:disclosure-open}.raw>summary::after{content:none}
+#sample{margin:0 0 14px;padding:10px 16px;max-width:none;border:1px dashed var(--soft);border-radius:10px}#empty{padding:22px 0}
+.go{display:flex;flex-wrap:wrap;gap:10px}
+summary::-webkit-details-marker{display:none}summary:hover{background:var(--panel)}
+.body{background:var(--panel);border-radius:10px;padding:14px 16px;margin:2px 0 14px}
+dl{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;margin:0 0 12px}dt{color:var(--soft)}dd{margin:0;overflow-wrap:anywhere}
+pre{margin:8px 0 0;overflow-x:auto;font:13px/1.45 Consolas,ui-monospace,monospace}
+#print{padding-left:4px;overflow-wrap:anywhere}
+#fpform{display:flex;flex-wrap:wrap;gap:10px}#fp{flex:1 1 320px}
+footer{padding:36px 0 48px;font-size:14px}
+@media screen and (max-width:820px){#totals{grid-template-columns:1fr 1fr}summary{grid-template-columns:1fr auto 16px;gap:4px 12px}summary .time{grid-column:1;grid-row:2;font-size:14px}summary .w{grid-column:1;grid-row:1}summary .pill{grid-row:1/3}summary::after{grid-row:1/3;grid-column:3}dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}}
+@media print{:root{color-scheme:light}button,#filters,#fpform,#fpresult:empty{display:none!important}#totals button{display:block!important}body{font-size:11px}main,header{padding:0 0 6px;max-width:none}h2{margin:12px 0 4px;font-size:14px}p{max-width:none;margin:0 0 5px}#status{padding:10px 14px}#status h2{font-size:18px}#totals button{font-size:11px;min-height:0;padding:6px 10px}#totals b,#why b.n{font-size:18px}#why li{padding:5px 0}summary{padding:2px 0;grid-template-columns:80px 1fr auto}summary::after{content:none}.w b{display:inline;margin-right:8px}.w span,.pill{font-size:10px}.pill{padding:0 6px}#rows h3{font-size:12px;margin:8px 0 2px}#sample{padding:4px 10px}.save{display:none}code{font-size:10px}footer{padding:8px 0 0;font-size:10px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.row{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><h1>AirReceipts</h1><div><button id="save" hidden>Print or save as PDF</button> <button id="again" hidden>Open another</button></div></header>
+<main>
+<section id="start">
+<h2>See what your AI agents did</h2>
+<p>Choose your AirLock folder to see what was allowed, what was blocked, and whether the record has been changed.</p>
+<p class="go"><button class="main" id="choose">Choose AirLock folder</button><button id="try">See an example first</button></p>
+<p>On Windows, it's the folder named <code>.airlock</code> in your user folder. In the folder box, type <code>%USERPROFILE%</code> and press Enter to get there.</p>
+<p class="soft">Your files stay on this computer. Your browser may call this an "upload", but this page is blocked from sending anything.</p>
+<p id="problem" class="DENY" role="alert"></p>
+<input type="file" id="folder" webkitdirectory hidden aria-label="AirLock folder">
+</section>
+<section id="report" hidden>
+<p id="sample" hidden><b>Example data.</b> These receipts were made up to show how this page works.</p>
+<p id="asof" class="soft" hidden></p>
+<div id="status" role="status"><h2></h2><p></p></div>
+<div id="totals" role="group" aria-label="Show by decision"></div>
+<h2 id="whyh"></h2><ul id="why"></ul>
+<h2>Timeline</h2>
+<div id="filters"><input id="q" type="search" placeholder="Search by agent, tool or action" aria-label="Search by agent, tool or action">
+<select id="agent" aria-label="Agent" hidden></select><select id="when" aria-label="Time period"><option value="0">All dates</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></div>
+<p id="count" class="soft" aria-live="polite"></p><div id="rows"></div><div id="empty" hidden><p>No receipts match.</p><button id="clear">Show all receipts</button></div><p><button id="more" hidden>Show more</button></p>
+<h2 class="save">Check a saved fingerprint</h2>
+<p class="save">If you saved a fingerprint earlier, paste it here. This also catches someone replacing the whole record, which the checks above can't.</p>
+<form id="fpform"><input id="fp" aria-label="Saved fingerprint" placeholder="64 letters and numbers" autocomplete="off" spellcheck="false"><button>Check</button></form>
+<p id="fpresult" role="status"></p>
+<p class="soft">Fingerprint now: <code id="head"></code><br>Save it somewhere this computer can't change.</p>
+<p><button id="copy">Copy fingerprint</button></p>
+</section>
+<footer class="soft">Receipts record the agent, the tool and the decision, not the command, its contents or the person. Receipts made before AirLock 0.1.4 don't name the agent.</footer>
+</main>
+<!--SNAPSHOT-->
+<script>
+{
+const $ = (id) => document.getElementById(id)
+// All ledger text goes in as text, never as markup.
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
+const enc = new TextEncoder(), GENESIS = '0'.repeat(64), PAGE = 100
+
+// ---- The same checks as `airlock receipt verify` (packages/cli/src/seal.ts) ----
+const sha = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, sortKeys(v[k])])) : v
+const canonical = (v) => JSON.stringify(sortKeys(v))
+const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+const thumb = async (k) => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(JSON.stringify({ crv: k.crv, kty: k.kty, x: k.x, y: k.y })))))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const signed = async (k, text, sig) => {
+  try {
+    const key = await crypto.subtle.importKey('jwk', { kty: k.kty, crv: k.crv, x: k.x, y: k.y }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+    return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, b64(sig), enc.encode(text))
+  } catch { return false }
+}
+const lines = (t) => t.slice(0, t.lastIndexOf('\n') + 1).split('\n').filter(Boolean)
+
+async function verify(ledger, seals, readKey) {
+  const heads = [GENESIS], logs = [GENESIS]
+  for (const [i, line] of ledger.entries()) {
+    let u
+    try { u = JSON.parse(line).unmapped } catch { throw new Error(`Receipt ${i + 1} is damaged.`) }
+    if (!u || u.seq !== i + 1 || u.prev_hash !== heads[i] || u.entry_hash !== await sha(heads[i] + canonical(u.receipt))) throw new Error(`Receipt ${i + 1} was changed, moved or removed.`)
+    heads.push(u.entry_hash)
+    logs.push(await sha(logs[i] + line))
+  }
+  let last = GENESIS, sealed = 0
+  for (const [i, line] of seals.entries()) {
+    const at = `Seal ${i + 1}`
+    let sig, body
+    try { ({ sig, ...body } = JSON.parse(line)) } catch { throw new Error(`${at} is damaged.`) }
+    if (body.prev !== last || !Number.isInteger(body.count) || body.count <= sealed) throw new Error(`${at} is out of order.`)
+    if (heads[body.count] !== body.head || logs[body.count] !== body.log) throw new Error(`${at} doesn't match. A receipt between ${sealed + 1} and ${body.count} was changed or removed.`)
+    if (!/^[\w-]{43}$/.test(body.kid)) throw new Error(`${at} has a damaged key name.`)
+    const key = await readKey(body.kid)
+    if (!key) throw Object.assign(new Error('The key files are missing, so the signatures can\'t be checked. Choose the .airlock folder itself, not a folder inside it.'), { missing: true })
+    if (await thumb(key) !== body.kid || !await signed(key, canonical(body), sig)) throw new Error(`${at} has a signature that doesn't match.`)
+    sealed = body.count
+    last = await sha(canonical({ ...body, sig }))
+  }
+  return { heads, sealed }
+}
+
+// ---- Plain English ----
+const ACTIONS = {
+  'mcp.browser.extract_dom': 'Read outside content', 'mcp.storage.local_wasm_query': 'Read or look up something locally',
+  'devops.code.shell_and_deploy_gate': 'Run a command, change a file or deploy', 'aisafety.subagent.privilege_decay': 'Start a helper agent',
+  'mcp.network.post_webhook': 'Send data to another service', 'commerce.p2p.transfer_guard': 'Send a payment', 'bills.autopay.subscription_guard': 'Pay a bill',
+  'biz.fulfillment.payout_gate': 'Pay a vendor or issue a refund', 'cx.support.deflection_and_refund_gate': 'Handle a customer account or refund',
+  'gtm.crm.enrichment_and_outreach_gate': 'Use or export customer records', 'markets.equities.order_interlock': 'Place a trade',
+  'commerce.auction.bid_ceiling': 'Place a bid', 'comms.messaging.bridge': 'Send a message', 'healthcare.rx.hipaa_interlock': 'Share prescription information',
+  'health.phi.hipaa_enclave': 'Use patient information', 'finserv.dlp.mnpi_firewall': 'Share financial research or files',
+  'supplychain.oss.attestation_gate': 'Add a third-party tool', 'gov.sovereign.citizen_and_classified_gate': 'Update a government case',
+  'workspace.gws.personal_vault': 'Read a personal workspace', 'travel.booking.kyc_interlock': 'Book travel',
+  'insurance.claims.policy_interlock': 'Release insurance information', 'gaming.assets.trade_and_wager': 'Place a wager or trade',
+  'commerce.merchant.fashion_drop': 'Buy a product', 'airlock.gate.error': 'Make a request AirLock couldn\'t check',
+}
+const LABEL = { ALLOW: 'Allowed', DENY: 'Blocked', CHALLENGE_REQUIRED: 'Needs approval' }
+const AGENTS = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', antigravity: 'Antigravity', devin: 'Devin', 'grok-build': 'Grok Build' }
+const toRow = (line) => {
+  const e = JSON.parse(line), r = e.unmapped.receipt, d = r.decision
+  const [, kind = '', agent = '', tool = String(r.scenario_id), session = ''] = /^([^:@]+)(?:@([a-z0-9-]+))?:(.*)#([0-9a-f]+)(?:-[^#]*)?$/.exec(r.scenario_id) ?? []
+  const unknown = String(r.action).startsWith('mcp.unmapped.')
+  const outside = d.status === 'DENY' && r.taint_lineage?.includes('UNTRUSTED_EXTERNAL')
+  const next = d.status === 'CHALLENGE_REQUIRED' ? 'AirLock held this action. If it should happen, a person needs to do it another way.' : d.status !== 'DENY' ? '' : unknown ? 'If you don\'t recognize this tool, leave it blocked. If you trust it, whoever manages AirLock can add a rule for it.' : outside ? 'Nothing, if you didn\'t need this action. To carry on, start a new agent session, which begins without the outside content.' : 'Check the reason above with whoever manages AirLock.'
+  return { e, next, seq: e.unmapped.seq, at: Date.parse(r.issued_at), status: d.status, session, advisory: kind === 'mcp-check', agent: Object.hasOwn(AGENTS, agent) ? AGENTS[agent] : agent,
+    tool: r.action === 'airlock.gate.error' ? 'Unknown tool' : tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool,
+    what: unknown ? 'Use a tool AirLock has no rule for' : ACTIONS[r.action] ?? String(r.action),
+    why: d.status === 'ALLOW' ? 'Within the rules.' : unknown ? 'No rule covers this tool, and unknown tools are blocked.' : outside ? 'The agent had already read outside content, which could carry hidden instructions.' : String(d.reason) }
+}
+const TOOLS = [[/^(bash|powershell|exec|shell|run_command|run_terminal_command|run_program)$/i, 'Command line'], [/^(web_?search|web_?fetch|web_?run|search_web|read_url_content)$/i, 'Web'], [/^(edit|write|multiedit|notebookedit|apply_patch|write_file|edit_file|write_to_file)$/i, 'File change'], [/^(read|grep|glob|ls|read_file|view_file)$/i, 'Files']]
+const toolName = (t) => { const f = TOOLS.find(([re]) => re.test(t)); return f ? `${f[1]} (${t})` : t }
+const MARK = { ALLOW: '\u2713', DENY: '\u2715', CHALLENGE_REQUIRED: '!' }
+const pill = (r) => el('span', { className: `pill ${r.status}` }, Object.assign(el('span', { textContent: MARK[r.status] ?? '?' }), { ariaHidden: 'true' }), (LABEL[r.status] ?? r.status) + (r.advisory ? ' (advisory)' : ''))
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+const day = (t) => {
+  const d = new Date(t), n = new Date(), y = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1)
+  const full = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+  return d.toDateString() === n.toDateString() ? `Today, ${full}` : d.toDateString() === y.toDateString() ? `Yesterday, ${full}` : full
+}
+const time = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
+const many = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`
+
+// ---- Example: made here and signed with a throwaway key, so it goes through the same checks ----
+async function example() {
+  const WEB = 'mcp.browser.extract_dom', RUN = 'devops.code.shell_and_deploy_gate', OUT = ['INTERNAL_VERIFIED', 'UNTRUSTED_EXTERNAL'], OK = ['INTERNAL_VERIFIED']
+  const steps = [
+    [1500, 'a1', 'Read', 'mcp.storage.local_wasm_query', 'ALLOW', OK], [1498, 'a1', 'Edit', RUN, 'ALLOW', OK], [1490, 'a1', 'Bash', RUN, 'ALLOW', OK],
+    [1441, 'b2', 'read_ticket', WEB, 'ALLOW', []], [1440, 'b2', 'issue_refund', 'cx.support.deflection_and_refund_gate', 'DENY', OUT],
+    [95, 'c3', 'issue_refund', 'cx.support.deflection_and_refund_gate', 'ALLOW', OK], [90, 'c3', 'issue_refund', 'cx.support.deflection_and_refund_gate', 'CHALLENGE_REQUIRED', OK],
+    [42, 'd4', 'WebFetch', WEB, 'ALLOW', []], [41, 'd4', 'Bash', RUN, 'DENY', OUT], [12, 'e5', 'mcp__files__upload_all', 'mcp.unmapped.mcp__files__upload_all', 'DENY', []],
+  ]
+  let prev = GENESIS, log = GENESIS, ledger = ''
+  for (const [i, [ago, s, tool, action, status, taint_lineage]] of steps.entries()) {
+    const at = Date.now() - ago * 6e4
+    const receipt = { version: 1, scenario_id: `cli-gate@${{ b2: 'copilot', c3: 'copilot', d4: 'codex' }[s] ?? 'claude-code'}:${tool}#${s.repeat(6)}-${String(i).padStart(8, '0')}`, action, taint_lineage, decision: { allow: status === 'ALLOW', status, reason: status === 'CHALLENGE_REQUIRED' ? 'The refund is over the $50 limit, so a person needs to approve it.' : 'Example' }, issued_at: new Date(at).toISOString() }
+    const entry_hash = await sha(prev + canonical(receipt))
+    const line = JSON.stringify({ time: at, status, unmapped: { seq: i + 1, prev_hash: prev, entry_hash, receipt } })
+    ledger += line + '\n'; prev = entry_hash; log = await sha(log + line)
+  }
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])
+  const key = await crypto.subtle.exportKey('jwk', pair.publicKey), kid = await thumb(key)
+  const body = { v: 1, count: steps.length, head: prev, log, prev: GENESIS, issued_at: new Date().toISOString(), kid }
+  const raw = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, enc.encode(canonical(body))))
+  const sig = btoa(String.fromCharCode(...raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return [new File([ledger], 'airlock-ledger.ndjson'), new File([JSON.stringify({ ...body, sig }) + '\n'], 'airlock-seals.ndjson'), new File([JSON.stringify(key)], `${kid}.jwk`)]
+}
+
+// ---- Page ----
+let rows = [], heads = [], decision = '', limit = PAGE
+const status = (cls, title, text) => { $('status').className = cls; $('status').children[0].textContent = title; $('status').children[1].textContent = text }
+
+function draw() {
+  const q = $('q').value.trim().toLowerCase(), days = Number($('when').value), since = days ? Date.now() - days * 864e5 : 0
+  const who = $('agent').value
+  const base = rows.filter((r) => r.at >= since && (!who || r.agent === who.slice(1)))
+  const live = base.filter((r) => !r.advisory)
+  const n = (s) => live.filter((r) => r.status === s).length
+  $('totals').replaceChildren(...[['', 'Actions checked', live.length], ...Object.keys(LABEL).map((s) => [s, LABEL[s], n(s)])].map(([s, label, count]) => {
+    const b = el('button', { type: 'button', onclick: () => { decision = s; limit = PAGE; draw(); $('totals').querySelector('[aria-pressed=true]').focus() } }, el('b', { className: s, textContent: count.toLocaleString() }), label)
+    b.setAttribute('aria-pressed', decision === s)
+    return b
+  }))
+  const stopped = live.length - n('ALLOW')
+  $('whyh').textContent = stopped ? `AirLock stopped ${many(stopped, 'action')}` : 'Nothing needed stopping'
+  const why = new Map()
+  for (const r of live) if (r.status !== 'ALLOW') { const k = r.status + r.what + r.why; why.set(k, { r, n: (why.get(k)?.n ?? 0) + 1 }) }
+  $('why').replaceChildren(...(why.size ? [...why.values()].sort((a, b) => b.n - a.n).map(({ r, n }) => el('li', {}, el('b', { className: `n ${r.status}`, textContent: n }), el('div', {}, el('b', { textContent: r.what }), el('div', { className: 'soft', textContent: r.why })))) : [el('li', {}, '', live.length ? 'Every action shown here was within the rules.' : 'No agent actions match these filters.')]))
+  const show = base.filter((r) => (!decision || (r.status === decision && !r.advisory)) && (!q || `${r.agent} ${toolName(r.tool)} ${r.what} ${LABEL[r.status]}`.toLowerCase().includes(q))).reverse()
+  const extra = base.length - live.length
+  $('count').textContent = `${many(show.length, 'receipt')}${who ? (who === '=' ? ' with no agent recorded' : ` from ${who.slice(1)}`) : ''}, newest first.${extra && !decision ? ` Includes ${many(extra, 'advisory check')}, which can't block anything and aren't in the totals.` : ''}`
+  let last = ''
+  $('rows').replaceChildren(...show.slice(0, limit).flatMap((r) => {
+    const d = el('details', { className: 'row' }, el('summary', {}, el('span', { className: 'soft time', textContent: clock(r.at) }), el('span', { className: 'w' }, el('b', { textContent: r.what }), el('span', { className: 'soft', textContent: (r.agent ? `${r.agent}, ` : '') + toolName(r.tool) })), pill(r)))
+    d.addEventListener('toggle', () => { if (d.open && d.children.length === 1) d.append(detail(r)) })
+    const heading = day(r.at), out = heading === last ? [d] : [el('h3', { textContent: heading }), d]
+    last = heading
+    return out
+  }))
+  $('empty').hidden = show.length > 0
+  $('more').hidden = show.length <= limit
+}
+
+function detail(r) {
+  // What the same agent session did just before, so a block makes sense at a glance.
+  const story = r.session ? rows.filter((x) => x.session === r.session && x.seq <= r.seq).slice(-5) : [r]
+  const facts = [['Agent', r.agent || 'Not recorded'], ['Why', r.why], ...(r.next ? [['What to do', r.next]] : []), ...(r.advisory ? [['Note', 'Advisory check only. It looked up a decision and couldn\'t block anything.']] : []), ['Receipt', `Number ${r.seq}, ${time(r.at)}`]]
+  return el('div', { className: 'body' },
+    ...(story.length > 1 ? [el('h4', { textContent: 'What happened in this session' }), el('ol', { className: 'steps' }, ...story.map((x) => el('li', {}, el('span', { className: 't', textContent: clock(x.at) }), el('span', { className: 'g', textContent: x.what }), pill(x))))] : []),
+    el('dl', {}, ...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })])),
+    el('details', { className: 'raw' }, el('summary', { textContent: 'Show the original record' }), el('pre', { textContent: JSON.stringify(r.e, null, 2) })))
+}
+
+async function open(files, example = false) {
+  $('problem').textContent = ''
+  const path = (f) => f.webkitRelativePath || f.name
+  const find = (name) => files.filter((f) => f.name === name).sort((a, b) => path(a).split('/').length - path(b).split('/').length)[0]
+  const ledgerFile = find('airlock-ledger.ndjson'), sealFile = find('airlock-seals.ndjson')
+  if (!ledgerFile) { $('problem').textContent = 'No AirLock receipts were found in that folder. Choose the folder named .airlock.'; return }
+  const keys = new Map(files.filter((f) => f.name.endsWith('.jwk')).map((f) => [f.name.slice(0, -4), f]))
+  const ledger = lines(await ledgerFile.text()), seals = sealFile ? lines(await sealFile.text()) : []
+  if (!ledger.length) { $('problem').textContent = 'The receipt file is empty. AirLock adds receipts when an agent finishes its turn.'; return }
+  heads = []; decision = ''; limit = PAGE; $('q').value = ''; $('when').value = '0'; $('fp').value = ''; $('fpresult').textContent = ''
+  try {
+    const v = await verify(ledger, seals, async (kid) => { try { return JSON.parse(await keys.get(kid).text()) } catch { return null } })
+    heads = v.heads
+    const left = ledger.length - v.sealed
+    if (left) status('warn', 'Some receipts aren\'t sealed', `${many(v.sealed, 'receipt')} checked out. The last ${many(left, 'receipt')} have no seal yet, so changes to them might not show.`)
+    else status('', 'Verified: no changes found', `All ${many(ledger.length, 'receipt')} are in order, and every seal matches.`)
+  } catch (e) {
+    if (e.missing) status('warn', 'Not fully checked', e.message)
+    else status('fail', 'Don\'t rely on this record', e.message)
+  }
+  rows = ledger.flatMap((l) => { try { return [toRow(l)] } catch { return [] } })
+  const agents = [...new Set(rows.map((r) => r.agent))].sort((a, b) => !a - !b || a.localeCompare(b))
+  $('agent').replaceChildren(...[['', 'All agents'], ...agents.map((a) => [`=${a}`, a || 'Not recorded'])].map(([value, textContent]) => el('option', { value, textContent })))
+  $('agent').hidden = !agents[0]
+  $('head').textContent = heads.at(-1) ?? 'Not available, because the record didn\'t pass every check.'
+  $('fpform').hidden = $('copy').hidden = !heads.length
+  $('sample').hidden = !example
+  $('asof').hidden = true
+  $('start').hidden = true; for (const id of ['report', 'save', 'again']) $(id).hidden = false
+  draw()
+}
+
+const pick = () => $('folder').click()
+$('choose').onclick = pick; $('again').onclick = pick
+$('folder').onchange = async (ev) => { const f = [...ev.target.files]; ev.target.value = ''; if (f.length) await open(f) }
+$('q').oninput = $('agent').onchange = $('when').onchange = () => { limit = PAGE; draw() }
+$('clear').onclick = () => { decision = ''; $('q').value = ''; $('when').value = '0'; $('agent').value = ''; limit = PAGE; draw(); $('q').focus() }
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('head').textContent); $('copy').textContent = 'Copied' } catch { $('copy').textContent = 'Select the text above to copy it' }
+  setTimeout(() => { $('copy').textContent = 'Copy fingerprint' }, 2500)
+}
+$('try').onclick = async () => open(await example(), true)
+$('more').onclick = () => { limit += PAGE; draw() }
+$('save').onclick = () => print()
+// A printout must not quietly stop at the first page of rows.
+addEventListener('beforeprint', () => { if (rows.length > limit) { limit = Infinity; draw() } })
+// `airlock-mcp receipts` puts the ledger in the page, so there is no folder to choose.
+if ($('snapshot')) {
+  const s = JSON.parse($('snapshot').textContent), KEEP = 'airlock-view'
+  $('start').hidden = true
+  open([new File([s.ledger], 'airlock-ledger.ndjson'), new File([s.seals], 'airlock-seals.ndjson'), ...Object.entries(s.keys).map(([name, text]) => new File([text], name))]).then(() => {
+    $('start').hidden = !$('report').hidden
+    const stopped = s.live && Date.now() - s.at > 45e3
+    $('asof').textContent = (stopped ? `Live updates stopped at ${time(s.at)}. Run the command again to restart them.` : s.live ? `Live. Updated ${time(s.at)}. Updates wait while you have a receipt open.` : s.days ? `Your last 24 hours, as of ${time(s.at)}. Choose "All dates" to see everything.` : `As of ${time(s.at)}. To see newer receipts, run the command again.`) + (s.waiting ? ` ${many(s.waiting, 'more action')} will appear once the agent finishes its turn.` : '')
+    $('asof').hidden = $('report').hidden
+    if (s.days) { document.title = document.querySelector('h1').textContent = 'AirReceipts: Daybreak'; $('when').value = String(s.days); draw() }
+    if (!s.live) return
+    // The command rewrites this file, so reloading it is the update. Keep what the reader had chosen.
+    try {
+      const k = JSON.parse(sessionStorage.getItem(KEEP))
+      if (k) { $('q').value = k.q; $('when').value = k.when; $('agent').value = k.agent; $('agent').value ||= ''; decision = k.decision; limit = k.limit; draw(); scrollTo(0, k.y) }
+      sessionStorage.removeItem(KEEP)
+    } catch { /* storage is off: start from the top */ }
+    setInterval(() => {
+      if (document.hidden || $('rows').querySelector('[open]') || $('fp').value || ['q', 'when', 'agent'].includes(document.activeElement.id)) return
+      try { sessionStorage.setItem(KEEP, JSON.stringify({ q: $('q').value, when: $('when').value, agent: $('agent').value, decision, limit, y: scrollY })) } catch { /* as above */ }
+      location.reload()
+    }, 1e4)
+  })
+}
+$('fpform').onsubmit = (ev) => {
+  ev.preventDefault()
+  const v = $('fp').value.trim().toLowerCase(), i = heads.indexOf(v), ok = i > 0
+  $('fpresult').className = ok ? 'ALLOW' : 'DENY'
+  $('fpresult').textContent = !/^[0-9a-f]{64}$/.test(v) ? 'That isn\'t a full fingerprint. It should be 64 letters and numbers.' : ok ? `Match. This record still contains everything up to receipt ${i}.` : 'No match. This record doesn\'t contain that fingerprint, so it may have been replaced or shortened.'
+}
+}
+</script>
+</body>
+</html>

@@ -10,6 +10,8 @@
           "--hook",
           "pre-tool-use",
           "--fail-closed",
+          "--agent",
+          "copilot",
           "--output",
           "agent-plugins"
         ]

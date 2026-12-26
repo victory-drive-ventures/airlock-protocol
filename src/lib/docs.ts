@@ -15,6 +15,7 @@ export const DEFAULT_RULES: { what: string; tool: string; before: 'Allowed' | 'R
 export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} connect <agent>`, does: 'Keeps a copy of AirLock in ~/.airlock/app, checks that it refuses an unsafe command, then connects your agent to that copy. Run it again to update.' },
   { command: `${NPM} gate --hook pre-tool-use --fail-closed`, does: 'Decides one tool call, read as JSON from standard input. Your agent runs this for you.' },
+  { command: `${NPM} receipts`, does: 'Opens a page in your browser with your receipts: what was allowed, what was blocked and why, and whether the record was changed. Nothing leaves your computer. Add --watch to keep it up to date, or --daybreak for the last 24 hours.' },
   { command: `${NPM} receipt seal --ledger opfs`, does: 'Adds waiting receipts to the chain, signs it, and prints its newest hash.' },
   { command: `${NPM} receipt verify --ledger opfs`, does: 'Recomputes the chain and checks every signature. Prints the newest hash, or the first problem.' },
   { command: `${NPM} session reset --session <id>`, does: 'Clears what one session has read, so shell commands and file edits work again.' },

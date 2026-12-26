@@ -84,8 +84,8 @@ const readJson = (file) => {
 /** Checks every file before writing any, so a refusal leaves the project untouched. */
 function addFiles(project, hookFile, hooks, mcpFile, server) {
   const [hookPath, mcpPath] = [join(project, hookFile), join(project, mcpFile)]
-  // The same hooks from an AirLock folder that has since moved are ours to update.
-  const anywhere = (v) => JSON.stringify(v).replace(/node \\"[^"]*airlock\.mjs\\"/g, 'node airlock')
+  // The same hooks from an AirLock folder that has since moved, or from before 0.1.4 (no --agent), are ours to update.
+  const anywhere = (v) => JSON.stringify(v).replace(/node \\"[^"]*airlock\.mjs\\"/g, 'node airlock').replace(/ --agent [a-z0-9-]+/g, '')
   if (existsSync(hookPath) && anywhere(readJson(hookPath)) !== anywhere(hooks)) stop(`${hookPath} already has other hooks, so it was left alone. Add AirLock's hooks to it by hand.`)
   const config = existsSync(mcpPath) ? readJson(mcpPath) : {}
   if (config === null || typeof config !== 'object' || Array.isArray(config)) stop(`${mcpPath} is not a JSON object, so it was left alone.`)

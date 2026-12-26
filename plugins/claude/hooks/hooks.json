@@ -12,7 +12,9 @@
               "gate",
               "--hook",
               "pre-tool-use",
-              "--fail-closed"
+              "--fail-closed",
+              "--agent",
+              "claude-code"
             ],
             "timeout": 15,
             "onFailure": "block"

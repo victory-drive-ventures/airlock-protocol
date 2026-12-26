@@ -226,6 +226,21 @@ describe('airlock receipt', () => {
     expect(next.stdout).not.toBe(first.stdout)
   })
 
+  it('records the agent its hook names, and refuses a name it cannot record', async () => {
+    const w = world()
+    await w.gate(call('Read'), ['--agent', 'codex'])
+    await w.gate('{bad', ['--agent', 'codex'])
+    await w.gate(call('Read'))
+    for (const bad of ['Codex', 'a:b', 'x#y', '']) expect((await w.gate(call('Read'), ['--agent', bad])).code).toBe(2)
+    expect((await w.cli(SEAL)).code).toBe(0)
+    expect((await w.cli(VERIFY)).code).toBe(0)
+    const lines = readFileSync(join(w.dir, 'ledger/airlock-ledger.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    expect(lines.map((l) => l.actor.app_name)).toEqual(['codex', 'codex', ...Array(5).fill(undefined)])
+    expect(lines[0].unmapped.receipt.scenario_id).toMatch(/^cli-gate@codex:Read#/)
+    expect(lines[1].unmapped.receipt.scenario_id).toMatch(/^cli-gate@codex:error#/)
+    expect(lines[2].unmapped.receipt.scenario_id).toMatch(/^cli-gate:Read#/)
+  })
+
   it('writes no private key and no raw session id', async () => {
     const w = world()
     await w.gate(call('Read', { session_id: 'secret-session-id' }))

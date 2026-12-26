@@ -31,7 +31,8 @@ export interface LedgerEntry {
     version: '1.6.0'
     product: { name: 'Airlock Protocol'; vendor_name: string }
   }
-  actor: { user: { name: string } }
+  /** `app_name`: the agent that asked, when its hook names itself. */
+  actor: { user: { name: string }; app_name?: string }
   /** Required by class 3003, with exactly one of `privileges` or `group`. */
   user: { name: string }
   /** The capability that was asked for, whatever the decision; `status` says if it was granted. */
@@ -105,14 +106,14 @@ export async function getLedgerHead(): Promise<{ head: string; seq: number }> {
 let appendQueue: Promise<unknown> = Promise.resolve()
 
 /** Appends one decision receipt to the hash-chained OPFS ledger. Never mutates or removes prior lines -- only ever extends the file. Safe to call concurrently. */
-export function appendToLedger(receipt: ContestabilityReceipt, actor = 'airlock-browser-session'): Promise<{ head: string; seq: number }> {
-  const next = appendQueue.then(() => appendNow(receipt, actor))
+export function appendToLedger(receipt: ContestabilityReceipt, actor = 'airlock-browser-session', app?: string): Promise<{ head: string; seq: number }> {
+  const next = appendQueue.then(() => appendNow(receipt, actor, app))
   // Keep the queue alive past a failed append; the caller still sees the rejection.
   appendQueue = next.catch(() => undefined)
   return next
 }
 
-async function appendNow(receipt: ContestabilityReceipt, actor: string): Promise<{ head: string; seq: number }> {
+async function appendNow(receipt: ContestabilityReceipt, actor: string, app?: string): Promise<{ head: string; seq: number }> {
   const lines = await readLedgerLines()
   const prevHash = lastEntryHash(lines)
   const seq = lines.length + 1
@@ -137,7 +138,7 @@ async function appendNow(receipt: ContestabilityReceipt, actor: string): Promise
       version: '1.6.0',
       product: { name: 'Airlock Protocol', vendor_name: 'Victory Drive Ventures LLC' },
     },
-    actor: { user: { name: actor } },
+    actor: { user: { name: actor }, ...(app && { app_name: app }) },
     user: { name: actor },
     privileges: [receipt.action],
     unmapped: { seq, prev_hash: prevHash, entry_hash: entryHash, receipt },

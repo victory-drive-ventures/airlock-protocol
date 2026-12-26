@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ./scripts/airlock.mjs gate --hook pre-tool-use --fail-closed --output agent-plugins",
+            "command": "node ./scripts/airlock.mjs gate --hook pre-tool-use --fail-closed --agent antigravity --output agent-plugins",
             "timeout": 15
           }
         ]

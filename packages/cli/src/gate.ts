@@ -152,6 +152,10 @@ export function checkFailClosedEnv(): void {
   if (v !== undefined && v !== 'true') throw new GateError('config', 'AIRLOCK_FAIL_CLOSED may only be "true"; there is no fail-open mode')
 }
 
+/** `cli-gate`, or `cli-gate@codex` when the hook names its agent. It goes in the receipt's scenario_id, so receipt v1 keeps its fields. */
+const AGENT = /^[a-z0-9][a-z0-9-]{0,31}$/
+const gateSource = (agent: string | undefined): string => (agent !== undefined && AGENT.test(agent) ? `cli-gate@${agent}` : 'cli-gate')
+
 /**
  * Exit codes: 0 ALLOW, 2 everything else, with the rule id and reason on stderr.
  * `--output agent-plugins`: Agent Plugins 1.1 reads a non-zero exit as a failed hook and may let the
@@ -162,6 +166,7 @@ export async function runGate(args: readonly string[]): Promise<never> {
   // Read before validation so that even a usage error answers in the protocol the client expects.
   const at = args.indexOf('--output')
   const portable = at !== -1 && args[at + 1] === 'agent-plugins'
+  const source = gateSource(args.includes('--agent') ? args[args.indexOf('--agent') + 1] : undefined)
   let done = false
   const finish = (d: Decision): never => {
     if (done) process.exit(portable ? 0 : 2)
@@ -175,7 +180,7 @@ export async function runGate(args: readonly string[]): Promise<never> {
   const fail = (e: unknown): never => {
     const d = errorDecision(e)
     try {
-      writePending(buildReceipt({ action: 'airlock.gate.error', taint_lineage: [] }, d, 0, `cli-gate:error#${randomBytes(4).toString('hex')}`))
+      writePending(buildReceipt({ action: 'airlock.gate.error', taint_lineage: [] }, d, 0, `${source}:error#${randomBytes(4).toString('hex')}`))
     } catch {
       /* already denying; the state folder may be the reason */
     }
@@ -184,17 +189,19 @@ export async function runGate(args: readonly string[]): Promise<never> {
   process.on('uncaughtException', fail)
   process.on('unhandledRejection', fail)
   try {
-    rejectUnknown(args, ['--hook', '--output', '--map', '--policy'], ['--fail-closed'])
+    rejectUnknown(args, ['--hook', '--output', '--map', '--policy', '--agent'], ['--fail-closed'])
     if (option(args, '--hook') !== 'pre-tool-use') throw new GateError('usage', '--hook must be pre-tool-use')
     const output = option(args, '--output')
     if (output !== undefined && output !== 'agent-plugins' && output !== 'exit-code') throw new GateError('usage', '--output must be exit-code or agent-plugins')
+    const agent = option(args, '--agent')
+    if (agent !== undefined && !AGENT.test(agent)) throw new GateError('usage', '--agent must be 1 to 32 lowercase letters, digits or hyphens')
     checkFailClosedEnv()
     const ms = Number(process.env.AIRLOCK_GATE_TIMEOUT_MS ?? 8000)
     if (!Number.isInteger(ms) || ms < 100 || ms > 60_000) throw new GateError('config', 'AIRLOCK_GATE_TIMEOUT_MS must be 100 to 60000')
     setTimeout(() => fail(new GateError('timeout', `no decision within ${ms} ms`)), ms)
     const call = await parseToolCall(await readStdin())
     const evaluate = await loadPolicy(option(args, '--policy') ?? envPath('AIRLOCK_POLICY_WASM'))
-    const { decision } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source: 'cli-gate', remember: true })
+    const { decision } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
     return finish(decision)
   } catch (e) {
     return fail(e)

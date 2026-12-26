@@ -75,7 +75,7 @@ export async function verifyLedger(): Promise<LedgerState> {
 function parseReceipt(file: string, text: string): ContestabilityReceipt {
   try {
     const r = JSON.parse(text) as ContestabilityReceipt
-    if (r.version === 1 && typeof r.action === 'string' && Array.isArray(r.taint_lineage) && ['ALLOW', 'DENY', 'CHALLENGE_REQUIRED'].includes(r.decision.status) && typeof r.decision.blast_radius === 'string') return r
+    if (r.version === 1 && typeof r.action === 'string' && typeof r.scenario_id === 'string' && Array.isArray(r.taint_lineage) && ['ALLOW', 'DENY', 'CHALLENGE_REQUIRED'].includes(r.decision.status) && typeof r.decision.blast_radius === 'string') return r
   } catch {
     /* reported below */
   }
@@ -92,7 +92,7 @@ export function seal(): Promise<LedgerState> {
     for (const receipt of receipts) {
       // Already appended by a run that stopped before it could clear the pending file.
       if (before.rids.has(await sha256Hex(canonicalStringify(receipt)))) continue
-      ;({ seq: count, head } = await appendToLedger(receipt, 'airlock-cli'))
+      ;({ seq: count, head } = await appendToLedger(receipt, 'airlock-cli', /^cli-gate@([a-z0-9-]+):/.exec(receipt.scenario_id)?.[1]))
     }
     if (count > before.sealed) {
       let { log: digest } = before

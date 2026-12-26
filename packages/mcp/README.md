@@ -26,6 +26,24 @@ Codex ties the approval to the plugin's contents, and a hook can be trusted and 
 To check it, ask the agent to search the web, wait for the result, and then run a shell command. The command must be refused. AirLock is a
 guardrail, not a sandbox: the agent's own client enforces the block. Command-line agents only.
 
+## AirReceipts: see what your agents did
+
+```sh
+npx @victorydriveventures/airlock-mcp receipts
+```
+
+Opens a page in your browser that shows what your agents did, what was blocked and why, and whether the record was
+changed. The page is a snapshot saved in `~/.airlock/view`. It stays on your computer: its own content policy blocks
+every network request.
+
+- `--watch` keeps the page up to date until you press Ctrl+C.
+- `--daybreak` shows the last 24 hours, and opens nothing when there was no activity. Run it each morning from Task
+  Scheduler, launchd or cron, in your own login session. It installs no schedule itself.
+- `--no-open` only writes the file.
+
+Receipts name the agent, the tool and the decision, not the command, its contents or the person. Receipts made before
+0.1.4 do not name the agent. The name comes from the hook that `connect` installed. The page cannot tell that the whole folder was replaced unless you paste a fingerprint you saved somewhere else.
+
 ## MCP server
 
 ```sh

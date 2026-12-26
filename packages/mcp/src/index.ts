@@ -10,6 +10,7 @@ import { startHttp } from './http'
 import { AirlockServer, rpcError } from './server'
 
 const MCP_USAGE = `${USAGE}  airlock-mcp connect <agent> [--project <folder>]   (one-command setup)
+  airlock-mcp receipts [--watch | --daybreak] [--no-open]   (see your receipts in the browser)
   airlock-mcp --stdio [--map tools.json] [--policy policy.wasm]
   airlock-mcp --http <port> (needs AIRLOCK_HTTP_TOKEN, 32 characters or more; binds 127.0.0.1)
 `
@@ -49,8 +50,8 @@ async function serve(args: readonly string[]): Promise<number> {
 }
 
 const args = process.argv.slice(2)
-// Setup is its own file, next to this one in the npm package. The copies inside plugins do not have it.
-// Look for it only when asked: a hook must not depend on this, whatever path its client starts it from.
-const setup = args[0] === 'connect' ? new URL('./connect.mjs', import.meta.url) : undefined
-if (setup && existsSync(setup)) await import(setup.href)
+// Setup and the receipt viewer are their own files, next to this one in the npm package. The copies inside plugins do not have them.
+// Look for them only when asked: a hook must not depend on this, whatever path its client starts it from.
+const extra = args[0] === 'connect' || args[0] === 'receipts' ? new URL(`./${args[0]}.mjs`, import.meta.url) : undefined
+if (extra && existsSync(extra)) await import(extra.href)
 else process.exitCode = args[0]?.startsWith('--') && args[0] !== '--help' ? await serve(args) : ((await dispatch(args)) ?? usage(MCP_USAGE))

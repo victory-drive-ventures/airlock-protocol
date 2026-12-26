@@ -26,6 +26,7 @@ const commands = (dir: string): Command[] => {
 const line = (c: Command) => [c.command, ...(c.args ?? [])].join(' ')
 
 const HOOK = 'gate --hook pre-tool-use --fail-closed'
+const AGENT: Record<string, string> = { antigravity: 'antigravity', claude: 'claude-code', codex: 'codex', copilot: 'copilot', cursor: 'grok-build', devin: 'devin' }
 const SEAL = 'receipt seal --ledger opfs'
 
 describe('plugins/', () => {
@@ -39,7 +40,7 @@ describe('plugins/', () => {
     const object = ['antigravity', 'copilot']
     const gates = commands(PLUGINS).filter((c) => line(c).includes(' gate '))
     expect([...new Set(gates.map((c) => c.plugin))].sort()).toEqual(NAMES)
-    for (const c of gates) expect(line(c).endsWith(HOOK + (object.includes(c.plugin) ? ' --output agent-plugins' : ''))).toBe(true)
+    for (const c of gates) expect(line(c).endsWith(`${HOOK} --agent ${AGENT[c.plugin]}` + (object.includes(c.plugin) ? ' --output agent-plugins' : ''))).toBe(true)
   })
 
   it('declares Agent Plugins 1.1 only where the client enforces its hooks', () => {
@@ -61,7 +62,7 @@ describe('build-plugins', () => {
     for (const c of all) {
       const m = /^node (?:"([^"]+)"|(\S+)) (.*)$/.exec(line(c).replace(/\$\{(CLAUDE_)?PLUGIN_ROOT\}/, join(out, c.plugin)))!
       expect(resolve(out, c.plugin, m[1] ?? m[2]!)).toBe(resolve(out, c.plugin, 'scripts/airlock.mjs'))
-      expect(['--stdio', HOOK, `${HOOK} --output agent-plugins`, SEAL, `${SEAL} --output agent-plugins`]).toContain(m[3])
+      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins`, SEAL, `${SEAL} --output agent-plugins`]).toContain(m[3])
     }
     for (const n of NAMES) for (const f of ['airlock.mjs', 'policy.wasm']) expect(existsSync(join(out, n, 'scripts', f))).toBe(true)
   })

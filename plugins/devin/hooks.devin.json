@@ -5,7 +5,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "node \"{{AIRLOCK_ENTRY}}\" gate --hook pre-tool-use --fail-closed",
+          "command": "node \"{{AIRLOCK_ENTRY}}\" gate --hook pre-tool-use --fail-closed --agent devin",
           "timeout": 15
         }
       ]

@@ -45,6 +45,9 @@ writeFileSync(join(notices, 'THIRD_PARTY_LICENSES'), deps.map(([d, under]) => `$
 if (name === 'mcp') {
   // `airlock-mcp connect <agent>`: the setup script, and the plugin files it installs.
   copyFileSync(join(root, 'scripts/connect.mjs'), join(outdir, 'connect.mjs'))
+  // `airlock-mcp receipts`: the page, and the script that fills it with the local ledger.
+  copyFileSync(join(root, 'scripts/receipts.mjs'), join(outdir, 'receipts.mjs'))
+  copyFileSync(join(root, 'viewer/receipts.html'), join(outdir, 'receipts.html'))
   rmSync(join(outdir, 'plugins'), { recursive: true, force: true })
   writePluginFiles(root, join(outdir, 'plugins'), notices)
   writeFileSync(join(outdir, 'plugins/VERSION'), `${version}\n`)
