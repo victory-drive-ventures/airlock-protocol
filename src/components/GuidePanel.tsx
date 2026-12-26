@@ -39,7 +39,7 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
     <li><strong>It works in command-line tools only.</strong> Desktop apps are not supported.</li>
     <li><strong>It does not work in Slack.</strong> Claude in Slack skips a repository’s hooks, and AirLock needs a hook to block anything.</li>
   </ul> },
-  { id: 'privacy', title: 'Does anything leave my computer?', body: <p>AirLock sends nothing to us or anyone else. The policy, the signing key and the receipts all stay on your device, unless you choose the optional cloud setup, which runs on Anthropic’s computer. Your agent still talks to its own provider as usual.</p> },
+  { id: 'privacy', title: 'Does anything leave my computer?', body: <p>AirLock sends nothing to us or anyone else. The policy, the signing key and the receipts all stay on your device, with two exceptions that you choose: the optional cloud setup, which runs on Anthropic’s computer, and <code>receipt anchor</code>, which sends a scrambled fingerprint to public timestamp servers. Your agent still talks to its own provider as usual.</p> },
 ]
 
 export function GuidePanel({ onConnect, onReceipts, onDocs }: { onConnect: () => void; onReceipts: () => void; onDocs: () => void }) {

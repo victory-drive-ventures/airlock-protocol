@@ -3,14 +3,14 @@
   "name": "com.victorydriveventures/airlock",
   "title": "AirLock",
   "description": "Checks AI agent tool calls against a local Rego policy and verifies signed receipts.",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "websiteUrl": "https://victorydriveventures.com/airlock/",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@victorydriveventures/airlock-mcp",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
@@ -33,6 +33,12 @@
           "name": "AIRLOCK_STATE_DIR",
           "description": "Folder for receipts, taint records and public keys. Default: ~/.airlock",
           "format": "filepath"
+        },
+        {
+          "name": "AIRLOCK_PQ",
+          "description": "ML-DSA-87 seals receipts with the strongest post-quantum signature and SHA-384. Needs Node 24 or later.",
+          "choices": ["ML-DSA-65", "ML-DSA-87"],
+          "default": "ML-DSA-65"
         },
         {
           "name": "AIRLOCK_TOOL_MAP",

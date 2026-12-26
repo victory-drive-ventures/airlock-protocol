@@ -96,7 +96,8 @@ const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.crea
 const enc = new TextEncoder(), GENESIS = '0'.repeat(64), PAGE = 100
 
 // ---- The same checks as `airlock receipt verify` (packages/cli/src/seal.ts) ----
-const sha = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const hex = async (name, bytes) => [...new Uint8Array(await crypto.subtle.digest(name, bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const sha = (t) => hex('SHA-256', enc.encode(t))
 const sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, sortKeys(v[k])])) : v
 const canonical = (v) => JSON.stringify(sortKeys(v))
 const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
@@ -106,6 +107,23 @@ const signed = async (k, text, sig) => {
     const key = await crypto.subtle.importKey('jwk', { kty: k.kty, crv: k.crv, x: k.x, y: k.y }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
     return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, b64(sig), enc.encode(text))
   } catch { return false }
+}
+// The second, post-quantum signature of a seal (packages/cli/src/pq.ts). A browser without ML-DSA checks nothing, and the page says so.
+const signedPq = async (pq, text) => {
+  const text64 = [pq?.kid, pq?.publicKeySpki, pq?.sig]
+  const set = { 'ML-DSA-65': [1974, 3309, 'SHA-256', 'mldsa65'], 'ML-DSA-87': [2614, 4627, 'SHA-384', 'mldsa87'] }[pq?.alg]
+  if (!set || text64.some((s) => typeof s !== 'string')) return 'bad'
+  const [keySize, sigSize, hashName, prefix] = set
+  let key
+  try {
+    const spki = b64(pq.publicKeySpki)
+    if (spki.length !== keySize || b64(pq.sig).length !== sigSize || pq.kid !== `${prefix}:${await hex(hashName, spki)}`) return 'bad'
+    key = await crypto.subtle.importKey('spki', spki, { name: pq.alg }, false, ['verify'])
+  } catch (e) { return e?.name === 'NotSupportedError' ? 'unsupported' : 'bad' }
+  try {
+    const hash = await hex(hashName, enc.encode(`airlock-seal/v1|${text}`))
+    return await crypto.subtle.verify({ name: pq.alg }, key, b64(pq.sig), enc.encode(`tarmac.horizon/v1|${hash}`)) ? 'ok' : 'bad'
+  } catch { return 'bad' }
 }
 const lines = (t) => t.slice(0, t.lastIndexOf('\n') + 1).split('\n').filter(Boolean)
 
@@ -119,7 +137,7 @@ async function verify(ledger, seals, readKey) {
     heads.push(u.entry_hash)
     logs.push(await sha(logs[i] + line))
   }
-  let last = GENESIS, sealed = 0
+  let last = GENESIS, sealed = 0, pq = 'none'
   for (const [i, line] of seals.entries()) {
     const at = `Seal ${i + 1}`
     let sig, body
@@ -130,10 +148,14 @@ async function verify(ledger, seals, readKey) {
     const key = await readKey(body.kid)
     if (!key) throw Object.assign(new Error('The key files are missing, so the signatures can\'t be checked. Choose the .airlock folder itself, not a folder inside it.'), { missing: true })
     if (await thumb(key) !== body.kid || !await signed(key, canonical(body), sig)) throw new Error(`${at} has a signature that doesn't match.`)
+    const { pq: second, ...first } = body
+    if (('sha384' in body || second?.alg === 'ML-DSA-87') && body.sha384 !== await hex('SHA-384', enc.encode(ledger.slice(0, body.count).join('\n') + '\n'))) throw new Error(`${at} doesn't match the receipts (SHA-384).`)
+    pq = 'pq' in body ? await signedPq(second, canonical(first)) : 'none'
+    if (pq === 'bad') throw new Error(`${at} has a post-quantum signature that doesn't match.`)
     sealed = body.count
     last = await sha(canonical({ ...body, sig }))
   }
-  return { heads, sealed }
+  return { heads, sealed, pq }
 }
 
 // ---- Plain English ----
@@ -299,7 +321,7 @@ async function open(files, example = false) {
     heads = v.heads
     const left = ledger.length - v.sealed
     if (left) status('warn', 'Some receipts aren\'t sealed', `${many(v.sealed, 'receipt')} checked out. The last ${many(left, 'receipt')} have no seal yet, so changes to them might not show.`)
-    else status('', 'Verified: no changes found', `All ${many(ledger.length, 'receipt')} are in order, and every seal matches.`)
+    else status('', 'Verified: no changes found', `All ${many(ledger.length, 'receipt')} are in order, and every seal matches.${{ ok: ' The newest seal also has a valid post-quantum signature, which covers them all.', unsupported: ' This browser can\'t check the post-quantum signature on the newest seal.', none: '' }[v.pq]}`)
   } catch (e) {
     if (e.missing) status('warn', 'Not fully checked', e.message)
     else status('fail', 'Don\'t rely on this record', e.message)

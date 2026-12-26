@@ -80,13 +80,15 @@ npx @victorydriveventures/airlock-mcp receipt backup --off
 ```
 
 After each sealed turn this saves one line to that folder: the time, the number of receipts and a hash. It first checks that
-your receipts still contain the last saved fingerprint, and warns you on the receipts page if they do not. AirLock itself
+your receipts still contain the last saved fingerprint, and warns you on the receipts page if they do not. The backup itself
 sends nothing. A plain folder on the same computer adds little, because the same account can change it.
+
+Advanced, off unless you run it: `receipt anchor` sends one scrambled hash to public OpenTimestamps servers, to prove the date.
 
 ## Check the record before a merge
 
 `commit sign` seals your receipts and signs a short summary of them for one Git commit, with your own SSH key. `commit verify`
-checks that summary, for example in CI. AirLock keeps no signing key and sends nothing. It uses
+checks that summary, for example in CI. AirLock keeps no signing key, and neither command sends anything. They use
 the SSH key Git signs with (`gpg.format ssh` and `user.signingkey`), or `--key <file>`.
 
 ```sh
@@ -136,7 +138,7 @@ jobs:
         run: |
           git fetch origin "$HEAD"
           git fetch origin "+refs/notes/airlock/$HEAD:refs/notes/airlock/$HEAD" || true
-          npx -y @victorydriveventures/airlock-mcp@0.1.11 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
+          npx -y @victorydriveventures/airlock-mcp@0.1.12 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
 ```
 
 `pull_request_target` takes this file and the signers list from your default branch, so a pull request cannot change its own check.
@@ -161,21 +163,21 @@ AirLock refuses a connected server's tools until it has rules for them. For thes
 |---|---|
 | Developer | GitHub (`github`), Linear (`linear`), Context7 (`context7`), Sentry (`sentry`)\*, Atlassian (`atlassian`)\*, Figma (`figma`)\*, SAP UI5 (`sap-ui5`) |
 | Productivity | Notion (`notion`), Slack (`slack`), Microsoft 365 (`microsoft365`)\*, Glean (`glean`)\* |
-| Web | Playwright (`playwright`), Firecrawl (`firecrawl`), Exa (`exa`), Browserbase (`browserbase`)\*, Chrome DevTools (`chrome-devtools`)\* |
+| Web | Playwright (`playwright`), Firecrawl (`firecrawl`), Exa (`exa`), Browserbase (`browserbase`)\*, Chrome DevTools (`chrome-devtools`) |
 | Identity and devices | Okta (`okta`)\*, Microsoft Entra ID and Intune (`entra`)\*, Jamf (`jamf`) |
 | Security | CrowdStrike Falcon (`crowdstrike`)\*, Google Threat Intelligence (`gti`)\*, Bitsight (`bitsight`)\*, Microsoft Sentinel and Defender (`sentinel-triage`)\*, Splunk (`splunk`)\* |
-| Cloud | AWS (`aws`), Azure (`azure`)\*, Vercel (`vercel`)\*, Google Kubernetes Engine (`gcp-gke`)\*, Google Cloud Logging (`gcp-logging`)\*, Google Cloud Monitoring (`gcp-monitoring`)\*, Datadog (`datadog-mcp`)\*, PagerDuty (`pagerduty`)\* |
-| Data and analytics | PostHog (`posthog`)\*, Databricks (`databricks`)\*, BigQuery (`bigquery`)\*, dbt (`dbt`)\*, Airbyte (`airbyte`)\*, Amplitude (`amplitude`)\*, Mixpanel (`mixpanel-mcp`)\*, ClickHouse (`clickhouse`)\* |
+| Cloud | AWS (`aws`), Azure (`azure`)\*, Vercel (`vercel`)\*, Google Kubernetes Engine (`gcp-gke`)\*, Google Cloud Logging (`gcp-logging`), Google Cloud Monitoring (`gcp-monitoring`)\*, Datadog (`datadog-mcp`)\*, PagerDuty (`pagerduty`)\* |
+| Data and analytics | PostHog (`posthog`)\*, Databricks (`databricks`)\*, BigQuery (`bigquery`), dbt (`dbt`)\*, Airbyte (`airbyte`)\*, Amplitude (`amplitude`)\*, Mixpanel (`mixpanel-mcp`)\*, ClickHouse (`clickhouse`)\* |
 | Payments and commerce | Stripe (`stripe`)\*, Plaid (`plaid`)\*, QuickBooks Online (`quickbooks`)\*, Shopify (`shopify`)\*, Coinbase (`coinbase`)\* |
-| Health | FHIR by WSO2 (`fhir`)\*, Veeva Vault documentation (`veeva`) |
+| Health | FHIR by WSO2 (`fhir`), Veeva Vault documentation (`veeva`) |
 | Business | ServiceNow (`servicenow`)\*, Salesforce (`salesforce`)\*, HubSpot (`hubspot`)\*, Docusign (`docusign`)\*, NetSuite (`netsuite`)\*, BambooHR (`bamboohr`)\* |
-| Google Workspace | Gmail (`gmail`)\*, Google Drive (`google-drive`)\*, Google Docs (`google-docs`)\*, Google Sheets (`google-sheets`)\*, Google Calendar (`google-calendar`)\* |
+| Google Workspace | Gmail (`gmail`), Google Drive (`google-drive`), Google Docs (`google-docs`), Google Sheets (`google-sheets`), Google Calendar (`google-calendar`) |
 
 ```sh
 npx @victorydriveventures/airlock-mcp service add notion     # also: list, remove
 ```
 
-**\* Not tested on a real account yet (46 of 58).** Their rules use the tool list the server gave, the vendor's documentation or the
+**\* Not tested on a real account yet (37 of 58).** Their rules use the tool list the server gave, the vendor's documentation or the
 code of the server the vendor publishes, on 2026-12-24. They were tested against a stand-in server with the same tool names, in
 Claude Code. Watch what the first few calls do, and tell us if a tool is refused that should not be.
 
@@ -248,6 +250,22 @@ names the lease; `lease verify <hash>` checks its signatures, and those of its p
 - Claude Code does not tell the hook which agent started a helper. If more than one could have, the helper gets only what all of them have.
 - A lease lasts 24 hours at most. Uses are not counted.
 - Like receipts, leases are signed with a key made for the purpose and then thrown away. A program running as you could make its own.
+
+## Post-quantum signatures
+
+With Node 24 or later, each time AirLock seals your receipts it signs them twice: with ES256, and with ML-DSA-65, a post-quantum
+signature. Older Node versions use ES256 only. To check that your newest receipts have both:
+
+```
+npx @victorydriveventures/airlock-mcp receipt verify --ledger opfs --require-pq
+```
+
+The signatures show that sealed receipts were not changed. They do not stop someone who can replace the whole folder, keys
+included; `receipt backup` is for that.
+
+**Stronger setting.** Set `AIRLOCK_PQ=ML-DSA-87` where your agent runs, to seal with ML-DSA-87 and a SHA-384 of the ledger. AirLock then
+seals with nothing weaker: without Node 24 it keeps the receipts and exits 1. With it set, `--require-pq` also refuses ML-DSA-65.
+This is not a claim of CNSA 2.0 compliance, which also needs a validated product.
 
 ## Why was this allowed or refused?
 

@@ -15,8 +15,9 @@ export const USAGE = `Usage:
   airlock gate --hook pre-tool-use --fail-closed [--output exit-code|agent-plugins|copilot] [--agent name] [--map tools.json] [--policy policy.wasm]
   airlock observe --hook post-tool-use [--agent name]
   airlock receipt seal --ledger opfs [--output exit-code|agent-plugins]
-  airlock receipt verify --ledger opfs
+  airlock receipt verify --ledger opfs [--require-pq]
   airlock receipt backup (--folder <path> | --off)
+  airlock receipt anchor [--check]
   airlock receipt replay <number | hash>
   airlock policy check [--json]
   airlock commit sign --base <branch> [--commit <rev>] [--key <file>]

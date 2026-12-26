@@ -41,7 +41,7 @@ function ensure(dir: string): string {
   return dir
 }
 
-function writeNew(dir: string, name: string, data: string | Uint8Array): void {
+export function writeNew(dir: string, name: string, data: string | Uint8Array): void {
   const tmp = join(ensure(dir), `${name}.${randomBytes(6).toString('hex')}.tmp`)
   writeFileSync(tmp, data, { flag: 'wx', mode: 0o600 })
   renameSync(tmp, join(dir, name))

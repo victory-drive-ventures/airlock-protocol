@@ -111,6 +111,8 @@ test('docs: the contents, a shared link and the guide all lead to the right sect
     await expect(title).toBeInViewport()
   }
   await expect(page).toHaveURL(/view=docs&topic=limits$/)
+  await page.goto('/?view=docs&topic=tools')
+  await expect(page.getByText(`${services.services.filter((s) => !s.tested).length} of them haven’t been tested live yet`)).toBeVisible()
   await page.goto('/?view=docs&topic=receipts')
   await expect(page.getByRole('heading', { level: 3, name: 'Receipts' })).toBeInViewport()
   await page.getByRole('button', { name: 'Quick answers in the Guide' }).click()
@@ -221,6 +223,14 @@ for (const width of [1440, 390])
     // Every logo loads, from this site.
     for (const img of await region.locator('img:visible').all()) await img.scrollIntoViewIfNeeded()
     expect(await region.locator('img').evaluateAll((all) => all.filter((i) => !(i as HTMLImageElement).src || (i as HTMLImageElement).naturalWidth === 0).length)).toBe(0)
+    // Tested services come first, and only they are used as examples.
+    const tested = services.services.filter((s) => s.tested)
+    const order = await region.locator('button[data-service]').evaluateAll((all) => all.map((b) => (b as HTMLElement).dataset.service))
+    expect(new Set(order.slice(0, tested.length))).toEqual(new Set(tested.map((s) => s.id)))
+    expect(order).toHaveLength(services.services.length)
+    await expect(region.locator('dl > div').first()).toHaveText(`tested live${tested.length}`)
+    const examples = await region.getByRole('button', { name: /^Example: / }).evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')!.slice(9)))
+    expect(examples.filter((n) => !tested.some((s) => s.name === n))).toEqual([])
     // Each example at the top ends in a refusal, decided by the real policy.
     for (const b of await region.getByRole('button', { name: /^Example: / }).all()) {
       await b.click()

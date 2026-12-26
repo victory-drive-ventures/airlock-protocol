@@ -109,8 +109,8 @@ export class AirlockServer {
     const args = params.arguments ?? {}
     if (params.name === 'airlock_ledger_verify') {
       try {
-        const { count, head, sealed } = await verifyLedger()
-        return ok(text({ valid: true, receipts: count, sealed, head }))
+        const { count, head, sealed, pq } = await verifyLedger()
+        return ok(text({ valid: true, receipts: count, sealed, head, post_quantum: pq.newest, ...(pq.alg && { post_quantum_alg: pq.alg }) }))
       } catch (e) {
         return ok(text(`Ledger verification failed: ${(e as Error).message}`, true))
       }

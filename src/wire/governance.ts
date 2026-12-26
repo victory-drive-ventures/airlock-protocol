@@ -21,7 +21,9 @@ import {
   signStatement,
   verifyStatement,
   type DsseEnvelope,
+  type DsseSignOptions,
   type DsseTrustedKey,
+  type PqVerifier,
   type SigningIdentity,
 } from '@airlock/tarmac'
 
@@ -129,13 +131,13 @@ export async function buildEscalationBrief(input: {
   }
 }
 
-export async function signEscalationBrief(brief: SignedEscalationBrief, signer: SigningIdentity): Promise<DsseEnvelope> {
+export async function signEscalationBrief(brief: SignedEscalationBrief, signer: SigningIdentity, options: DsseSignOptions = {}): Promise<DsseEnvelope> {
   const digest = await sha256Hex(canonicalStringify(brief))
-  return signStatement(intotoStatement([{ name: `escalation:${brief.rule_id}`, digest: { sha256: digest } }], ESCALATION_BRIEF_PREDICATE, brief), signer)
+  return signStatement(intotoStatement([{ name: `escalation:${brief.rule_id}`, digest: { sha256: digest } }], ESCALATION_BRIEF_PREDICATE, brief), signer, options)
 }
 
-export async function verifyEscalationBrief(envelope: DsseEnvelope, trusted: ReadonlyMap<string, DsseTrustedKey>): Promise<SignedEscalationBrief | null> {
-  const v = await verifyStatement<SignedEscalationBrief>(envelope, trusted, { predicateType: ESCALATION_BRIEF_PREDICATE })
+export async function verifyEscalationBrief(envelope: DsseEnvelope, trusted: ReadonlyMap<string, DsseTrustedKey>, pq?: PqVerifier): Promise<SignedEscalationBrief | null> {
+  const v = await verifyStatement<SignedEscalationBrief>(envelope, trusted, { predicateType: ESCALATION_BRIEF_PREDICATE, ...(pq ? { pq } : {}) })
   if (!v.ok) return null
   const digest = await sha256Hex(canonicalStringify(v.statement.predicate))
   return v.statement.subject.some((s) => s.digest.sha256 === digest) ? v.statement.predicate : null

@@ -89,8 +89,21 @@ agent and a helper started by that one. `pin` in front of a remote service has n
 SAP UI5 0.3.3 (its guidelines read, then creating a card refused), AWS and Jamf were tested the same way, without an account. For
 AWS and Jamf, documentation was read, and the tools that run code or call the API were
 refused. Exa, Firecrawl and Veeva's documentation server only have reading
-tools: all six calls were allowed. The other 46 services have not been used through AirLock on a real account. For all 58, a stand-in server offered the listed
+tools: all six calls were allowed. Chrome DevTools traced a page and was refused running a script in it. FHIR was tried on a local test
+server with made-up patients, not on Epic or Cerner: it read a record and was refused deleting one.
+Gmail, Google Drive, Docs, Sheets and Calendar answered a question on a real account, and were each refused one change.
+BigQuery ran a read-only query on a public dataset and was refused the query tool that can write. Google Cloud Logging
+searched a new project's logs; it has no tool that changes anything. The other 37 services have not been used through AirLock on a real account. For all 58, a stand-in server offered the listed
 tools to Claude Code, and the names it gave them matched the rules.
+
+For 0.1.12 (2026-12-25), post-quantum seals were tested with a stand-in model in Codex 0.180.0 and Copilot CLI 1.0.129 on Windows 11:
+the Stop hook sealed a ledger that verifies. Antigravity's installed hook was called directly. The packed file was also run by itself
+on Ubuntu 26.04, where the new seal verified with `--require-pq`. Live sessions with a
+real model also ran on Windows 11 with `AIRLOCK_PQ=ML-DSA-87`, in all six: Claude Code 2.1.358, Codex 0.180.0, Copilot CLI 1.0.129,
+Antigravity 1.6.4, Grok Build 2.0.25 and Devin 3000.18.2. A first command ran, the command after a web read or web search was
+refused, and the seal verified with `--require-pq`. In Claude Code a subagent read the page. In Devin the hook allowed the page, but
+Devin's own prompt declined it. Codex, Copilot and Antigravity used the packed file, installed with `connect`; the Codex hooks were
+approved in `/hooks`. `receipt anchor` was run against the public calendars, and the OpenTimestamps library read its proof.
 
 On macOS (2026-12-23, AirLock 0.1.5, GitHub-hosted Macs), the same three CLIs passed the same test with a stand-in model on
 macOS 15 with Apple silicon. On macOS 26 with Intel, Claude Code and Codex passed, and Copilot CLI 1.0.129 did not start:

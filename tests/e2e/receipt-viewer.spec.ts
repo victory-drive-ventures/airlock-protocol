@@ -5,6 +5,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } 
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
+import { canonicalStringify, createSigningIdentity, signText } from '@airlock/tarmac'
 import { buildPackage, ROOT, run, tempDir } from '../../packages/cli/tests/helpers'
 
 const VIEWER = pathToFileURL(join(ROOT, 'viewer/receipts.html')).href
@@ -71,6 +72,53 @@ test('a good ledger is verified, explained and searchable, with nothing sent or 
   const head = (await verify(good)).stdout.trim()
   await expect(page.locator('#head')).toHaveText(head)
   expect(await page.evaluate(() => fetch('https://example.com').then(() => 'sent', () => 'blocked'))).toBe('blocked')
+})
+
+test('it checks the post-quantum signature, or says that this browser cannot', async ({ page }) => {
+  const seals = 'ledger/airlock-seals.ndjson'
+  const last = (dir: string) => JSON.parse(readFileSync(join(dir, seals), 'utf8').trim().split('\n').at(-1)!)
+  test.skip(!last(good).pq, 'this Node version has no ML-DSA')
+  await open(page, good)
+  await expect(page.locator('#status')).toContainText('Verified: no changes found')
+  const able = await page.evaluate(() => crypto.subtle.generateKey({ name: 'ML-DSA-65' } as Algorithm, false, ['sign', 'verify']).then(() => true, () => false))
+  await expect(page.locator('#status')).toContainText(able ? 'also has a valid post-quantum signature' : "This browser can't check the post-quantum signature")
+
+  // A browser without ML-DSA must never call it valid.
+  await page.addInitScript(() => {
+    const real = crypto.subtle.importKey.bind(crypto.subtle) as (...a: unknown[]) => Promise<CryptoKey>
+    crypto.subtle.importKey = ((...a: unknown[]) => ((a[2] as Algorithm).name?.startsWith('ML-DSA') ? Promise.reject(new DOMException('no', 'NotSupportedError')) : real(...a))) as typeof crypto.subtle.importKey
+  })
+  await open(page, good)
+  await expect(page.locator('#status')).toContainText("This browser can't check the post-quantum signature")
+
+  // Re-signed with a valid ES256 key, as someone who has broken P-256 could.
+  const forged = copy()
+  const { sig: _, ...body } = last(forged)
+  const signer = await createSigningIdentity()
+  Object.assign(body, { kid: signer.kid, pq: { ...body.pq, kid: 'mldsa65:' + '0'.repeat(64) } })
+  writeFileSync(join(forged, '.well-known/airlock/keys', `${signer.kid}.jwk`), JSON.stringify(signer.publicKeyJwk))
+  const lines = readFileSync(join(forged, seals), 'utf8').trim().split('\n')
+  writeFileSync(join(forged, seals), [...lines.slice(0, -1), JSON.stringify({ ...body, sig: await signText(signer, canonicalStringify(body)) })].join('\n') + '\n')
+  await open(page, forged)
+  await expect(page.locator('#status')).toContainText("post-quantum signature that doesn't match")
+})
+
+test('it checks an ML-DSA-87 seal and its SHA-384, and refuses a wrong one', async ({ page }) => {
+  const dir = copy()
+  await gate(dir, 'Read', 'strong')
+  await run(cli, ['receipt', 'seal', '--ledger', 'opfs'], '', { AIRLOCK_STATE_DIR: dir, AIRLOCK_PQ: 'ML-DSA-87' })
+  const path = join(dir, 'ledger/airlock-seals.ndjson')
+  const lines = readFileSync(path, 'utf8').trim().split('\n')
+  const { sig: _, ...body } = JSON.parse(lines.at(-1)!)
+  test.skip(body.pq?.alg !== 'ML-DSA-87', 'this Node version has no ML-DSA')
+  await open(page, dir)
+  await expect(page.locator('#status')).toContainText(/also has a valid post-quantum signature|This browser can't check the post-quantum signature/)
+  const signer = await createSigningIdentity()
+  Object.assign(body, { kid: signer.kid, sha384: '0'.repeat(96) })
+  writeFileSync(join(dir, '.well-known/airlock/keys', `${signer.kid}.jwk`), JSON.stringify(signer.publicKeyJwk))
+  writeFileSync(path, [...lines.slice(0, -1), JSON.stringify({ ...body, sig: await signText(signer, canonicalStringify(body)) })].join('\n') + '\n')
+  await open(page, dir)
+  await expect(page.locator('#status')).toContainText("doesn't match the receipts (SHA-384)")
 })
 
 test('the example passes the real checks, is marked as made up, and tells the story of a block', async ({ page }) => {

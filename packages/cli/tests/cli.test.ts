@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, createHmac } from 'node:crypto'
 import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { canonicalStringify, createSigningIdentity, signText } from '@airlock/tarmac'
+import { createMlDsaIdentity, mlDsaSupported, signHorizonText } from '@airlock/tarmac/internal/cove'
 import { canonicalCall } from '../src/context'
 import { ROOT, buildPackage, run, tempDir } from './helpers'
 
 const GATE = ['gate', '--hook', 'pre-tool-use', '--fail-closed']
 const SEAL = ['receipt', 'seal', '--ledger', 'opfs']
 const VERIFY = ['receipt', 'verify', '--ledger', 'opfs']
+/** Node 24 and later. Older versions make ES256-only seals. */
+const ML_DSA = await mlDsaSupported()
 const HEX = /^[0-9a-f]{64}\n$/
 vi.setConfig({ testTimeout: 30_000 }) // every case starts real processes
 let entry: string
@@ -283,6 +289,126 @@ describe('airlock gate --output agent-plugins', () => {
       expect(o.decision).toBe('deny')
       expect(o.reason).toMatch(/^AirLock \[airlock\./)
     }
+  })
+})
+
+describe('airlock receipt anchor', () => {
+  const ANCHOR = ['receipt', 'anchor']
+  const sha = (b: Uint8Array) => createHash('sha256').update(b).digest()
+  const att = (tag: string, payload: Buffer) => Buffer.concat([Buffer.from('00' + tag, 'hex'), Buffer.of(payload.length), payload])
+  const BLOCK = 900_000
+  /** An OpenTimestamps calendar: promises first, and gives a Bitcoin proof once `mined`. */
+  const calendar = async () => {
+    const state = { mined: false, asked: [] as { url: string; body: Buffer }[], reply: undefined as Buffer | undefined, pending: '' }
+    const server = createServer((q, r) => {
+      const chunks: Buffer[] = []
+      q.on('data', (c) => chunks.push(c)).on('end', () => {
+        state.asked.push({ url: q.url!, body: Buffer.concat(chunks) })
+        if (q.url === '/digest') {
+          const uri = Buffer.from(state.pending)
+          return r.end(state.reply ?? att('83dfe30d2ef90c8e', Buffer.concat([Buffer.of(uri.length), uri])))
+        }
+        if (!state.mined) return r.writeHead(404).end('Pending confirmation')
+        // prepend 0xaa, append 0xbb, sha256, then Bitcoin block 900000 (varuint a0 f7 36)
+        r.end(Buffer.concat([Buffer.from('f101aaf001bb08', 'hex'), att('0588960d73d71901', Buffer.from('a0f736', 'hex'))]))
+      })
+    })
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    state.pending = url
+    servers.push(server)
+    return { state, url }
+  }
+  const servers: Server[] = []
+  afterAll(() => servers.forEach((s) => s.close()))
+  const start = async (count = 2) => {
+    const c = await calendar()
+    const w = world({ AIRLOCK_CALENDARS: c.url })
+    for (let i = 0; i < count; i++) await w.gate(call('Read'))
+    await w.cli(SEAL)
+    return { ...w, ...c, file: (n: number) => join(w.dir, 'anchors', `airlock-receipts-${n}.txt`) }
+  }
+
+  it('sends one blinded hash, then completes the proof to a Bitcoin block', async () => {
+    const w = await start()
+    expect(await w.cli(ANCHOR)).toMatchObject({ code: 0, stdout: 'receipts 1-2: waiting for a Bitcoin block\n' })
+    const text = readFileSync(w.file(2))
+    const ledger = readFileSync(join(w.dir, 'ledger/airlock-ledger.ndjson'))
+    expect(text.toString()).toContain(`sha384: ${createHash('sha384').update(ledger).digest('hex')}\n`)
+    expect(w.state.asked).toHaveLength(1)
+    const proof = readFileSync(`${w.file(2)}.ots`)
+    const sent = w.state.asked[0]!.body
+    // header, sha256, the file's hash, append 16 random bytes, sha256: what was sent
+    expect(proof.subarray(33, 65)).toEqual(sha(text))
+    expect(proof.subarray(65, 67)).toEqual(Buffer.of(0xf0, 16))
+    expect(sent).toEqual(sha(Buffer.concat([sha(text), proof.subarray(67, 83)])))
+    w.state.mined = true
+    const root = sha(Buffer.concat([Buffer.of(0xaa), sent, Buffer.of(0xbb)])).reverse().toString('hex')
+    const done = { code: 0, stdout: `receipts 1-2: Bitcoin block ${BLOCK}, Merkle root ${root}\n` }
+    expect(await w.cli(ANCHOR)).toMatchObject(done)
+    const asked = w.state.asked.length
+    // Finished: nothing more is sent, and --check never sends.
+    expect(await w.cli(ANCHOR)).toMatchObject(done)
+    expect(await w.cli([...ANCHOR, '--check'])).toMatchObject(done)
+    expect(w.state.asked).toHaveLength(asked)
+    await w.gate(call('Read'))
+    expect((await w.cli(ANCHOR)).stderr).toContain('1 newer receipt is not sealed yet')
+    await w.cli(SEAL)
+    expect((await w.cli(ANCHOR)).stdout).toMatch(/^receipts 1-2: Bitcoin block .*\nreceipts 1-3: waiting/)
+  })
+
+  it('notices a replaced or shortened ledger that verifies on its own, and sends nothing', async () => {
+    const w = await start(3)
+    await w.cli(ANCHOR)
+    for (const count of [5, 1]) {
+      const other = world()
+      for (let i = 0; i < count; i++) await other.gate(call('Read'))
+      await other.cli(SEAL)
+      for (const d of ['ledger', '.well-known']) {
+        rmSync(join(w.dir, d), { recursive: true })
+        cpSync(join(other.dir, d), join(w.dir, d), { recursive: true })
+      }
+      expect((await w.cli(VERIFY)).code).toBe(0)
+      const asked = w.state.asked.length
+      for (const args of [ANCHOR, [...ANCHOR, '--check']]) {
+        const r = await w.cli(args)
+        expect([r.code, r.stdout, r.stderr]).toEqual([1, '', expect.stringContaining('may have been replaced or shortened')])
+      }
+      expect(w.state.asked).toHaveLength(asked)
+    }
+  })
+
+  it('refuses a damaged proof, a bad answer and a bad address, and never follows an address in a proof', async () => {
+    const w = await start()
+    for (const reply of ['', 'ff', 'f0', '67', '08'.repeat(400), 'f001aa'.repeat(300) + '00', '00' + '83dfe30d2ef90c8e' + '05', 'ff08' + '00'.repeat(10) + '08' + '00'.repeat(10)]) {
+      w.state.reply = Buffer.from(reply, 'hex')
+      const r = await w.cli(ANCHOR)
+      expect([reply.slice(0, 20), r.code, r.stderr]).toEqual([reply.slice(0, 20), 1, expect.stringContaining('nothing was anchored')])
+      expect(readdirSync(w.dir)).not.toContain('anchors')
+    }
+    w.state.reply = undefined
+    const elsewhere = await calendar()
+    w.state.pending = elsewhere.url
+    expect((await w.cli(ANCHOR)).code).toBe(0)
+    expect((await w.cli(ANCHOR)).code).toBe(0)
+    expect(elsewhere.state.asked).toEqual([])
+    const ots = `${w.file(2)}.ots`
+    const good = readFileSync(ots)
+    for (const bad of [good.subarray(0, -1), Buffer.concat([good, Buffer.of(0)]), Buffer.concat([good.subarray(0, 40), Buffer.of(good[40]! ^ 1), good.subarray(41)])]) {
+      writeFileSync(ots, bad)
+      expect(await w.cli([...ANCHOR, '--check'])).toMatchObject({ code: 1, stdout: '' })
+    }
+    for (const url of ['http://example.com', 'ftp://x', 'https://u:p@example.com', 'https://example.com/path', 'nonsense']) {
+      expect((await run(entry, ANCHOR, '', { AIRLOCK_STATE_DIR: w.dir, AIRLOCK_CALENDARS: url })).stderr).toContain('AIRLOCK_CALENDARS must be')
+    }
+  }, 60_000)
+
+  it('says so when there is nothing to check, or no calendar answers', async () => {
+    const w = await start()
+    expect((await w.cli([...ANCHOR, '--check'])).stderr).toContain('nothing is anchored yet')
+    const r = await run(entry, ANCHOR, '', { AIRLOCK_STATE_DIR: w.dir, AIRLOCK_CALENDARS: 'http://127.0.0.1:9' })
+    expect([r.code, r.stderr]).toEqual([1, expect.stringContaining('nothing was anchored')])
+    expect((await w.cli(VERIFY)).code).toBe(0)
   })
 })
 
@@ -678,6 +804,127 @@ describe('airlock receipt', () => {
     await w.gate(call('Read'))
     expect((await w.cli(SEAL)).code).toBe(0)
     expect((await w.cli(VERIFY)).code).toBe(0)
+  })
+
+  describe.skipIf(!ML_DSA)('post-quantum seals', () => {
+    const file = (w: { dir: string }) => join(w.dir, 'ledger/airlock-seals.ndjson')
+    const read = (w: { dir: string }) => readFileSync(file(w), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    const sealed = async (n = 1) => {
+      const w = world()
+      for (let i = 0; i < n; i++) {
+        await w.gate(call('Read'))
+        expect(await w.cli(SEAL)).toMatchObject({ code: 0, stderr: '' }) // no "experimental" warning in a hook's output
+      }
+      return w
+    }
+
+    it('signs every seal with ES256 and ML-DSA-65, and says so', async () => {
+      const w = await sealed(2)
+      expect(read(w).map((s) => s.pq.alg)).toEqual(['ML-DSA-65', 'ML-DSA-65'])
+      const r = await w.cli([...VERIFY, '--require-pq'])
+      expect(r).toMatchObject({ code: 0 })
+      expect(r.stderr).toContain('2 of 2 seals')
+      expect((await w.cli([...SEAL, '--require-pq'])).code).toBe(1)
+    }, 30_000)
+
+    // As an attacker who has broken P-256 could: everything is re-signed with a valid ES256 key.
+    const forge = async (w: { dir: string }, change: (s: any, all: any[]) => void) => {
+      const all = read(w)
+      const at = all.at(-1)
+      change(at, all)
+      const { sig: _, ...body } = at
+      const signer = await createSigningIdentity()
+      body.kid = signer.kid
+      writeFileSync(join(w.dir, '.well-known/airlock/keys', `${signer.kid}.jwk`), JSON.stringify(signer.publicKeyJwk))
+      all[all.length - 1] = { ...body, sig: await signText(signer, canonicalStringify(body)) }
+      writeFileSync(file(w), all.map((s) => JSON.stringify(s) + '\n').join(''))
+    }
+
+    it('refuses a changed, swapped, unknown or damaged post-quantum signature, even under a valid ES256 one', async () => {
+      const changes: ((s: any, all: any[]) => void)[] = [
+        (s) => { s.issued_at = '2020-01-01T00:00:00.000Z' },
+        (s) => { s.pq.sig = s.pq.sig.replace(/^..../, 'AAAA') },
+        (s, all) => { s.pq = all[0].pq },
+        (s, all) => { s.pq.publicKeySpki = all[0].pq.publicKeySpki },
+        (s) => { s.pq.alg = 'ML-DSA-44' },
+        (s) => { s.pq = null },
+      ]
+      await Promise.all(changes.map(async (change) => {
+        const w = await sealed(2)
+        await forge(w, change)
+        const r = await w.cli(VERIFY)
+        expect(r.code).toBe(1)
+        expect(r.stderr).toContain('seal 2 has a bad post-quantum signature')
+      }))
+    }, 60_000)
+
+    describe('AIRLOCK_PQ=ML-DSA-87', () => {
+      const strongWorld = async () => {
+        const w = world({ AIRLOCK_PQ: 'ML-DSA-87' })
+        await w.gate(call('Read'))
+        expect(await w.cli(SEAL)).toMatchObject({ code: 0, stderr: '' })
+        return w
+      }
+
+      it('signs with ML-DSA-87 over a SHA-384 of the exact ledger lines, and requires it', async () => {
+        const w = await strongWorld()
+        await w.gate(call('Read'))
+        await w.cli(SEAL)
+        const seals = read(w)
+        const lines = readFileSync(join(w.dir, 'ledger/airlock-ledger.ndjson'), 'utf8').split('\n')
+        for (const s of seals) expect([s.pq.alg, s.sha384]).toEqual(['ML-DSA-87', createHash('sha384').update(lines.slice(0, s.count).join('\n') + '\n').digest('hex')])
+        const r = await w.cli([...VERIFY, '--require-pq'])
+        expect(r.code).toBe(0)
+        expect(r.stderr).toContain('(ML-DSA-87) covers every receipt; 2 of 2 seals')
+      }, 30_000)
+
+      it('refuses a seal without the SHA-384, or with a wrong one, even when both signatures are new and valid', async () => {
+        const strong = await createMlDsaIdentity('ML-DSA-87')
+        for (const change of [(s: any) => { delete s.sha384 }, (s: any) => { s.sha384 = '0'.repeat(96) }]) {
+          const w = await strongWorld()
+          const [s] = read(w)
+          change(s)
+          const { sig: _, pq: __, ...body } = s
+          const signer = await createSigningIdentity()
+          body.kid = signer.kid
+          writeFileSync(join(w.dir, '.well-known/airlock/keys', `${signer.kid}.jwk`), JSON.stringify(signer.publicKeyJwk))
+          const both = { ...body, pq: await signHorizonText(strong, 'airlock-seal/v1', canonicalStringify(body)) }
+          writeFileSync(file(w), JSON.stringify({ ...both, sig: await signText(signer, canonicalStringify(both)) }) + '\n')
+          const r = await w.cli(VERIFY)
+          expect(r.code).toBe(1)
+          expect(r.stderr).toContain('does not match the ledger (SHA-384)')
+        }
+      }, 30_000)
+
+      it('does not accept ML-DSA-65 as enough, takes over an older ledger, and refuses a misspelt value', async () => {
+        const w = await sealed()
+        const strong = (args: string[]) => run(entry, args, '', { AIRLOCK_STATE_DIR: w.dir, AIRLOCK_PQ: 'ML-DSA-87' })
+        expect((await strong(VERIFY)).stderr).toContain('warning: the newest seal has ML-DSA-65')
+        expect((await strong([...VERIFY, '--require-pq'])).code).toBe(1)
+        await w.gate(call('Read'))
+        expect((await strong(SEAL)).code).toBe(0)
+        expect((await strong([...VERIFY, '--require-pq'])).code).toBe(0)
+        // A computer without the setting still accepts the stronger seal.
+        expect((await w.cli([...VERIFY, '--require-pq'])).code).toBe(0)
+        await w.gate(call('Read'))
+        const typo = await run(entry, SEAL, '', { AIRLOCK_STATE_DIR: w.dir, AIRLOCK_PQ: 'MLDSA87' })
+        expect(typo.code).toBe(1)
+        expect(typo.stderr).toContain('AIRLOCK_PQ must be')
+      }, 30_000)
+    })
+
+    it('warns when the newest seal has none, and --require-pq refuses it', async () => {
+      const w = await sealed(2)
+      await forge(w, (s) => { delete s.pq })
+      const r = await w.cli(VERIFY)
+      expect(r.code).toBe(0)
+      expect(r.stderr).toContain('warning: the newest seal has no post-quantum signature')
+      expect((await w.cli([...VERIFY, '--require-pq'])).code).toBe(1)
+      // The next seal covers everything before it again.
+      await w.gate(call('Read'))
+      await w.cli(SEAL)
+      expect((await w.cli([...VERIFY, '--require-pq'])).code).toBe(0)
+    }, 30_000)
   })
 
   it('parallel seals keep one valid chain; a leftover lock is reported', async () => {

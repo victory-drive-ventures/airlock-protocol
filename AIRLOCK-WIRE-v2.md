@@ -478,11 +478,23 @@ Two receipt profiles, chosen by the verifier's key pin, never by the envelope:
 
 - `ES256`: unchanged.
 - `CNSA2-HYBRID`: alg `ES256+ML-DSA-65` (FIPS 204). Both the ES256 signature and the
-  ML-DSA-65 signature over the same DSSE PAE must verify. Airlock ships no ML-DSA code: the
-  host supplies the verifier, which `strictPqVerifier` wraps with FIPS 204 size checks
-  (1952-byte public key, 3309-byte signature) and fail-closed error handling. A hybrid pin
+  ML-DSA-65 signature over the same DSSE PAE must verify. Airlock ships no ML-DSA
+  implementation: `webCryptoPqSigner` and `runtimePqVerifier` use the runtime's WebCrypto
+  (Node 24+), and a host can supply its own verifier instead. `strictPqVerifier` wraps either
+  with FIPS 204 size checks (1952-byte public key, 3309-byte signature) and fail-closed error
+  handling. A hybrid pin
   refuses ES256-only envelopes. The profile name is an identifier, not a compliance claim:
   CNSA 2.0 requires ML-DSA-87, so this profile does not meet it.
+
+Ledger seals made by the `airlock` CLI can carry a second signature in an optional `pq` field,
+`{ alg: "ML-DSA-65", kid, publicKeySpki, sig }`. With `H = SHA-256("airlock-seal/v1|" ‖ canonical(seal
+without pq and sig))` in hex, `pq.sig` is ML-DSA-65 over `"tarmac.horizon/v1|" ‖ H`, and `kid` is
+`mldsa65:` plus the SHA-256 of the SPKI. The ES256 `sig` covers the seal including `pq`, so a verifier
+that does not know the field still checks it. A present `pq` that does not verify fails the ledger; one
+that the runtime cannot check is reported, never counted as verified. The alternative `alg` is
+`"ML-DSA-87"`: then `H` and the `kid` use SHA-384 (`mldsa87:`), and the seal must carry `sha384`, the
+SHA-384 of the exact ledger lines it covers, each ending in a newline. Without a pinned key, neither
+signature shows who made the seal.
 
 Key custody: `deriveCustodyKey` turns a WebAuthn PRF extension output into a non-extractable
 AES-GCM key (HKDF-SHA-256, salted with the credential id, purpose as info), which seals the

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, type ReactNode } from 'react'
 import { COMMANDS, DEFAULT_RULES, SETTINGS } from '../lib/docs'
+import { SERVICES } from '../lib/services'
 import { ViewHeading } from './ViewHeading'
 
 const DOC_TOPICS = [
@@ -66,7 +67,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
     <Terms rows={SETTINGS.map((s) => [s.name, s.does])} />
   </>,
   tools: () => <>
-    <p>AirLock refuses a connected service’s tools until you add its rules. It has rules for 58 services, such as Notion and Slack. 46 of them haven’t been tested on a real account yet:</p>
+    <p>AirLock refuses a connected service’s tools until you add its rules. It has rules for {SERVICES.length} services, such as Notion and Slack. {SERVICES.filter((s) => !s.tested).length} of them haven’t been tested live yet:</p>
     <Code>npx @victorydriveventures/airlock-mcp service add notion</Code>
     <p>Run <code>service list</code> to see them all. Name the server in your agent exactly as in that list, because the rules go by its name. They were tested in Claude Code only.</p>
     <h4>A tool that isn’t on the list</h4>

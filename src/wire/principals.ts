@@ -17,7 +17,8 @@
 //   dual-signed escrow dispute receipts                                (§10.6)
 //
 // Mechanisms come from @airlock/tarmac. No I/O, no model calls: identity
-// providers, HR systems, HSMs and ML-DSA implementations are host adapters.
+// providers, HR systems and HSMs are host adapters. ML-DSA comes from the
+// runtime's WebCrypto, or from a host adapter where it has none.
 
 import {
   canonicalStringify,
@@ -34,6 +35,7 @@ import {
   type PqVerifier,
   type SigningIdentity,
 } from '@airlock/tarmac'
+import { webCryptoPqVerifier } from '@airlock/tarmac/internal/cove'
 import type { DataMarking } from './governance'
 import type { IdentityProofClaim } from './identity'
 
@@ -557,6 +559,11 @@ export const CNSA_HYBRID_ALG: DsseAlg = 'ES256+ML-DSA-65'
 /** FIPS 204 ML-DSA-65 sizes, used to reject malformed keys and signatures before verify. */
 export const ML_DSA_65 = { publicKeyBytes: 1952, signatureBytes: 3309 } as const
 
+/** `createMlDsaIdentity` makes the key, `webCryptoPqSigner` signs with it, and `mlDsaRawPublicKey` is what `profileKey` pins. */
+export { createMlDsaIdentity, mlDsaRawPublicKey, mlDsaSupported, webCryptoPqSigner, type MlDsaIdentity } from '@airlock/tarmac/internal/cove'
+/** Checks ML-DSA-65 with the runtime's WebCrypto (Node 24+). False, so refused, where it has none. */
+export const runtimePqVerifier: PqVerifier = strictPqVerifier(webCryptoPqVerifier)
+
 export type ReceiptProfile = 'ES256' | 'CNSA2-HYBRID'
 
 /** Trusted-key pin for a profile: the profile decides the alg, never the envelope. */
@@ -568,7 +575,7 @@ export function profileKey(profile: ReceiptProfile, publicKeyJwk: JsonWebKey, pq
 
 /**
  * Wraps a host ML-DSA-65 verifier with FIPS 204 size checks; anything that
- * throws counts as a failed verification. No ML-DSA code ships here.
+ * throws counts as a failed verification. No ML-DSA implementation ships here.
  */
 export function strictPqVerifier(inner: PqVerifier): PqVerifier {
   return {

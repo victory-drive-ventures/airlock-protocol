@@ -19,7 +19,12 @@ import {
   signDeclassification,
   signPrincipalGrant,
   signSanctionsList,
+  createMlDsaIdentity,
+  mlDsaRawPublicKey,
+  mlDsaSupported,
+  runtimePqVerifier,
   strictPqVerifier,
+  webCryptoPqSigner,
   TaintPropagationGraph,
   toolSemanticsFacts,
   unwrapUnderPrf,
@@ -234,6 +239,7 @@ describe('AIRLOCK-WIRE-v2.4 §10.3-10.5', () => {
   })
 })
 
+const ML_DSA = await mlDsaSupported()
 describe('AIRLOCK-WIRE-v2.4 §10.6 hybrid post-quantum receipts and key custody', () => {
   const pq = (() => {
     const kp = ml_dsa65.keygen(new Uint8Array(32).fill(7))
@@ -266,6 +272,19 @@ describe('AIRLOCK-WIRE-v2.4 §10.6 hybrid post-quantum receipts and key custody'
     expect((await verifyStatement({ ...env, signatures: [{ ...sig, pq_sig: base64Encode(bad) }] }, hybridPin, { pq: pq.verifier })).ok).toBe(false)
     expect((await verifyStatement({ ...env, signatures: [{ ...sig, pq_sig: base64Encode(bad.slice(1)) }] }, hybridPin, { pq: pq.verifier })).ok).toBe(false)
     expect(() => profileKey('CNSA2-HYBRID', id.publicKeyJwk)).toThrow()
+  })
+
+  it.skipIf(!ML_DSA)('signs and checks both halves with the runtime alone, and agrees with an independent implementation', async () => {
+    const id = await createSigningIdentity()
+    const key = await createMlDsaIdentity()
+    const pin = new Map([[id.kid, profileKey('CNSA2-HYBRID', id.publicKeyJwk, mlDsaRawPublicKey(key))]])
+    const st = intotoStatement([{ name: 'r', digest: { sha256: 'a'.repeat(64) } }], 'https://airlock.dev/attestation/test/v1', { x: 1 })
+    const env = await signStatement(st, id, { alg: 'ES256+ML-DSA-65', pq: webCryptoPqSigner(key) })
+    expect((await verifyStatement(env, pin, { pq: runtimePqVerifier })).ok).toBe(true)
+    expect((await verifyStatement(env, pin, { pq: pq.verifier })).ok).toBe(true)
+    const other = await signStatement(st, id, { alg: 'ES256+ML-DSA-65', pq: pq.signer })
+    expect((await verifyStatement(other, new Map([[id.kid, profileKey('CNSA2-HYBRID', id.publicKeyJwk, pq.publicKey)]]), { pq: runtimePqVerifier })).ok).toBe(true)
+    expect((await verifyStatement(other, pin, { pq: runtimePqVerifier })).ok).toBe(false)
   })
 
   it('custodies the ML-DSA secret under a WebAuthn PRF-derived key', async () => {

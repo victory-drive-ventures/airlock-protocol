@@ -3,7 +3,7 @@
 These ship in [`@victorydriveventures/airlock-mcp`](../mcp). Run them with `npx @victorydriveventures/airlock-mcp <command>`,
 for example `npx @victorydriveventures/airlock-mcp receipt verify --ledger opfs`. Below, `airlock` stands for that.
 
-Fail-closed policy gate and receipt sealing for AI agent tool calls. Local only: no network, no model.
+Fail-closed policy gate and receipt sealing for AI agent tool calls. Local only: no model, and no network except `receipt anchor`, if you run it.
 
 Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydriveventures.com/airlock/>
 
@@ -11,7 +11,7 @@ Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydrivev
 airlock gate --hook pre-tool-use --fail-closed    # hook payload on stdin
 airlock observe --hook post-tool-use              # after a tool: was it checked?
 airlock receipt seal --ledger opfs                # prints the ledger hash
-airlock receipt verify --ledger opfs
+airlock receipt verify --ledger opfs [--require-pq]
 airlock receipt backup (--folder <path> | --off)
 airlock receipt replay <number | hash>            # decide a past call again
 airlock policy check [--json]                     # the policy on a fixed set of inputs
@@ -91,8 +91,26 @@ call for 7 days, so a call that takes longer is reported as missing. So is a cal
 
 ## `receipt seal`
 
-Adds every waiting decision to the hash-chained ledger, signs the new head with ECDSA P-256 and prints the
+Adds every waiting decision to the hash-chained ledger, signs the new head and prints the
 head hash. Exit 1 means nothing was sealed, for example because the ledger was changed.
+
+### Post-quantum signatures
+
+On Node 24 and later, each seal has two signatures: ECDSA P-256 (ES256), and ML-DSA-65 (FIPS 204), the post-quantum one. Both
+must verify. The seal covers the exact ledger lines, so the second signature also protects every receipt before it, and the hashes
+of the policies and leases that those receipts name.
+
+- **Older Node versions** have no ML-DSA. They seal with ES256 only, and say when they cannot check the second signature.
+- `receipt verify` says on stderr what it found. `--require-pq` makes it exit 1 unless the newest seal has a valid ML-DSA-65
+  signature that this Node could check. Older ledgers need no change: the next seal covers them.
+- **AirLock 0.1.11 and earlier** still verify these seals. They check the ES256 signature only.
+- Node calls its ML-DSA experimental, and AirLock's use of it is not a validated cryptographic module.
+
+**Stronger setting.** Set `AIRLOCK_PQ=ML-DSA-87` where your agent runs, to seal with ML-DSA-87 and a SHA-384 of the ledger. AirLock then
+seals with nothing weaker: without Node 24 it keeps the receipts and exits 1. With it set, `--require-pq` also refuses ML-DSA-65.
+
+This is not a claim of CNSA 2.0 compliance. The ES256 signature stays, for older versions, and receipts still name policies and
+leases by SHA-256. National security systems also need validated products.
 
 ### What a receipt proves
 
@@ -103,6 +121,21 @@ head hash. Exit 1 means nothing was sealed, for example because the ledger was c
   waiting receipts, or replace the whole folder, ledger and keys together. To detect that, keep the printed
   hash somewhere that account cannot write, or let `receipt backup` do it.
 
+## `receipt anchor`
+
+Proves, from outside your computer, when your receipts existed. It writes a small file with the ledger's fingerprint (a SHA-384 of
+its exact lines) in `anchors/`, sends one hash, mixed with a random number, to the public OpenTimestamps calendars, which record it in a Bitcoin block
+within a few hours. Run it again later to complete the proof. It is the only command that sends anything, and only when you run it.
+
+- **What it adds.** Sealed receipts show that nobody edited them, but whoever controls the account could replace the whole folder.
+  Such a replacement can only be anchored with a new, later date, so it cannot pass for the older record.
+- **What it does not.** It cannot show that a receipt was never written, or bring back one that was deleted. If the ledger and the
+  proofs are both deleted, nothing here shows it: keep a copy of `anchors/` somewhere else.
+- **Checking.** `--check` compares the ledger with every anchor, offline, and names the Bitcoin block. AirLock does not ask Bitcoin
+  whether that block has that Merkle root. Any OpenTimestamps client does: `ots verify airlock-receipts-<n>.txt.ots`.
+- The proof rests on SHA-256 and Bitcoin, not on a signature, so it does not depend on ECDSA or ML-DSA.
+- `AIRLOCK_CALENDARS` replaces the public calendars, for example with one your organization runs. The calendars see your IP address.
+
 ## `receipt backup`
 
 `--folder <path>` saves the ledger's fingerprint in that folder after every seal: one line with the time, the number of
@@ -110,7 +143,7 @@ receipts and the hash, and nothing about what your agents did. Before each save 
 the last saved fingerprint. If not, it saves nothing more, writes a notice in the folder, and the receipts page shows it.
 After you have looked, running the command again starts a new file and keeps the old one.
 
-A problem with the folder never stops a seal. AirLock sends nothing: if the folder is synced, your sync app does that.
+A problem with the folder never stops a seal. The backup sends nothing: if the folder is synced, your sync app does that.
 
 **The folder decides what this is worth.** Someone who controls your account can edit a plain local folder too, or switch the
 backup off. Use one that keeps old versions or that someone else controls, and look now and then that new lines still arrive.
