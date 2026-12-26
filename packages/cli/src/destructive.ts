@@ -37,6 +37,8 @@ function reach(target: string, { folder, vars }: Place): 'whole' | 'elsewhere' |
   t = t.replace(/[\\/]*\*[^\\/]*$/, (m) => (/^[\\/]/.test(m) ? '/' : '')) || '.'
   if (/(?:^|[\\/])\.git[\\/]?$/.test(t)) return 'whole'
   if (folder === undefined) return /^(?:\.{1,2}[\\/]?)+$/.test(t) ? 'whole' : /^(?:[\\/]|[a-z]:)/i.test(t) || t.includes('..') ? 'elsewhere' : 'part'
+  // Linux on Windows can start Windows programs, and there a drive is not a folder of the project.
+  if (process.platform !== 'win32' && /^[a-z]:(?:[\\/]|$)/i.test(t)) return 'elsewhere'
   const path = resolve(folder, process.platform === 'win32' ? t.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : t)
   const root = projectOf(folder)
   if (inside(path, root)) return inside(root, path) ? 'whole' : 'elsewhere'
