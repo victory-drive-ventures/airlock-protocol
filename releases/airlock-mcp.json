@@ -146,9 +146,9 @@
     "0.1.16": {
       "airlock": "airlock-mcp-v0.1.16",
       "tarmac": "airlock-mcp-v0.1.12",
-      "integrity": "sha512-bnQ0qyE377Bb48B4trSyc2c8YlVtXvnbGl90q/IPI2UfRvZlhw98lPgI9F7owoOga42nSmjWzVJscTMLe99ZEQ==",
+      "integrity": "sha512-hZid8r34HFvl3cYlydF3v46itkHNA6IBLQ7DfGr72osKj2zdOCwHa7HrhGMpebLl4ihtk73o26LDmy2Amyb4Wg==",
       "policy_sha256": "4c5f93d38fea207a69779085f59bfe1325e55b358e7a492cbb8b1d2973bf90a7",
-      "contents_sha256": "db7a0fe4e5ae41f752dcd3c49206ee2a955283cfebd889e9c2680d81bb3261f1",
+      "contents_sha256": "49f8a2facfbb332701507bf5c1a9d6c2d69e25fc4232b32435882287eb33b36f",
       "opa": "1.23.2"
     }
   }
