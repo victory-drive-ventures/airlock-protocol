@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { MAINTAIN, PUBLISHED } from '../lib/agents'
+import { NPM } from '../lib/agents'
 import type { ReactNode } from 'react'
 import { ViewHeading } from './ViewHeading'
 
@@ -9,7 +9,7 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
   { id: 'refused', title: 'My agent was refused. What now?', body: <>
     <p>The message names the rule and the reason. The usual one: the agent read a web page, so shell commands and file edits are off for the rest of that session.</p>
     <p><strong>Start a new session</strong> to get them back. If you have checked what the agent read, you can clear the session yourself:</p>
-    <Code>{`${MAINTAIN} session reset --session <id>`}</Code>
+    <Code>{`${NPM} session reset --session <id>`}</Code>
   </> },
   { id: 'default', title: 'What does it allow by default?', body: <ul>
     <li><strong>Reading files and searching code:</strong> allowed.</li>
@@ -23,7 +23,7 @@ const TOPICS: { id: string; title: string; body: ReactNode }[] = [
   </> },
   { id: 'receipts', title: 'Check the receipts', body: <>
     <p>Receipts are stored on your computer, in <code>~/.airlock</code>. This checks every signature and the order of the chain:</p>
-    <Code>{`${MAINTAIN} receipt verify --ledger opfs`}</Code>
+    <Code>{`${NPM} receipt verify --ledger opfs`}</Code>
   </> },
   { id: 'limits', title: 'What doesn’t it do?', body: <ul>
     <li><strong>It is a guardrail, not a sandbox.</strong> AirLock decides, and your agent’s own software enforces the answer.</li>
@@ -37,7 +37,7 @@ export function GuidePanel({ onConnect }: { onConnect: () => void }) {
   return (
     <div className="flex flex-col gap-8">
       <ViewHeading kicker="Guide" title={<>Short answers, <em className="signature">real commands.</em></>}>
-        What to do when something is refused, how to allow your own tools, and what AirLock doesn&rsquo;t cover. {PUBLISHED ? '' : 'Run the commands from your AirLock folder.'}
+        What to do when something is refused, how to allow your own tools, and what AirLock doesn&rsquo;t cover.
       </ViewHeading>
       <div className="grid items-start gap-3 lg:grid-cols-2">
         {TOPICS.map((t) => (

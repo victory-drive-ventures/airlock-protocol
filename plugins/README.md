@@ -4,7 +4,17 @@ Thin wrappers that connect AirLock to six agent clients. They hold wiring only: 
 entrypoint built from [`packages/mcp`](../packages/mcp), and every decision comes from the compiled
 Rego policy.
 
-## Build and install
+## Connect an agent
+
+```sh
+npx @victorydriveventures/airlock-mcp connect codex    # also: copilot, antigravity
+npx @victorydriveventures/airlock-mcp connect devin    # in your project folder; also: claude-code, grok-build
+```
+
+npx runs from a cache that can be cleared, so this first keeps a copy in `~/.airlock/app`, proves that it blocks, and
+connects the agent to that copy. It never overwrites a file that holds something else. Run it again to update.
+
+## Build and install from this repository
 
 These source folders are templates. Build the ready-to-load copies first:
 
@@ -21,12 +31,8 @@ node dist-plugins/connect.mjs codex                      # also: copilot, antigr
 node dist-plugins/connect.mjs devin --project <folder>   # also: claude-code, grok-build
 ```
 
-To give AirLock to someone else, run `npm run build:share` and send them `dist-share/airlock/`. It holds no paths
-from this machine, and they run `node connect.mjs <agent>` in it.
-
-Once the npm package is published, `npx @victorydriveventures/airlock-mcp connect <agent>` does the same without a
-folder. npx runs from a cache that can be cleared, so it first keeps a copy in `~/.airlock/app` and connects the agent
-to that copy. For a one-project client, run it in the project folder.
+For a computer without npm access, `npm run build:share` writes `dist-share/airlock/`: it holds no paths from this
+machine, and `node connect.mjs <agent>` runs in it.
 
 Or do it by hand:
 
@@ -142,9 +148,6 @@ listens on 127.0.0.1 only and answers requests without the token with a 401 chal
 
 ## npm
 
-The packages are **not published yet**, and no plugin here needs them: each built folder carries its own
-entrypoint. Publishing waits for `Daybreak — Morning Human Release Gate` (`gate: daybreak`): `npm publish`
+`@victorydriveventures/airlock-mcp` is the package that `connect` runs from. `@victorydriveventures/airlock-cli` is not
+published: the first package has the same commands. Every release waits for `Daybreak — Morning Human Release Gate` (`gate: daybreak`): `npm publish`
 refuses unless a person sets the release phrase for that exact version.
-
-After publishing, set `"published": true` in [`src/lib/agents.json`](../src/lib/agents.json) and rebuild the sites:
-they then show the `npx` command instead of asking visitors to request a folder. Do not set it before.

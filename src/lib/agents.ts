@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The agents AirLock connects to. agents.json is the one list; other sites build their pages from it too.
-import { connectStep, maintain, startStep } from './agent-steps.mjs'
+import { connectStep, startStep } from './agent-steps.mjs'
 import data from './agents.json'
 
 export interface AgentStep {
@@ -25,9 +25,9 @@ export interface Agent {
 }
 
 export const AGENTS = data.agents as Agent[]
-export const { tested: TESTED, trademarks: TRADEMARKS, accessEmail: ACCESS_EMAIL, testPrompt: TEST_PROMPT } = data
+export const { tested: TESTED, trademarks: TRADEMARKS, testPrompt: TEST_PROMPT } = data
 /** Everything from opening a terminal to starting the connected agent. */
-export const startOf = (agent: Agent) => startStep(agent, data)
+export const startOf = (agent: Agent) => startStep(agent)
 export const stepsOf = (agent: Agent): AgentStep[] => [connectStep(agent, data), ...agent.steps]
-export const MAINTAIN = maintain(data)
-export const PUBLISHED = data.published
+/** Start of the maintenance commands (`session reset`, `receipt verify`). */
+export const NPM = data.npm

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Mail } from 'lucide-react'
-import { ACCESS_EMAIL, AGENTS, startOf, stepsOf, TEST_PROMPT, TESTED, TRADEMARKS } from '../lib/agents'
+import { Check, Copy } from 'lucide-react'
+import { AGENTS, startOf, stepsOf, TEST_PROMPT, TESTED, TRADEMARKS } from '../lib/agents'
 import { AgentIcon } from './AgentIcon'
 import { ViewHeading } from './ViewHeading'
-
-const REQUEST = `mailto:${ACCESS_EMAIL}?subject=${encodeURIComponent('AirLock access')}`
 
 /** Pick a tool, copy its setup, prove that it blocks. */
 export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: (id: string) => void }) {
@@ -66,11 +64,6 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
                 <p className="mt-1 text-[14px] leading-snug text-slate-600">
                   {start.note}
                 </p>
-                {start.request && (
-                  <a href={REQUEST} className="mt-3 inline-flex items-center gap-2 rounded-[10px] bg-forest px-4 py-3 text-[15px] font-medium text-white hover:bg-black">
-                    <Mail size={16} aria-hidden /> Request access
-                  </a>
-                )}
               </div>
             </li>
             {steps.map((s, i) => (
@@ -90,7 +83,7 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
         <aside aria-label={`About ${agent.name}`} className="flex flex-col gap-3">
           <div className="rounded-[10px] bg-butter p-6 text-bark">
             <h3 className="text-[20px] leading-tight font-medium tracking-[-0.02em]">What the command does</h3>
-            <p className="mt-2 text-[15px] leading-snug">It first proves that AirLock refuses an unsafe command, then connects {agent.name}. It leaves your existing settings alone.</p>
+            <p className="mt-2 text-[15px] leading-snug">It keeps a copy of AirLock on your computer, proves that it refuses an unsafe command, then connects {agent.name}. Run it again to update.</p>
           </div>
           <dl className="flex flex-col gap-4 rounded-[10px] bg-haze p-6 text-[15px] leading-snug text-navy">
             <Fact label="Covers" value={agent.scope} />

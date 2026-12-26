@@ -117,8 +117,8 @@ $env:AIRLOCK_FAIL_CLOSED = "true"
 
 AirLock decides, and the client enforces. Agent Plugins 1.1 leaves final enforcement to each client's
 security settings, and some clients let a call through when a hook fails to run. See
-[who enforces the block](plugins/README.md#who-enforces-the-block). The packages are not on
-npm yet.
+[who enforces the block](plugins/README.md#who-enforces-the-block). To connect an agent, run
+`npx @victorydriveventures/airlock-mcp connect <agent>`.
 
 ## Running locally
 
@@ -338,7 +338,7 @@ node packaging/smoke.mjs --artifacts <dir> --work <empty dir> --python <python>
 ```
 
 The Python package is `airlock-wire`, a receipt verifier; `airlock-protocol` on PyPI is an unrelated project.
-`.github/workflows/release.yml` publishes only when started by hand and approved. Nothing has been published.
+`.github/workflows/release.yml` publishes only when started by hand and approved. It has published nothing: `@victorydriveventures/airlock-mcp` (`packages/mcp`) is released by hand.
 
 ## License
 

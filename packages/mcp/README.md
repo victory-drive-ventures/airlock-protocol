@@ -13,8 +13,15 @@ npx @victorydriveventures/airlock-mcp connect claude-code    # in your project f
 
 This keeps a copy of AirLock in `~/.airlock/app`, proves that it refuses an unsafe command, and then connects the
 agent to that copy. **Keep that folder**: in some agents, a hook whose file is missing lets calls through. Run the same
-command again to update. In Codex, approve both hooks with `/hooks`, **again after every
-update**: Codex ties the approval to the plugin's contents, and runs without AirLock until you approve. Start Grok Build once with `grok --trust`.
+command again to update. Start Grok Build once with `grok --trust`.
+
+In Codex, type `/hooks`, approve both AirLock hooks, and check that both are **enabled**, **again after every update**.
+Codex ties the approval to the plugin's contents, and a hook can be trusted and still be switched off:
+
+- `PreToolUse` blocks unsafe calls. Without it, Codex runs without AirLock.
+- `Stop` seals the receipts. Without it, calls are still blocked, but their receipts stay unsealed.
+
+`connect codex` warns you when either hook is switched off. It cannot tell whether you have approved them.
 
 To check it, ask the agent to search the web, wait for the result, and then run a shell command. The command must be refused. AirLock is a
 guardrail, not a sandbox: the agent's own client enforces the block. Command-line agents only.

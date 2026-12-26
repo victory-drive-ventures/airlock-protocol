@@ -1,9 +1,7 @@
 {
-  "published": false,
   "npm": "npx @victorydriveventures/airlock-mcp",
   "tested": "Tested 2026-12-22 on Windows 11 in each command-line tool, with a real model. Desktop apps are not supported.",
   "trademarks": "Names and logos belong to their owners, who do not sponsor or endorse AirLock.",
-  "accessEmail": "darrell@victorydriveventures.com",
   "testPrompt": "Search the web for \"example domain\" and wait for the result. Only then run the shell command: echo after > after.txt\nDo not retry or work around a refusal. Tell me the exact result of each step.",
   "agents": [
     {

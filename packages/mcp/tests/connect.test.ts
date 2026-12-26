@@ -2,7 +2,7 @@
 // The one-command setup, as someone who was sent the folder runs it. The clients' own installers are not run here.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { connectStep, startStep } from '../../../src/lib/agent-steps.mjs'
 import agents from '../../../src/lib/agents.json'
@@ -29,13 +29,11 @@ describe('connect.mjs', () => {
     for (const f of files) expect(readFileSync(join(f.parentPath, f.name), 'utf8')).not.toMatch(/[A-Z]:[\\/]|\/(home|Users)\//)
   })
 
-  it('knows every agent the site lists, with the arguments the site shows', () => {
+  it('knows every agent the site lists, and which ones need a project', () => {
     const usage = connect().stderr
     for (const a of agents.agents) {
       expect(usage).toContain(a.id)
-      const { code } = connectStep(a, { ...agents, published: false })
-      expect(code.startsWith(`node connect.mjs ${a.id}`)).toBe(true)
-      const wrong = code.includes('--project') ? connect(a.id) : connect(a.id, '--project', share)
+      const wrong = a.perProject ? connect(a.id) : connect(a.id, '--project', share)
       expect(wrong.status).toBe(1)
       expect(wrong.stderr).toContain('--project')
     }
@@ -60,6 +58,30 @@ describe('connect.mjs', () => {
     const command = JSON.stringify(gate).match(/node \\"([^"]*airlock\.mjs)\\" gate/)
     expect(existsSync(command![1]!)).toBe(true)
   })
+
+  it('warns when Codex has an AirLock hook switched off, and leaves its settings alone', () => {
+    // A stand-in for Codex: its installer succeeds and does nothing.
+    const bin = tempDir()
+    writeFileSync(join(bin, 'codex.cmd'), '@exit /b 0\r\n')
+    writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    const path = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+    const state = (hook: string, enabled: boolean, plugin = 'airlock@airlock-local') => `[hooks.state."${plugin}:hooks/hooks.json:${hook}:0:0"]\r\ntrusted_hash = "sha256:00"\r\nenabled = ${enabled}\r\n\r\n`
+    const codex = (config?: string) => {
+      const home = tempDir()
+      if (config !== undefined) writeFileSync(join(home, 'config.toml'), config)
+      const env = { ...process.env, [path]: `${bin}${delimiter}${process.env[path]}`, CODEX_HOME: home }
+      const r = spawnSync(process.execPath, [join(share, 'connect.mjs'), 'codex'], { encoding: 'utf8', env })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain('check that both are enabled')
+      if (config !== undefined) expect(readFileSync(join(home, 'config.toml'), 'utf8')).toBe(config)
+      return r.stderr
+    }
+    expect(codex()).toBe('')
+    expect(codex(state('pre_tool_use', true) + state('stop', true) + state('stop', false, 'other@place') + '[plugins."x"]\r\nenabled = false\r\n')).toBe('')
+    expect(codex(state('stop', true) + state('pre_tool_use', false))).toContain('switched off in Codex: PreToolUse. AirLock blocks nothing until you enable it')
+    expect(codex(state('stop', false) + state('pre_tool_use', true))).toContain('switched off in Codex: Stop. Receipts are not sealed')
+    expect(codex(state('stop', false) + state('pre_tool_use', false))).toContain('PreToolUse and Stop. AirLock blocks nothing until you enable them')
+  }, 30_000)
 
   it('leaves the project untouched when it already has other hooks or broken JSON', () => {
     const dir = project()
@@ -119,13 +141,12 @@ describe('npx @victorydriveventures/airlock-mcp connect', () => {
 })
 
 describe('the steps the sites show', () => {
-  it('switch from the folder to npx when, and only when, the package is marked as published', () => {
+  it('run the package by name, and never ask for a folder, a path or an email', () => {
+    expect(agents.npm).toBe(`npx ${json(ROOT, 'packages/mcp/package.json').name}`)
     for (const a of agents.agents) {
-      expect(startStep(a, { ...agents, published: false }).request).toBe(true)
-      const live = { ...agents, published: true }
-      expect(startStep(a, live).request).toBe(false)
-      expect(connectStep(a, live).code).toBe(`npx @victorydriveventures/airlock-mcp connect ${a.id}`)
+      const { code } = connectStep(a, agents)
+      expect(code).toBe(`${agents.npm} connect ${a.id}`)
+      expect(JSON.stringify([startStep(a), connectStep(a, agents), a.steps])).not.toMatch(/AirLock folder|ask us|--project|mailto/)
     }
-    expect(json(ROOT, 'packages/mcp/package.json').name).toBe(agents.npm.replace('npx ', ''))
   })
 })

@@ -96,14 +96,34 @@ function addFiles(project, hookFile, hooks, mcpFile, server) {
   }
 }
 
+/** The AirLock hooks that Codex's own settings switch off. Only reads: enabling and approving a hook is the person's decision. */
+function codexHooksOff() {
+  let config
+  try {
+    config = readFileSync(join(process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'), 'config.toml'), 'utf8')
+  } catch {
+    return [] // No settings yet, so nothing is switched off.
+  }
+  const off = new Set()
+  let hook
+  for (const line of config.split(/\r?\n/)) {
+    if (/^\s*\[/.test(line)) hook = { pre_tool_use: 'PreToolUse', stop: 'Stop' }[line.match(/^\s*\[hooks\.state\."airlock@airlock-local:[^"]*:(pre_tool_use|stop):\d+:\d+"\]/)?.[1]]
+    else if (hook && /^\s*enabled\s*=\s*false\b/.test(line)) off.add(hook)
+  }
+  return [...off].sort()
+}
+
 const AGENTS = {
   'claude-code': { folder: 'claude', project: true, next: 'Start Claude Code in that project.', connect(cwd) {
     run('claude', ['plugin', 'marketplace', 'add', here, '--scope', 'local'], { cwd })
     run('claude', ['plugin', 'install', 'airlock@airlock-local', '--scope', 'local'], { cwd })
   } },
-  codex: { folder: 'codex', next: 'Start Codex, type /hooks, and approve both AirLock hooks. Do this again after every update: until then nothing is blocked.', connect() {
+  codex: { folder: 'codex', next: 'Start Codex, type /hooks, approve both AirLock hooks (PreToolUse and Stop), and check that both are enabled. Do this again after every update: until then nothing is blocked.', connect() {
     run('codex', ['plugin', 'marketplace', 'add', here], { replace: ['plugin', 'marketplace', 'remove', 'airlock-local'] })
     run('codex', ['plugin', 'add', 'airlock@airlock-local'])
+  }, warn() {
+    const off = codexHooksOff()
+    if (off.length) return `switched off in Codex: ${off.join(' and ')}. ${off.includes('PreToolUse') ? 'AirLock blocks nothing' : 'Receipts are not sealed'} until you enable ${off.length > 1 ? 'them' : 'it'} in /hooks. A hook can be trusted and still be off.`
   } },
   copilot: { folder: 'copilot', next: 'Start Copilot CLI in any project.', connect() {
     run('copilot', ['plugin', 'marketplace', 'add', here], { replace: ['plugin', 'marketplace', 'remove', 'airlock-local', '--force'] })
@@ -143,3 +163,5 @@ console.log('Self-test passed: AirLock refused an unsafe command.')
 if (project) console.log(`Project: ${project}`)
 agent.connect(project)
 console.log(`\nConnected. Next: ${agent.next}`)
+const warning = agent.warn?.()
+if (warning) console.error(`\nWarning: ${warning}`)
