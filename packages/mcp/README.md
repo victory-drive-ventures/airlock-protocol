@@ -23,6 +23,16 @@ It finds the agents on your computer, asks once, and connects them for every pro
 or `--remove` to disconnect it. On Windows, use Command Prompt: PowerShell can block `npx` on a new computer. You need Node.js 20.19
 or later. Claude Code, Codex, Copilot CLI and Antigravity CLI are covered. Devin and Grok Build are connected per project, below.
 
+### Which systems it was tested on
+
+| | Windows 11 | Ubuntu 26.04 | Mac, Apple silicon | Mac, Intel |
+|---|---|---|---|---|
+| Claude Code, Codex | Tested | Tested | Stand-in model only | Stand-in model only |
+| Copilot CLI | Tested | Tested | Stand-in model only | **Not supported yet:** Copilot CLI crashes when it starts ([copilot-cli#5782](https://github.com/github/copilot-cli/issues/5782)) |
+| Antigravity CLI, Devin, Grok Build | Tested | Tested | Not tested | Not tested |
+
+"Tested" means a live session with a real model. The Mac tests ran on GitHub's Macs, last with AirLock 0.1.6.
+
 ### One agent, or one project
 
 ```sh

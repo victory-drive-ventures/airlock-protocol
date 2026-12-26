@@ -135,6 +135,8 @@ describe('release metadata', () => {
     const cwd = join(ROOT, 'packages/mcp')
     expect(JSON.parse(read(cwd, 'package.json')).scripts.prepublishOnly).toBe('node ../../scripts/daybreak-gate.mjs')
     expect(() => execFileSync(process.execPath, ['../../scripts/daybreak-gate.mjs'], { cwd, env: { ...process.env, npm_config_dry_run: '', AIRLOCK_DAYBREAK_RELEASE: 'yes' }, stdio: 'pipe' })).toThrow(/gate: daybreak/)
+    // The link to the source, which npm shows on the package's page.
+    expect(JSON.parse(read(cwd, 'package.json')).repository.url).toBe('git+https://github.com/victory-drive-ventures/airlock-protocol.git')
     // npm never publishes a private package. This one is only the source of the commands.
     expect(JSON.parse(read(ROOT, 'packages/cli/package.json')).private).toBe(true)
   })

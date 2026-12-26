@@ -4,6 +4,9 @@
     "airlock": "https://github.com/victory-drive-ventures/airlock-protocol",
     "tarmac": "https://github.com/victory-drive-ventures/tarmac-core"
   },
+  "not_releases": {
+    "0.0.0-stage": "An empty placeholder, from setting the package up on npm."
+  },
   "releases": {
     "0.1.0": {
       "published": "2026-12-23",
@@ -111,6 +114,14 @@
       "airlock": "airlock-mcp-v0.1.12",
       "tarmac": "airlock-mcp-v0.1.12",
       "integrity": "sha512-or7J2v2FA/iB/SY9vTV+NytoMzM1Z38OuGSm2X6H2QZEdiBUrIOuFsHUlwhPrL5haTXlRIiRXtO5v3Mvdio/pQ==",
+      "policy_sha256": "5336bc6f38fa73bd47cef40320868f49736ea5dad26b76ef3591f9d83beead81",
+      "opa": "1.23.2"
+    },
+    "0.1.13": {
+      "published": "2026-12-26",
+      "airlock": "airlock-mcp-v0.1.13",
+      "tarmac": "airlock-mcp-v0.1.12",
+      "integrity": "sha512-WYwupZPRB31Ixg5XRzNb2ODNBEWZtpX9kJpplbRDPuj19V6gaIy59z+RDS/E3XPqEPZqapxWuM7LS5FZoiJpcw==",
       "policy_sha256": "5336bc6f38fa73bd47cef40320868f49736ea5dad26b76ef3591f9d83beead81",
       "opa": "1.23.2"
     }

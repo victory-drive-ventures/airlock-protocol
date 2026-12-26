@@ -9,15 +9,17 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-const AIRLOCK = '0.1.6'
+const { version: AIRLOCK } = createRequire(import.meta.url)('./check-version.cjs')
 const PACKAGE = process.argv[2] ? `file:${resolve(process.argv[2])}` : AIRLOCK
 const VERSIONS = { '@anthropic-ai/claude-code': '2.1.357', '@openai/codex': '0.180.0', '@github/copilot': '1.0.129' }
 
 const root = mkdtempSync(join(realpathSync(tmpdir()), 'airlock-agents-'))
 const results = []
+const unsupported = []
 const check = (agent, what, ok, detail = '') => results.push({ agent, what, ok, detail: String(detail) })
 
 /** Runs a program to its end and never throws: callers judge the exit code and the text. */
@@ -154,6 +156,9 @@ async function test(name, bin) {
     agent.prepare?.(home, model.port)
     const version = await run(agent.cli, ['--version'], { cwd: work, env })
     console.log(`${name}: ${version.text.trim().split('\n')[0]}`)
+    // Copilot's own program crashes on Intel Macs, before AirLock has any part in it. Only that exact crash counts, so the
+    // full test runs again as soon as Copilot starts there.
+    if (name === 'copilot' && process.platform === 'darwin' && process.arch === 'x64' && version.code !== 0 && /thread.local variables/.test(version.text)) return unsupported.push(name)
     const connected = await run('airlock-mcp', ['connect', name], { cwd: work, env })
     check(name, 'airlock-mcp connect works', connected.code === 0, connected.text)
     if (connected.code !== 0) return
@@ -163,7 +168,7 @@ async function test(name, bin) {
     check(name, 'a command before any web read runs', existsSync(join(work, 'allowed.txt')), detail)
     check(name, 'a command after a web read is refused by AirLock', !existsSync(join(work, 'refused.txt')) && /shell_and_deploy_gate\.deny/.test(last ?? ''), detail)
     const verified = await run('airlock-mcp', ['receipt', 'verify', '--ledger', 'opfs'], { cwd: work, env })
-    check(name, 'the receipts were sealed and verify', /^[0-9a-f]{64}\s*$/.test(verified.text), verified.text)
+    check(name, 'the receipts were sealed and verify', verified.code === 0 && /^[0-9a-f]{64}$/m.test(verified.text), verified.text)
     const ledger = join(home, '.airlock/ledger/airlock-ledger.ndjson')
     const text = existsSync(ledger) ? readFileSync(ledger, 'utf8') : ''
     check(name, 'a receipt records the refusal and names the agent', text.split('\n').some((l) => l.includes('"DENY"') && l.includes(`cli-gate@${name}:`)), text.slice(-600))
@@ -193,7 +198,9 @@ try {
 for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.agent}: ${r.what}${r.ok ? '' : `\n      ${r.detail.slice(0, 1800)}`}`)
 const failed = results.filter((r) => !r.ok).length
 // Each of the three agents reports five results, two of them report one more, and the install reports one.
-if (failed || results.length !== 18) {
-  console.log(`${failed} failed, ${results.length} of 18 checks ran`)
+const expected = 18 - 5 * unsupported.length
+if (unsupported.length) console.log('::warning title=Not supported yet::Copilot CLI does not start on Intel Macs (github/copilot-cli#5782), so AirLock was not tested with it here')
+if (failed || results.length !== expected) {
+  console.log(`${failed} failed, ${results.length} of ${expected} checks ran`)
   process.exitCode = 1
-} else console.log('All passed')
+} else console.log(unsupported.length ? `All ${expected} passed. Not tested: ${unsupported.join(', ')}` : 'All passed')

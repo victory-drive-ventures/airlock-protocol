@@ -31,12 +31,14 @@ import {
   type ParsedTool,
   type ToolMapping,
 } from '../lib/mcpImport'
-import { CATALOG, CATEGORIES, RULE_RISK, catalogConfig } from '../lib/marketplace'
+import { CATALOG, RULE_RISK } from '../lib/marketplace'
+import { EXAMPLES, allTools, serviceMapping, servicesConfig, type Service } from '../lib/services'
 import { guardrailLabel, guardrailScore, issueCertificate, type SignedCertificate } from '../lib/certificate'
 import { CertificateCard } from './CertificateCard'
 import { CodeBlock } from './CodeBlock'
-import { ServicesSection } from './ServicesSection'
+import { KitSteps, Logo, ServicesSection } from './ServicesSection'
 
+const CATEGORIES = ['All', ...new Set(EXAMPLES.map((s) => s.category))]
 const ALL_ACTIONS = ACTION_GROUPS.flatMap((g) => g.actions.map((a) => a.action))
 
 const TONE: Record<DecisionStatus, string> = {
@@ -84,8 +86,8 @@ export function ConnectMcpPanel({
   signingKey: SigningKeyState
 }) {
   const [mode, setMode] = useState<'services' | 'market' | 'paste'>('services')
-  const [selected, setSelected] = useState<string[]>(['payments', 'mail', 'browser'])
-  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All')
+  const [selected, setSelected] = useState<string[]>(['github', 'stripe', 'gmail'])
+  const [category, setCategory] = useState('All')
   const [query, setQuery] = useState('')
   const [pasteText, setPasteText] = useState('')
   const [contextSel, setContextSel] = useState<'auto' | ContainmentContext>('auto')
@@ -100,7 +102,9 @@ export function ConnectMcpPanel({
   const [issueError, setIssueError] = useState<string | null>(null)
 
   const presetMeta = PRESETS.find((p) => p.id === preset) ?? PRESETS[1]
-  const text = mode === 'paste' ? pasteText : catalogConfig(selected)
+  const examples = mode === 'market'
+  const picked = useMemo(() => EXAMPLES.filter((s) => selected.includes(s.id)), [selected])
+  const text = useMemo(() => (examples ? servicesConfig(picked) : pasteText), [examples, picked, pasteText])
   const parsed = useMemo(() => parseMcpInput(text), [text])
 
   const rows = useMemo(() => {
@@ -110,8 +114,9 @@ export function ConnectMcpPanel({
         contextSel === 'auto' ? (CATALOG.find((c) => c.id === tool.server)?.context ?? 'general') : contextSel
       const base = CONTEXTS.find((c) => c.id === ctx)?.limit ?? 100
       const limit = limitText !== '' ? Math.max(0, Number(limitText) || 0) : Math.round(base * presetMeta.mult)
-      let mapping: ToolMapping = classifyTool(tool, { context: ctx, sessionTainted, limit })
-      if (overrides[key]) {
+      const service = examples ? picked.find((s) => s.id === tool.server) : undefined
+      let mapping: ToolMapping = service ? serviceMapping(service, tool.name, sessionTainted) : classifyTool(tool, { context: ctx, sessionTainted, limit })
+      if (!service && overrides[key]) {
         mapping = { ...mapping, action: overrides[key], rule: 'manual', rationale: 'Mapped by you. The policy decides what this action may do.' }
       }
       const ready = status.phase === 'ready'
@@ -120,7 +125,7 @@ export function ConnectMcpPanel({
         ready && mapping.amount_arg && mapping.limit !== undefined ? evaluate(mappingToInput(mapping, Math.floor(mapping.limit / 2))) : null
       return { key, tool, ctx, mapping, primary, under, risk: RULE_RISK[mapping.rule] ?? 'medium' }
     })
-  }, [parsed.tools, contextSel, sessionTainted, limitText, presetMeta.mult, overrides, status.phase, evaluate])
+  }, [parsed.tools, examples, picked, contextSel, sessionTainted, limitText, presetMeta.mult, overrides, status.phase, evaluate])
 
   const serverNames = parsed.servers.length ? parsed.servers.map((s) => s.name) : rows.length ? ['pasted'] : []
   const perServer = serverNames.map((name) => {
@@ -171,10 +176,10 @@ export function ConnectMcpPanel({
     }
   }
 
-  const visible = CATALOG.filter(
-    (c) =>
-      (category === 'All' || c.category === category) &&
-      (query === '' || `${c.name} ${c.blurb} ${c.tools.map((t) => t.name).join(' ')}`.toLowerCase().includes(query.toLowerCase())),
+  const visible = EXAMPLES.filter(
+    (s) =>
+      (category === 'All' || s.category === category) &&
+      (query === '' || `${s.name} ${s.blurb} ${allTools(s).map((t) => t.name).join(' ')}`.toLowerCase().includes(query.toLowerCase())),
   )
   const certsFresh = certs && certs.key === configKey
 
@@ -189,7 +194,9 @@ export function ConnectMcpPanel({
           <p className="mt-2 text-sm text-zinc-400">
             {mode === 'services'
               ? 'Connect a real service, and see what AirLock allows, holds back and refuses for each of its tools.'
-              : 'Add servers, pick how tight the guardrails are, and watch every tool get its verdict from the real policy. Then issue each server a signed AirLock certificate and copy the drop-in config.'}
+              : examples
+                ? 'Pick real services, and see what AirLock decides for every tool they offer. Then sign a certificate for each one, and copy the commands that connect them.'
+                : 'Add servers, pick how tight the guardrails are, and watch every tool get its verdict from the real policy. Then issue each server a signed AirLock certificate and copy the drop-in config.'}
           </p>
         </div>
         <div className="glass flex shrink-0 rounded-full p-1 text-[12.5px] font-medium">
@@ -216,7 +223,8 @@ export function ConnectMcpPanel({
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search servers or tools"
+                placeholder="Search services or tools"
+                aria-label="Search services or tools"
                 className="w-full bg-transparent text-zinc-100 outline-none placeholder:text-zinc-600"
               />
             </label>
@@ -232,7 +240,7 @@ export function ConnectMcpPanel({
                 </button>
               ))}
             </div>
-            <span className="ml-auto font-mono text-[11px] text-zinc-500">{selected.length} installed</span>
+            <span className="ml-auto font-mono text-[11px] text-zinc-500">{selected.length} added</span>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
             {visible.map((c) => {
@@ -241,13 +249,15 @@ export function ConnectMcpPanel({
                 <button
                   key={c.id}
                   type="button"
+                  aria-pressed={on}
+                  data-example={c.id}
                   onClick={() => setSelected((s) => (on ? s.filter((x) => x !== c.id) : [...s, c.id]))}
                   className={`group flex flex-col gap-2 rounded-2xl p-3 text-left transition-all ${
                     on ? 'bg-white/[0.08] ring-1 ring-teal-400/60' : 'bg-black/30 ring-1 ring-white/5 hover:ring-white/20'
                   }`}
                 >
                   <div className="flex items-start justify-between">
-                    <span className={`flex size-10 items-center justify-center rounded-xl bg-gradient-to-br text-[19px] shadow-lg ${c.tile}`}>{c.glyph}</span>
+                    <Logo name={c.logo} size="sm" />
                     <span
                       className={`flex items-center gap-1 rounded-[10px] px-2 py-0.5 text-[12px] font-medium ${
                         on ? 'bg-teal-400 text-black' : 'bg-white/10 text-zinc-300 group-hover:bg-white group-hover:text-black'
@@ -259,18 +269,18 @@ export function ConnectMcpPanel({
                   </div>
                   <div>
                     <p className="text-[13.5px] font-medium text-white">{c.name}</p>
-                    <p className="text-[11px] leading-snug text-zinc-500">{c.blurb}</p>
+                    <p className="text-[12px] leading-snug text-zinc-400">{c.blurb}</p>
                   </div>
-                  <p className="font-mono text-[11px] text-zinc-600">
-                    {c.tools.length} tools · {c.category}
+                  <p className="mt-auto text-[12px] text-zinc-400">
+                    {allTools(c).length} tools · {c.category}
                   </p>
                 </button>
               )
             })}
           </div>
-          <p className="text-[11px] text-zinc-600">
-            These are made-up examples with typical tools. For a real one, see Services, or paste its tools/list under
-            Bring your own.
+          {visible.length === 0 && <p className="text-[14px] text-zinc-300">No service matches. For any other server, paste its tools/list under Bring your own.</p>}
+          <p className="text-[13px] text-zinc-400">
+            These are the services a real AI model has used through AirLock, with their real tools and AirLock&rsquo;s own rules. The policy decides in this page. Nothing is sent to them.
           </p>
         </section>
       ) : (
@@ -304,8 +314,16 @@ export function ConnectMcpPanel({
 
       <div className="grid gap-6 xl:grid-cols-[360px_1fr]">
         {/* 2 · Guardrails */}
-        <section className="glass flex flex-col gap-4 rounded-3xl p-5">
+        <section className="glass flex flex-col gap-4 self-start rounded-3xl p-5">
           <h3 className="text-[15px] font-medium text-white">Guardrails</h3>
+          {examples ? (
+            <Toggle
+              on={sessionTainted}
+              onFlip={() => setSessionTainted((v) => !v)}
+              title="The agent has read outside content"
+              lesson="On: a page, message or issue may have given it instructions, so AirLock refuses every change. Off: a new session, where changes are still allowed. Some tools are refused either way."
+            />
+          ) : <>
           <div className="grid grid-cols-3 gap-1 rounded-2xl bg-black/40 p-1">
             {PRESETS.map((p) => (
               <button
@@ -371,6 +389,7 @@ export function ConnectMcpPanel({
             </div>
             <Lesson>Health reads become PHI-enclave reads, business payments need a co-signer, and so on. Auto uses each server&rsquo;s own category.</Lesson>
           </div>
+          </>}
         </section>
 
         {/* 3 · Containment map */}
@@ -381,7 +400,7 @@ export function ConnectMcpPanel({
               <div>
                 <h3 className="text-[15px] font-medium text-white">Containment map</h3>
                 <p className="text-[12px] text-zinc-500">
-                  Guardrail score <span className={`font-medium ${overallLabel.tone}`}>{overallLabel.label}</span>: the share of risky tools that are sealed, or capped at the limit you set.
+                  Guardrail score <span className={`font-medium ${overallLabel.tone}`}>{overallLabel.label}</span>: the share of risky tools that are sealed{examples ? '' : ', or capped at the limit you set'}.
                 </p>
               </div>
             </div>
@@ -395,24 +414,25 @@ export function ConnectMcpPanel({
           </div>
 
           {rows.length === 0 ? (
-            <p className="py-12 text-center text-sm text-zinc-500">Add a server from the marketplace or paste your own.</p>
+            <p className="py-12 text-center text-sm text-zinc-500">{examples ? 'Add a service above to see its tools.' : 'Paste a server’s config or tool list above.'}</p>
           ) : (
             <div className="flex flex-col gap-3">
               {perServer.map((s) => {
-                const cat = CATALOG.find((c) => c.id === s.name)
+                const service = examples ? picked.find((x) => x.id === s.name) : undefined
                 return (
                   <div key={s.name} className="overflow-hidden rounded-2xl border border-white/10">
                     <div className="flex items-center justify-between gap-2 bg-white/[0.03] px-4 py-2">
                       <span className="flex items-center gap-2 text-[13px] font-medium text-white">
-                        {cat && <span className={`flex size-6 items-center justify-center rounded-md bg-gradient-to-br text-[12px] ${cat.tile}`}>{cat.glyph}</span>}
-                        {cat?.name ?? s.name}
+                        {service && <Logo name={service.logo} size="sm" />}
+                        {service?.name ?? s.name}
                       </span>
                       <span className={`font-mono text-[12px] ${guardrailLabel(s.score).tone}`}>
                         {s.score} · {guardrailLabel(s.score).label}
                       </span>
                     </div>
-                    <div className="divide-y divide-white/5">
-                      {s.rows.map((r) => (
+                    <ToolRows
+                      service={service}
+                      rows={s.rows.map((r) => (
                         <ToolRow
                           key={r.key}
                           tool={r.tool}
@@ -420,10 +440,11 @@ export function ConnectMcpPanel({
                           primary={r.primary}
                           under={r.under}
                           override={overrides[r.key]}
-                          onOverride={(v) => setOverrides((o) => ({ ...o, [r.key]: v }))}
+                          onOverride={service ? undefined : (v) => setOverrides((o) => ({ ...o, [r.key]: v }))}
                         />
                       ))}
-                    </div>
+                      sample={service ? firstOfEach(s.rows.map((r) => r.mapping.rule)) : null}
+                    />
                   </div>
                 )
               })}
@@ -463,12 +484,18 @@ export function ConnectMcpPanel({
           </div>
         ) : (
           <p className="rounded-2xl border border-dashed border-white/10 py-8 text-center text-[13px] text-zinc-500">
-            Configure your guardrails, then issue. Change anything afterwards and the certificates go stale.
+            {examples ? 'Pick your services, then issue.' : 'Configure your guardrails, then issue.'} Change anything afterwards and the certificates go stale.
           </p>
         )}
       </section>
 
       {/* 5 · Deploy */}
+      {examples ? picked.length > 0 && (
+      <section aria-labelledby="connect-examples" className="glass flex flex-col gap-6 rounded-3xl p-5 text-[14px] text-zinc-300">
+        <h3 id="connect-examples" className="text-[15px] font-medium text-white">Connect them in Claude Code</h3>
+        <KitSteps services={picked} />
+      </section>
+      ) : (
       <section className="glass flex flex-col gap-4 rounded-3xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-[15px] font-medium text-white">Deploy in three steps</h3>
@@ -557,7 +584,27 @@ npm install @open-policy-agent/opa-wasm
           </div>
         )}
       </section>
+      )}
       </>}
+    </div>
+  )
+}
+
+/** The first row of each tool group. */
+const firstOfEach = (rules: string[]): number[] => rules.flatMap((rule, i) => (rules.indexOf(rule) === i ? [i] : []))
+
+/** A server's tools. A real service can have hundreds, so it starts with one of each kind. */
+function ToolRows({ service, rows, sample }: { service?: Service; rows: React.ReactNode[]; sample: number[] | null }) {
+  const [all, setAll] = useState(false)
+  const short = sample && sample.length < rows.length
+  return (
+    <div className="divide-y divide-white/5">
+      {short && !all ? sample.map((i) => rows[i]) : rows}
+      {short && (
+        <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="min-h-11 w-full px-4 text-left text-[13px] font-medium text-teal-200 hover:bg-white/5">
+          {all ? 'Show one of each kind' : `Show all ${rows.length} ${service?.name ?? ''} tools`}
+        </button>
+      )}
     </div>
   )
 }
@@ -632,7 +679,8 @@ function ToolRow({
   primary: Decision | null
   under: Decision | null
   override?: string
-  onOverride: (v: string) => void
+  /** Left out for a real service: its rule is AirLock's own. */
+  onOverride?: (v: string) => void
 }) {
   return (
     <div className="grid gap-2 bg-black/20 px-4 py-2.5 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_auto] md:items-center">
@@ -650,7 +698,7 @@ function ToolRow({
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <ArrowRight size={12} className="shrink-0 text-zinc-600" />
-          <select
+          {!onOverride ? <span className="min-w-0 font-mono text-[11px] break-words text-teal-200">{mapping.action}</span> : <select
             value={override ?? ''}
             onChange={(e) => onOverride(e.target.value)}
             aria-label={`Policy action for ${tool.name}`}
@@ -662,7 +710,7 @@ function ToolRow({
                 {a}
               </option>
             ))}
-          </select>
+          </select>}
         </div>
         <p className="mt-1 text-[11px] leading-snug text-zinc-500">{mapping.rationale}</p>
       </div>

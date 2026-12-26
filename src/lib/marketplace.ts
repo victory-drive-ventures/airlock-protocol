@@ -2,10 +2,9 @@
 import type { ContainmentContext } from './mcpImport'
 
 /**
- * Marketplace catalogue. Generic, unbranded server archetypes with typical
- * tool sets: they exist so a first-time user can click "Install" the way they
- * would in any SaaS integrations directory, then see exactly what AirLock
- * would do with each tool. For a real server, paste its own tools/list.
+ * Generic, unbranded server archetypes with typical tool sets, for the
+ * institution demo's registry. The Examples tab uses real services instead:
+ * EXAMPLES in services.ts.
  */
 export interface CatalogServer {
   id: string
@@ -19,17 +18,6 @@ export interface CatalogServer {
   args: string[]
   tools: { name: string; description: string }[]
 }
-
-export const CATEGORIES = [
-  'All',
-  'Money',
-  'Commerce',
-  'Health',
-  'Productivity',
-  'Developer',
-  'Web',
-  'Sales',
-] as const
 
 export const CATALOG: CatalogServer[] = [
   {
@@ -230,18 +218,7 @@ export const CATALOG: CatalogServer[] = [
   },
 ]
 
-/** Builds a client config (with inline tool lists) for the selected catalogue servers. */
-export function catalogConfig(ids: string[]): string {
-  const mcpServers: Record<string, unknown> = {}
-  for (const id of ids) {
-    const s = CATALOG.find((c) => c.id === id)
-    if (!s) continue
-    mcpServers[s.id] = { command: s.command, args: s.args, tools: s.tools }
-  }
-  return JSON.stringify({ mcpServers }, null, 2)
-}
-
-/** Coarse risk class per classifier rule, used for the guardrail score. */
+/** Coarse risk class per classifier rule, or per tool group of a real service, used for the guardrail score. */
 export const RULE_RISK: Record<string, 'high' | 'medium' | 'low'> = {
   credential: 'high',
   'privileged-execution': 'high',
@@ -262,4 +239,8 @@ export const RULE_RISK: Record<string, 'high' | 'medium' | 'low'> = {
   'workspace-read': 'low',
   'no-match': 'medium',
   manual: 'medium',
+  lookup: 'low',
+  outside: 'low',
+  change: 'medium',
+  blocked: 'high',
 }

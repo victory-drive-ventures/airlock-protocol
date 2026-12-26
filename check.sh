@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Checks the published AirLock package on this computer: that it blocks what it should, and that its receipts verify.
 # Usage: sh check.sh [package.tgz]     (also works with bash 3.2 and zsh; needs Node 20.19 or later)
-# Without a file it downloads the published package. Either way it must be the exact package named below.
+# Without a file it downloads the published package. Either way it must be the newest published package in
+# releases/airlock-mcp.json, or the one that AIRLOCK_VERSION names.
 # It uses a temporary home folder, so it never touches a real ~/.airlock. No agent, account or token is needed.
 set -u
-VERSION=0.1.6
-INTEGRITY='bJYuqkKMrlHai94orovTIhbe3Lkfgnx5Q3Q75jEu1ORNScS/SbHf+jJfWbiHu/E9m8QNqfJbsp8FeyfwBlBFFg=='
+here=$(cd "$(dirname "$0")" && pwd)
+found=$(node "$here/check-version.cjs") || exit 1
+VERSION=${found%% *}
+INTEGRITY=${found#* sha512-}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/airlock check.XXXXXX") || exit 1
 trap 'chmod -R u+rwx "$work" 2>/dev/null; rm -rf "$work"' EXIT
@@ -64,8 +67,8 @@ fi
 expect 'only this user can open ~/.airlock' 'drwx------' "$(ls -ld "$HOME/.airlock" | cut -c1-10)"
 expect 'no receipt is readable by other users' '' "$(find "$HOME/.airlock" -type f \( -perm -040 -o -perm -004 \))"
 
-"$bin" receipt seal --ledger opfs >"$work/sealed" 2>&1; expect 'seals the receipts' 0 "$?"
-"$bin" receipt verify --ledger opfs >"$work/verified" 2>&1; expect 'the sealed receipts verify' 0 "$?"
+"$bin" receipt seal --ledger opfs >"$work/sealed" 2>"$work/err"; expect 'seals the receipts' 0 "$?"
+"$bin" receipt verify --ledger opfs >"$work/verified" 2>"$work/err"; expect 'the sealed receipts verify' 0 "$?"
 expect 'seal and verify print the same fingerprint' "$(cat "$work/sealed")" "$(cat "$work/verified")"
 "$bin" receipts --no-open >/dev/null 2>&1; expect 'writes the receipt page' 0 "$?"
 expect 'the receipt page exists' yes "$([ -s "$HOME/.airlock/view/receipts.html" ] && echo yes || echo no)"

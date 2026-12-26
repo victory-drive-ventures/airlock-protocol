@@ -3,6 +3,7 @@ import { ArrowRight, Ban, Check, Lock, Plus, Search, X } from 'lucide-react'
 import { useRef, useState, type RefObject } from 'react'
 import type { Decision, PolicyInput } from '../lib/airlock'
 import { decideInOrder, isRemote, listSource, SERVICES, type Service, type ToolGroup } from '../lib/services'
+import { SETUP_COMMAND } from '../lib/agents'
 import { Command } from './Command'
 
 const GROUPS: { id: ToolGroup; title: string; note: string; dot: string }[] = [
@@ -58,9 +59,29 @@ const TESTED = SERVICES.filter((s) => s.tested).length
 const REFUSED = SERVICES.reduce((n, s) => n + s.tools.blocked.length, 0)
 
 /** A real logo, on the same light tile for all, so dark marks stay readable. */
-function Logo({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' }) {
+export function Logo({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' }) {
   const [tile, image] = { sm: ['size-9', 'size-6'], md: ['size-14', 'size-9'], lg: ['size-20', 'size-12'] }[size]
   return <span aria-hidden className={`flex shrink-0 items-center justify-center rounded-[10px] bg-[#fbfbf6] ${tile}`}><img src={logoUrl(name)} alt="" className={`object-contain ${image}`} /></span>
+}
+
+/** The commands that set up AirLock and connect these services in Claude Code. */
+export function KitSteps({ services }: { services: Service[] }) {
+  return (
+    <>
+      <div>1. Set up AirLock, if you haven&rsquo;t. It works in every project.<Command code={SETUP_COMMAND} label="Set up AirLock" /></div>
+      <div>2. Add AirLock&rsquo;s rules.<Command code={services.map((s) => `npx @victorydriveventures/airlock-mcp service add ${s.id}`).join('\n')} label="Add the rules" /></div>
+      <div className="flex flex-col gap-4">
+        3. Connect each service.
+        {services.map((s) => (
+          <div key={s.id}>
+            <span className="flex items-center gap-3"><Logo name={s.logo} size="sm" /><span><span className="block text-[16px] font-medium text-white">{s.name}</span>{s.then}</span></span>
+            <Command code={s.connect} label={`Connect ${s.name}`} />
+            {s.note && <p className="mt-2 text-[13px] text-zinc-400">{s.note}</p>}
+          </div>
+        ))}
+      </div>
+    </>
+  )
 }
 
 type Evaluate = (input: PolicyInput) => Decision | null
@@ -271,18 +292,7 @@ export function ServicesSection({ evaluate }: { evaluate: Evaluate }) {
             <h3 id="kit-title" className="flex-1 text-[24px] leading-tight font-medium text-white">Set up your services</h3>
             <CloseButton of={kitDialog} />
           </div>
-          <div>1. In your project folder, set up AirLock in Claude Code, if you haven&rsquo;t.<Command code="npx @victorydriveventures/airlock-mcp connect claude-code" label="Set up AirLock" /></div>
-          <div>2. Add AirLock&rsquo;s rules.<Command code={kit.map((s) => `npx @victorydriveventures/airlock-mcp service add ${s.id}`).join('\n')} label="Add the rules" /></div>
-          <div className="flex flex-col gap-4">
-            3. Connect each service.
-            {kit.map((s) => (
-              <div key={s.id}>
-                <span className="flex items-center gap-3"><Logo name={s.logo} size="sm" /><span><span className="block text-[16px] font-medium text-white">{s.name}</span>{s.then}</span></span>
-                <Command code={s.connect} label={`Connect ${s.name}`} />
-                {s.note && <p className="mt-2 text-[13px] text-zinc-400">{s.note}</p>}
-              </div>
-            ))}
-          </div>
+          <KitSteps services={kit} />
         </div>
       </dialog>
 
@@ -310,8 +320,8 @@ export function ServicesSection({ evaluate }: { evaluate: Evaluate }) {
           {service.note && <p className="rounded-[10px] bg-amber-400/10 p-3 text-[14px] text-zinc-200 ring-1 ring-amber-400/30">{service.note}</p>}
           <ol className="flex flex-col gap-4 text-[14px] text-zinc-300">
             <li className="flex min-w-0 flex-col gap-2">
-              <span>1. In your project folder, set up AirLock in Claude Code, if you haven&rsquo;t.</span>
-              <Command code="npx @victorydriveventures/airlock-mcp connect claude-code" label="Set up AirLock" />
+              <span>1. Set up AirLock, if you haven&rsquo;t. It works in every project.</span>
+              <Command code={SETUP_COMMAND} label="Set up AirLock" />
             </li>
             <li className="flex min-w-0 flex-col gap-2">
               <span>2. Add AirLock&rsquo;s rules for {service.name}.</span>

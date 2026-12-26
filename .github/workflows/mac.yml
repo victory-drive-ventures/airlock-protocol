@@ -2,7 +2,15 @@
 # Tests the published AirLock package on Apple silicon and Intel Macs. Runs only when started by hand.
 name: AirLock on Mac
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The published version to test. Empty means the newest one in releases/airlock-mcp.json.
+        required: false
+
+env:
+  AIRLOCK_VERSION: ${{ inputs.version }}
 
 permissions:
   contents: read

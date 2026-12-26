@@ -6,6 +6,9 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  # Also without a push: a version can reach npm at any time.
+  schedule:
+    - cron: '17 6 * * *'
 
 permissions:
   contents: read
@@ -122,6 +125,15 @@ jobs:
       - *opa
       - name: Rebuild the newest recorded release and compare it with npm
         run: node scripts/verify-release.mjs "$(node -p "Object.keys(require('./releases/airlock-mcp.json').releases).at(-1)")" --policy
+
+  registry:
+    name: every npm version is listed and tagged
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - *node
+      - run: node scripts/check-releases.mjs
 
   model:
     name: Quint models

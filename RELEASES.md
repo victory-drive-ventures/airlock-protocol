@@ -7,7 +7,7 @@ has a tag here with its source, its Rego policy and the script that built it. Yo
 git clone https://github.com/victory-drive-ventures/airlock-protocol
 git clone https://github.com/victory-drive-ventures/tarmac-core
 cd airlock-protocol
-node scripts/verify-release.mjs 0.1.12
+node scripts/verify-release.mjs 0.1.13
 ```
 
 You need git, npm, tar and Node.js 24. The script checks out the version's tags in a temporary folder, installs the locked
@@ -22,7 +22,7 @@ The policy is [`policies/airlock.rego`](policies/airlock.rego). The package cont
 again too, install [OPA 1.23.2](https://github.com/open-policy-agent/opa/releases/tag/v1.23.2) and add `--policy`. Set `OPA_BINARY` if it is not on your PATH:
 
 ```sh
-node scripts/verify-release.mjs 0.1.12 --policy
+node scripts/verify-release.mjs 0.1.13 --policy
 ```
 
 Use that exact version: OPA 1.23.3 compiles the same rules to different bytes. OPA also writes the file's name into the module, so
@@ -31,7 +31,7 @@ that decided it (since 0.1.10), so you can trace one decision back to these rule
 
 ## What to know
 
-- **Line endings.** Most versions up to 0.1.12 were packed on Windows, and some of their text files have Windows line endings on
+- **Line endings.** Most versions up to 0.1.13 were packed on Windows, and some of their text files have Windows line endings on
   npm. The script ignores that difference, and says how many files it applies to.
 - **0.1.0 to 0.1.4.** npm's `policy.wasm` has other bytes than the Rego compiles to now. For 0.1.2 to 0.1.4 that is because OPA wrote
   the path of the build folder into the file; those tags hold a copy without it. For 0.1.0 and 0.1.1 the exact command was not kept. We
@@ -40,7 +40,19 @@ that decided it (since 0.1.10), so you can trace one decision back to these rule
   them to npm, not their dates. Internal notes are left out of them; nothing that goes into the package is.
 - **This proves where the package came from, not that it has no flaws.** To report one, see [SECURITY.md](SECURITY.md).
 
+- **0.1.13** was published on 2026-12-26 before it had its tag and its entry here. Both were added the same day, after the rebuilt
+  package had matched npm. The gate below was added so that this can't happen again.
+
 ## Making a release
 
-Build from a fresh clone of the tag, never from a working folder. Add the version to `releases/airlock-mcp.json`, tag both
-repositories, and run the script against npm after publishing.
+1. Set the version. Add it to `releases/airlock-mcp.json` with its tags, the `integrity` that `npm pack` prints in a fresh clone,
+   its `policy_sha256`, and the `contents_sha256` that `verify-release.mjs` prints.
+2. Commit, tag that commit `airlock-mcp-v<version>`, and push `main` and the tag together. CI rebuilds the package from the tag.
+3. When every test has passed, publish from a fresh clone of the tag. `npm publish` stops at
+   [`scripts/daybreak-gate.mjs`](scripts/daybreak-gate.mjs) unless a person types the release phrase, the version is in the list,
+   its tag is on GitHub at this exact commit, all tests passed on that commit, and the package built here is the recorded one.
+4. Run `verify-release.mjs` against npm, and add the `published` date.
+
+The gate runs on the computer that publishes, so someone with the npm account could still go around it. For that,
+[`scripts/check-releases.mjs`](scripts/check-releases.mjs) runs in CI on every push and every day, and fails if npm has a version
+without an entry or a tag.

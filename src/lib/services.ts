@@ -2,6 +2,7 @@
 // Real services with an MCP server of their own. services.json holds each server's exact tool list on the `checked` date. A
 // tool the service adds later is in no group, so AirLock refuses it.
 import type { Decision, PolicyInput } from './airlock'
+import type { ToolMapping } from './mcpImport'
 import data from './services.json'
 
 /**
@@ -54,3 +55,29 @@ export function decideInOrder(s: Service, tools: readonly string[], evaluate: (i
   })
 }
 export const isRemote = (s: Service): boolean => s.at.startsWith('https:')
+
+export const GROUP_TITLES: Record<ToolGroup, string> = { lookup: 'Looks up names and ids', outside: 'Reads what others wrote', change: 'Changes something', blocked: 'Always refused' }
+const RATIONALE: Record<ToolGroup, string> = {
+  lookup: 'Allowed, and treated as trusted.',
+  outside: 'Allowed. After one of these, changes are refused.',
+  change: 'Allowed until the agent has read outside content.',
+  blocked: 'Refused from the first call.',
+}
+export const allTools = (s: Service): { name: string; group: ToolGroup }[] => (Object.keys(GROUP_TITLES) as ToolGroup[]).flatMap((group) => s.tools[group].map((name) => ({ name, group })))
+/** Services a real model has used through AirLock: the examples on the site. */
+export const EXAMPLES = SERVICES.filter((s) => s.tested)
+/** A client config for these services, with each one's full tool list. */
+export function servicesConfig(services: readonly Service[]): string {
+  return JSON.stringify({
+    mcpServers: Object.fromEntries(services.map((s) => {
+      const [command, ...args] = s.at.split(' ')
+      return [s.id, { ...(isRemote(s) ? { url: s.at } : { command, args }), tools: allTools(s).map((t) => ({ name: t.name, description: GROUP_TITLES[t.group] })) }]
+    })),
+  })
+}
+/** AirLock's own rule for one tool. `readOutside`: the session has already read content other people can write. */
+export function serviceMapping(s: Service, tool: string, readOutside: boolean): ToolMapping {
+  const group = allTools(s).find((t) => t.name === tool)?.group ?? 'blocked'
+  const rule = group === 'blocked' ? { action: `mcp.unmapped.${s.id}_${tool.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}`, taint_lineage: [] } : GROUP_RULES[group]
+  return { action: rule.action, taint_lineage: [...rule.taint_lineage, ...(readOutside ? ['UNTRUSTED_EXTERNAL'] : [])], rule: group, rationale: RATIONALE[group] }
+}

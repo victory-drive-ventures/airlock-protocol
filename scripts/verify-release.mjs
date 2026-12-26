@@ -6,6 +6,7 @@
 //   node scripts/verify-release.mjs 0.1.12 --keep     leaves the work folder
 // Exits 0 only when every file matches. Text files are compared without regard to CRLF or LF: the first releases were
 // packed on Windows, and npm has their CRLF copies. Files that differ only in that way are counted and printed.
+// A version that is not on npm yet is compared with the hash of its files in the record instead, so its tag can be tested first.
 // Up to 0.1.4, policy.wasm is a known exception, which is printed too: see RELEASES.md.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -14,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compilePolicy } from './compile-policy.mjs'
+import { contentsSha256, lf } from './release-rules.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const record = JSON.parse(readFileSync(join(root, 'releases/airlock-mcp.json'), 'utf8'))
@@ -50,7 +52,6 @@ function files(dir) {
     return [relative(dir, path).split(sep).join('/'), readFileSync(path)]
   }))
 }
-const lf = (b) => (b.includes(0) ? b : Buffer.from(b.toString('latin1').replaceAll('\r\n', '\n'), 'latin1'))
 
 const problems = []
 try {
@@ -60,19 +61,22 @@ try {
   // tarmac-core first: the bundle contains the OPA evaluator from its node_modules.
   for (const dir of [join(work, 'tarmac-core'), source]) npm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline', '--silent'], dir)
   run(process.execPath, ['scripts/build-package.mjs', 'mcp'], source)
+  const onNpm = await fetch(`https://registry.npmjs.org/${record.package.replace('/', '%2f')}`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`npm answered ${r.status}`)))).then((p) => Object.hasOwn(p.versions, version))
   for (const d of ['built', 'published']) mkdirSync(join(work, d))
   npm(['pack', '--ignore-scripts', '--silent', '--pack-destination', '../../../built'], join(source, 'packages/mcp'))
-  npm(['pack', '--ignore-scripts', '--silent', `${record.package}@${version}`], join(work, 'published'))
-  const trees = ['built', 'published'].map((d) => {
+  if (onNpm) npm(['pack', '--ignore-scripts', '--silent', `${record.package}@${version}`], join(work, 'published'))
+  const trees = (onNpm ? ['built', 'published'] : ['built']).map((d) => {
     const [tgz] = readdirSync(join(work, d))
     const bytes = readFileSync(join(work, d, tgz))
     run('tar', ['-xzf', tgz], join(work, d))
     return { bytes, files: files(join(work, d, 'package')) }
   })
-  const [built, published] = trees
+  const [built, published = built] = trees
+  const contents = contentsSha256(built.files)
+  if (release.contents_sha256 ? contents !== release.contents_sha256 : !onNpm) problems.push(`the build has other files than the record: contents_sha256 is ${contents}`)
 
   const integrity = `sha512-${createHash('sha512').update(published.bytes).digest('base64')}`
-  if (integrity !== release.integrity) problems.push(`npm serves other bytes than the record: ${integrity}`)
+  if (onNpm && integrity !== release.integrity) problems.push(`npm serves other bytes than the record: ${integrity}`)
   let endings = 0
   let exception = false
   for (const path of new Set([...built.files.keys(), ...published.files.keys()])) {
@@ -98,7 +102,7 @@ try {
     const matched = published.files.size - (built.files.get('dist/policy.wasm').equals(wasm) ? 0 : 1)
     const how = built.bytes.equals(published.bytes) ? 'the whole package is identical, byte for byte' : `${matched} of ${published.files.size} files match${endings ? `, ${endings} of them apart from line endings` : ''}`
     if (exception) console.log('policy: npm has other bytes than this Rego compiles to, a known exception up to 0.1.4 (see RELEASES.md)')
-    console.log(`MATCH ${record.package}@${version}: ${how}`)
+    console.log(onNpm ? `MATCH ${record.package}@${version}: ${how}` : `NOT ON NPM YET ${record.package}@${version}: the build has the ${built.files.size} files in the record`)
   }
 } catch (e) {
   problems.push(e.message)
