@@ -32,6 +32,10 @@ export interface LedgerEntry {
     product: { name: 'Airlock Protocol'; vendor_name: string }
   }
   actor: { user: { name: string } }
+  /** Required by class 3003, with exactly one of `privileges` or `group`. */
+  user: { name: string }
+  /** The capability that was asked for, whatever the decision; `status` says if it was granted. */
+  privileges: [string]
   unmapped: {
     seq: number
     prev_hash: string
@@ -131,9 +135,11 @@ async function appendNow(receipt: ContestabilityReceipt, actor: string): Promise
     status: receipt.decision.status,
     metadata: {
       version: '1.6.0',
-      product: { name: 'Airlock Protocol', vendor_name: 'Airlock Protocol (self-hosted demo)' },
+      product: { name: 'Airlock Protocol', vendor_name: 'Victory Drive Ventures LLC' },
     },
     actor: { user: { name: actor } },
+    user: { name: actor },
+    privileges: [receipt.action],
     unmapped: { seq, prev_hash: prevHash, entry_hash: entryHash, receipt },
   }
 

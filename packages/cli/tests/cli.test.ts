@@ -213,6 +213,13 @@ describe('airlock receipt', () => {
     expect(readdirSync(join(w.dir, 'pending'))).toEqual([])
     const lines = readFileSync(join(w.dir, 'ledger/airlock-ledger.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
     expect(lines.map((l) => l.status)).toEqual(['ALLOW', 'DENY', 'DENY'])
+    expect(new Set(lines.map((l) => l.metadata.product.vendor_name))).toEqual(new Set(['Victory Drive Ventures LLC']))
+    // OCSF 1.6.0 class 3003 requires a top-level user and exactly one of privileges or group.
+    for (const l of lines) {
+      expect(l.user).toEqual(l.actor.user)
+      expect(l.privileges).toEqual([l.unmapped.receipt.action])
+      expect(l).not.toHaveProperty('group')
+    }
     await w.gate(call('Read'))
     const next = await w.cli(SEAL)
     expect(next.stdout).toMatch(HEX)
