@@ -41,7 +41,8 @@ function places({ tool, args, cwd }: Call): Place[] {
   let at = [workdir, cwd].find((d): d is string => typeof d === 'string' && isAbsolute(d))
   const folders = at === undefined ? [] : [at]
   const go = (to: string | undefined): string | undefined => {
-    if (!to || /[$~*%`]/.test(to)) return
+    // Only a `~` at the start is the home folder: Windows also has short names such as RUNNER~1.
+    if (!to || /^~|[$*%`]/.test(to)) return
     // Git Bash writes C:\ as /c/.
     const path = process.platform === 'win32' ? to.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : to
     const next = isAbsolute(path) ? resolve(path) : at === undefined ? undefined : resolve(at, path)
