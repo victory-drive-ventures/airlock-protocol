@@ -16,7 +16,9 @@ const commands = (dir: string): Command[] => {
   for (const f of files(dir).filter((x) => x.endsWith('.json'))) {
     const visit = (n: unknown): void => {
       if (n === null || typeof n !== 'object') return
-      if (typeof (n as Command).command === 'string') found.push({ ...(n as Command), plugin: f.split('/')[0]! })
+      // Copilot's own hooks name the program in `exec`.
+      const command = (n as Command).command ?? (n as { exec?: unknown }).exec
+      if (typeof command === 'string') found.push({ ...(n as Command), command, plugin: f.split('/')[0]! })
       Object.values(n).forEach(visit)
     }
     visit(JSON.parse(read(dir, f)))
@@ -38,11 +40,11 @@ describe('plugins/', () => {
   })
 
   it('answers each client in the protocol it enforces', () => {
-    // Copilot and Antigravity read a deny object. Exit 2 blocks in Claude Code, Codex, Devin and Grok Build (formerly Cursor).
-    const object = ['antigravity', 'copilot']
+    // Antigravity reads a deny object. Exit 2 blocks in the others; Copilot also reads its own object for the reason.
+    const output: Record<string, string> = { antigravity: ' --output agent-plugins', copilot: ' --output copilot' }
     const gates = commands(PLUGINS).filter((c) => line(c).includes(' gate '))
     expect([...new Set(gates.map((c) => c.plugin))].sort()).toEqual(NAMES)
-    for (const c of gates) expect(line(c).endsWith(`${HOOK} --agent ${AGENT[c.plugin]}` + (object.includes(c.plugin) ? ' --output agent-plugins' : '') + (GUARD[c.plugin] ?? ''))).toBe(true)
+    for (const c of gates) expect(line(c).endsWith(`${HOOK} --agent ${AGENT[c.plugin]}` + (output[c.plugin] ?? '') + (GUARD[c.plugin] ?? ''))).toBe(true)
   })
 
   it('blocks when node is missing: by a client setting, or by the hook command itself', () => {
@@ -50,6 +52,11 @@ describe('plugins/', () => {
     expect(hook('claude/hooks/hooks.json')).toContain('"onFailure":"block"')
     expect(hook('codex/hooks/hooks.json')).toContain('"onFailure":"block"')
     expect(hook('cursor/hooks.grok.json')).toContain('"failClosed":true')
+    // Copilot refuses a call when a hook in its own format cannot start, but not one in the Agent Plugins format.
+    const copilot = ['plugin.json', 'hooks.json', 'mcp.json'].map((f) => JSON.parse(read(PLUGINS, `copilot/${f}`)))
+    expect(copilot.map((f) => f.$schema)).toEqual([undefined, undefined, undefined])
+    expect([copilot[0].hooks, copilot[0].mcpServers, copilot[1].version]).toEqual(['hooks.json', 'mcp.json', 1])
+    expect(copilot[1].hooks.PreToolUse).toEqual([expect.objectContaining({ type: 'command', exec: 'node' })])
     // The default shell here is sh on Linux and macOS and cmd.exe on Windows, as Antigravity documents for its hooks.
     // Without node on the PATH; the shell itself is found by its full path.
     const PATH = process.platform === 'win32' ? join(process.env.SystemRoot!, 'System32') : join(tempDir(), 'bin')
@@ -71,7 +78,7 @@ describe('plugins/', () => {
 
   it('declares Agent Plugins 1.1 only where the client enforces its hooks', () => {
     const portable = files(PLUGINS).filter((f) => f.endsWith('.json') && read(PLUGINS, f).includes('agent-plugins.org/schemas/'))
-    expect([...new Set(portable.map((f) => f.split('/')[0]))].sort()).toEqual(['copilot', 'devin'])
+    expect([...new Set(portable.map((f) => f.split('/')[0]))].sort()).toEqual(['devin'])
   })
 })
 
@@ -89,7 +96,7 @@ describe('build-plugins', () => {
       const m = /^node (?:"([^"]+)"|(\S+)) (.*)$/.exec(line(c).replace(/\$\{(CLAUDE_)?PLUGIN_ROOT\}/, join(out, c.plugin)))!
       expect(resolve(out, c.plugin, m[1] ?? m[2]!)).toBe(resolve(out, c.plugin, 'scripts/airlock.mjs'))
       const guard = GUARD[c.plugin] ?? ''
-      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}${guard}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins${guard}`, SEAL, `${SEAL} --output agent-plugins`]).toContain(m[3])
+      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}${guard}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins${guard}`, `${HOOK} --agent copilot --output copilot`, SEAL, `${SEAL} --output agent-plugins`]).toContain(m[3])
     }
     for (const n of NAMES) for (const f of ['airlock.mjs', 'policy.wasm']) expect(existsSync(join(out, n, 'scripts', f))).toBe(true)
   })

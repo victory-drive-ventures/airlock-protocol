@@ -60,6 +60,41 @@ export function readTaint(key: string): string[] {
 export function addTaint(key: string, tags: readonly string[]): void {
   for (const tag of restrictive(tags)) writeFileSync(join(ensure(sessionDir(key)), tag), '', { mode: 0o600 })
 }
+
+// ---------------------------------------------------------------- subagents that have a session id of their own:
+// one file per subagent, naming its parent. Only the hook writes them, never a what-if check, whose input a model chooses.
+
+const parentOf = (key: string): string | undefined => {
+  try {
+    return readFileSync(join(stateDir(), 'parents', key), 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw e
+  }
+}
+export function linkParent(key: string, parent: string): void {
+  if (parentOf(key) === undefined) {
+    try {
+      writeNew(join(stateDir(), 'parents'), key, parent)
+    } catch (e) {
+      // Windows refuses the rename while a parallel hook writes or reads the same link.
+      if (parentOf(key) === undefined) throw e
+    }
+  }
+  if (parentOf(key) !== parent) throw new Error('a subagent named two parents')
+}
+/** The session whose taint record a call uses. A parent has always made a call of its own first, so its link is there. */
+export function rootOf(key: string): string {
+  let at = key
+  for (let depth = 0; depth < 64; depth++) {
+    const up = parentOf(at)
+    if (up === undefined) return at
+    if (!/^[0-9a-f]{64}$/.test(up)) break
+    at = up
+  }
+  throw new Error('the chain of parent sessions is damaged')
+}
+
 export const clearTaint = (key: string): void => rmSync(sessionDir(key), { recursive: true, force: true })
 
 // ---------------------------------------------------------------- receipts waiting to be sealed

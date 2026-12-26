@@ -1,9 +1,10 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+  "version": 1,
   "hooks": {
     "PreToolUse": [
       {
-        "command": "node",
+        "type": "command",
+        "exec": "node",
         "args": [
           "${PLUGIN_ROOT}/scripts/airlock.mjs",
           "gate",
@@ -13,13 +14,15 @@
           "--agent",
           "copilot",
           "--output",
-          "agent-plugins"
-        ]
+          "copilot"
+        ],
+        "timeoutSec": 30
       }
     ],
     "Stop": [
       {
-        "command": "node",
+        "type": "command",
+        "exec": "node",
         "args": [
           "${PLUGIN_ROOT}/scripts/airlock.mjs",
           "receipt",
@@ -28,7 +31,8 @@
           "opfs",
           "--output",
           "agent-plugins"
-        ]
+        ],
+        "timeoutSec": 30
       }
     ]
   }

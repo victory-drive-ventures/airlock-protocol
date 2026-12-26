@@ -67,15 +67,17 @@ After moving the folder, build again or run `connect.mjs` again.
 
 On Linux (2026-12-23, Ubuntu 26.04 in WSL2, Node 24.19), Claude Code 2.1.357, Codex 0.180.0 and GitHub Copilot CLI
 1.0.129 were run with a stand-in model, not a live one: each ran a first command, refused the command after a web read,
-and sealed a ledger that verifies. Antigravity 1.6.3 was checked by calling its installed
+and sealed a ledger that verifies. All three also passed a signed-in check with a real model on the published 0.1.6. Antigravity 1.6.3 was checked by calling its installed
 hook, not in a session. Devin and Grok Build have not been run on Linux.
 
 On macOS (2026-12-23, AirLock 0.1.5, GitHub-hosted Macs), the same three CLIs passed the same test with a stand-in model on
 macOS 15 with Apple silicon. On macOS 26 with Intel, Claude Code and Codex passed, and Copilot CLI 1.0.129 did not start:
 that is a fault in Copilot CLI (github/copilot-cli#5782). The other three have not been run on macOS.
 
-A hook that cannot find `node` must block. Checked on 2026-12-23: Codex 0.180.0 on Linux and Windows with a stand-in
-model; Devin 3000.18.2 and Antigravity 1.6.3 on Windows in live sessions.
+A hook that cannot find `node` must block. Checked on 2026-12-23 in live sessions: Claude Code 2.1.357 and Codex
+0.180.0 on Linux, Devin 3000.18.2 and Antigravity 1.6.3 on Windows. Copilot CLI 1.0.129 blocks on both
+since its hooks moved from the Agent Plugins format to Copilot's own; up to AirLock 0.1.6 it logged `spawn node ENOENT`
+and ran the command.
 
 In WSL, install Node.js inside Linux: `which node` must not start with `/mnt/`.
 
@@ -90,7 +92,7 @@ is missing. Treat this as a guardrail, not a sandbox.
 |---|---|---|---|
 | Claude Code | its own | exit 2 | blocked, by `onFailure: "block"` (v2.1.295 or later) |
 | Codex | its own | exit 2 | blocked, by `onFailure: "block"` (seen in 0.173.0 and later; 0.171.0 ignores it and proceeds) |
-| Copilot CLI | Agent Plugins 1.1 | deny object | blocked on a crash, proceeds on a timeout |
+| Copilot CLI | its own | exit 2 plus a reason object | blocked when node is missing or the gate crashes. Proceeds on a timeout |
 | Antigravity | its own | deny object | blocked when node is missing or the gate crashes: the command then prints `unavailable.json`. Proceeds on a timeout |
 | Devin | Agent Plugins 1.1 plus `.devin-plugin/` | exit 2 | blocked when node is missing or the gate crashes, by `\|\| exit 2`. Proceeds on a timeout; plugin hooks are best effort |
 | Grok Build CLI | its own | exit 2 | blocked, by `failClosed` |

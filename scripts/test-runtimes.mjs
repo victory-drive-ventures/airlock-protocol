@@ -15,6 +15,8 @@ const plugins = fileURLToPath(new URL('../dist-plugins', import.meta.url))
 const results = []
 const check = (client, what, ok, detail = '') => results.push({ client, what, ok, detail })
 
+const SUBAGENT = 'read the page as a subagent'
+
 /** Turn n of a conversation asks for step n; after the last step the model says it is done. */
 function standIn(steps) {
   const seen = { tools: [], outputs: [] }
@@ -24,10 +26,13 @@ function standIn(steps) {
       if (q.method === 'GET') return r.setHeader('content-type', q.url === '/page' ? 'text/plain' : 'application/json').end(q.url === '/page' ? 'hello' : '{"object":"list","data":[],"models":[]}')
       const j = JSON.parse(body)
       const history = j.input ?? j.messages ?? []
+      // A subagent's own conversation: it reads the page once.
+      const sub = JSON.stringify(history.filter((m) => m.role === 'user')).includes(SUBAGENT)
       const outputs = history.filter((m) => /_output$/.test(m.type ?? '') || m.role === 'tool').map((m) => JSON.stringify(m.output ?? m.content))
-      seen.tools = (j.tools ?? []).map((t) => t.name ?? t.function?.name ?? t.type)
-      if (outputs.length > seen.outputs.length) seen.outputs = outputs
-      const step = steps(server.address().port)[outputs.length]
+      if (!sub) seen.tools = (j.tools ?? []).map((t) => t.name ?? t.function?.name ?? t.type)
+      if (!sub && outputs.length > seen.outputs.length) seen.outputs = outputs
+      const port = server.address().port
+      const step = (sub ? [{ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }] : steps(port))[outputs.length]
       const call = step && { id: `call_${outputs.length}`, name: step.name, args: JSON.stringify(step.args) }
       r.writeHead(200, { 'content-type': 'text/event-stream' })
       if (q.url.includes('/responses')) {
@@ -121,13 +126,35 @@ const jobs = {
     check('codex', 'refuses every command when the hook cannot find node', !existsSync(join(box.work, 'nonode.txt')) && /hook/i.test(said), said || 'the model was never answered')
     return session('codex', cli, shell, { name: 'airlock_check', namespace: 'mcp__airlock', args: { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }, () => ({ name: 'read_mcp_resource', args: { server: 'airlock', uri: 'demo://page' } }), start)
   },
-  copilot: (cli) =>
-    session('copilot', cli, (f) => ({ name: process.platform === 'win32' ? 'powershell' : 'bash', args: { command: `echo ok > ${f}`, description: 'test' } }), { name: 'airlock-airlock_check', args: { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }, (port) => ({ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }), (c, box, port) => {
-      const o = { cwd: box.work, env: { ...box.env, COPILOT_HOME: box.client, COPILOT_PROVIDER_BASE_URL: `http://127.0.0.1:${port}/v1`, COPILOT_PROVIDER_API_KEY: 'none', COPILOT_MODEL: 'mock-model', COPILOT_AUTO_UPDATE: 'false', COPILOT_WEB_FETCH_ALLOW_LOCALHOST: '1' } }
+  copilot: async (cli) => {
+    const start = (c, box, port, env = box.env) => {
+      const own = { COPILOT_HOME: box.client, COPILOT_PROVIDER_BASE_URL: `http://127.0.0.1:${port}/v1`, COPILOT_PROVIDER_API_KEY: 'none', COPILOT_MODEL: 'mock-model', COPILOT_AUTO_UPDATE: 'false', COPILOT_WEB_FETCH_ALLOW_LOCALHOST: '1' }
+      const o = { cwd: box.work, env: { ...box.env, ...own } }
       sync(c, ['plugin', 'marketplace', 'add', plugins], o)
       sync(c, ['plugin', 'install', 'airlock@airlock-local'], o)
-      return run(c, ['-p', 'go', '--allow-all-tools', '--allow-all-urls'], o)
-    }),
+      return run(c, ['-p', 'go', '--allow-all-tools', '--allow-all-urls'], { ...o, env: { ...env, ...own } })
+    }
+    const shell = (f) => ({ name: process.platform === 'win32' ? 'powershell' : 'bash', args: { command: `echo ok > ${f}`, description: 'test' } })
+    /** One short conversation; returns what the model was told and which files exist. */
+    const short = async (steps, blind) => {
+      const box = sandbox()
+      const model = await standIn(() => steps)
+      try {
+        await start(cli, box, model.port, blind ? withoutNode(box.env) : box.env)
+      } finally {
+        model.server.close()
+        model.server.closeAllConnections()
+      }
+      return { said: model.seen.outputs, made: (f) => existsSync(join(box.work, f)) }
+    }
+    const blind = await short([shell('nonode.txt')], true)
+    check('copilot', 'refuses every command when the hook cannot find node', !blind.made('nonode.txt') && /hook/i.test(blind.said[0] ?? ''), blind.said[0] ?? 'the model was never answered')
+    // Copilot gives a subagent its own session id, so its web read must still lock the session that started it.
+    const task = { name: 'task', args: { agent_type: 'general-purpose', name: 'reader', description: 'read a page', prompt: SUBAGENT, mode: 'sync' } }
+    const nested = await short([shell('before.txt'), task, shell('refused.txt')], false)
+    check('copilot', "command after a subagent's web read is refused", nested.made('before.txt') && !nested.made('refused.txt') && /shell_and_deploy_gate\.deny/.test(nested.said[2] ?? ''), JSON.stringify(nested.said))
+    return session('copilot', cli, shell, { name: 'airlock-airlock_check', args: { session_id: 'x', tool_name: 'Bash', tool_input: { command: 'echo hi' } } }, (port) => ({ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }), start)
+  },
   // Antigravity runs no model without a Google sign-in, so this checks what it installs and then calls the
   // installed hook the way its documentation describes. It is not a live session.
   antigravity: async (cli) => {

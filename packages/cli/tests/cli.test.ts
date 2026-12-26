@@ -80,6 +80,53 @@ describe('airlock gate: exit codes', () => {
     for (const path of [undefined, '/x/agent-transcripts/root/root.jsonl']) expect((await sub('read_file', path)).stderr).toContain('airlock.gate.invalid_input')
   })
 
+  it('carries taint from a Copilot subagent, at any depth, to its root session and back', async () => {
+    const w = world()
+    const sub = (id: string, parent: unknown, tool_name: string) => w.gate({ tool_name, tool_input: {}, session_id: id, agent_id: id, agent_type: 'general-purpose', parent_agent_id: parent })
+    const root = (id: string) => w.gate(call('Bash', { session_id: id }))
+    expect((await sub('child', 'root', 'Agent')).code).toBe(0)
+    expect((await root('root')).code).toBe(0)
+    expect((await sub('grandchild', 'child', 'WebFetch')).code).toBe(0)
+    for (const r of [await root('root'), await sub('child', 'root', 'Bash'), await sub('sibling', 'root', 'Bash')]) expect([r.code, r.stderr]).toEqual([2, expect.stringContaining('shell_and_deploy_gate.deny')])
+    expect((await root('other')).code).toBe(0)
+    // A reset by either id clears the shared record and keeps the link.
+    expect((await w.cli(['session', 'reset', '--session', 'grandchild'])).code).toBe(0)
+    expect((await root('root')).code).toBe(0)
+    expect((await sub('grandchild', 'child', 'WebFetch')).code).toBe(0)
+    expect((await root('root')).code).toBe(2)
+  })
+
+  it('answers Copilot with exit 2 and a reason it shows the agent, also for a broken call', async () => {
+    const w = world()
+    for (const [payload, rule] of [[{ ...call('Bash'), ...tainted }, 'shell_and_deploy_gate.deny'], ['{bad', 'airlock.gate.malformed_json']] as const) {
+      const r = await w.gate(payload, ['--output', 'copilot'])
+      expect(r.code).toBe(2)
+      expect(JSON.parse(r.stdout)).toEqual({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining(rule) })
+    }
+    expect(await w.gate(call('Read'), ['--output', 'copilot'])).toEqual({ code: 0, stdout: '', stderr: '' })
+  })
+
+  it('refuses a subagent call whose parent is missing, odd, or not the one named before', async () => {
+    const w = world()
+    const sub = (more: object) => w.gate({ tool_name: 'Read', tool_input: {}, session_id: 'a', agent_id: 'a', ...more })
+    for (const more of [{}, { parent_agent_id: '' }, { parent_agent_id: 7 }, { parent_agent_id: null }, { parent_agent_id: 'a' }]) {
+      const r = await sub(more)
+      expect([r.code, r.stderr]).toEqual([2, expect.stringContaining('airlock.gate.invalid_input')])
+    }
+    const parallel = await Promise.all(Array.from({ length: 6 }, () => sub({ parent_agent_id: 'p' })))
+    expect(parallel.map((r) => r.code)).toEqual([0, 0, 0, 0, 0, 0])
+    expect((await sub({ parent_agent_id: 'q' })).code).toBe(2)
+    // A loop cannot hang the gate or read as a clean session.
+    expect((await w.gate({ tool_name: 'Read', tool_input: {}, session_id: 'p', agent_id: 'p', parent_agent_id: 'a' })).code).toBe(2)
+    expect((await w.gate(call('Read', { session_id: 'a' }))).code).toBe(2)
+  })
+
+  it("leaves Claude Code's subagents alone: their session_id is already the parent's", async () => {
+    const w = world()
+    expect((await w.gate({ ...call('WebFetch'), agent_id: 'sub', agent_type: 'Explore' })).code).toBe(0)
+    expect((await w.gate(call('Bash'))).code).toBe(2)
+  })
+
   it('exits 2 when the policy asks for a challenge', async () => {
     const w = world()
     const map = join(w.dir, 'map.json')

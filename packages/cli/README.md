@@ -23,6 +23,9 @@ Reads `{ "tool_name", "tool_input", "session_id" and/or "requestState" }`.
 `--output agent-plugins` is for Agent Plugins 1.1 clients, which treat a non-zero exit as a broken hook
 and may continue. There, a block is exit 0 with `{"decision":"deny","reason":"..."}` on stdout.
 
+`--output copilot` is for Copilot CLI's own hooks: a block is still exit 2, and the reason is also printed as JSON, because
+Copilot shows the agent no other text.
+
 `--agent <name>` puts the agent's name in the receipt: `cli-gate@codex:...` in `scenario_id`, and `actor.app_name` in
 the ledger's OCSF envelope. The plugins set it. It says which agent's hook ran the gate; nothing proves it.
 

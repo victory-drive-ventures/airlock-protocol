@@ -7,7 +7,7 @@ import { createWasmPolicy, sha256Hex } from '@airlock/tarmac'
 import type { Decision, PolicyInput } from '../../../spec/airlock-pep'
 import { buildReceipt, type WireReceipt } from '../../../src/wire/index'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
-import { addTaint, readTaint, restrictive, writePending } from './state'
+import { addTaint, linkParent, readTaint, restrictive, rootOf, writePending } from './state'
 import { loadToolMap, toPolicyInput } from './toolmap'
 
 const ENTRYPOINT = 'airlock/authz/decision'
@@ -67,7 +67,17 @@ export async function parseToolCall(text: string): Promise<ToolCall> {
   } catch {
     throw new GateError('malformed_json', 'stdin is not one JSON object')
   }
+  await linkSubagent(v)
   return toToolCall(v)
+}
+
+/** Copilot CLI gives each subagent its own session id and names only the direct parent, which may be a subagent too. */
+async function linkSubagent(v: unknown): Promise<void> {
+  // Where agent_id differs, as in Claude Code, session_id is already the parent's.
+  if (!isObject(v) || !('parent_agent_id' in v || (v.agent_id !== undefined && v.agent_id === v.session_id))) return
+  const { agent_id: agent, session_id: session, parent_agent_id: parent } = v
+  if (typeof session !== 'string' || session === '' || typeof parent !== 'string' || parent === '' || parent === session) throw new GateError('invalid_input', 'the subagent call does not name its parent session')
+  if (agent === session) linkParent(await sessionKey(session), await sessionKey(parent))
 }
 
 /** Antigravity's own hook payload: { toolCall: { name, args }, conversationId, rootConversationId }. */
@@ -114,7 +124,7 @@ export async function toToolCall(v: unknown): Promise<ToolCall> {
   }
   // requestState changes on every request and is attacker-controlled, so it must not name a fresh, clean
   // taint record. Calls without a session_id share one record: taint seen by any of them restricts all.
-  return { tool, args, profile: profile && (profile.name as string), session: await sessionKey(session as string | undefined), labels }
+  return { tool, args, profile: profile && (profile.name as string), session: rootOf(await sessionKey(session as string | undefined)), labels }
 }
 
 /** Decides one call and records its receipt. `remember: false` (a what-if check) leaves the session's taint alone. */
@@ -161,11 +171,13 @@ const gateSource = (agent: string | undefined): string => (agent !== undefined &
  * `--output agent-plugins`: Agent Plugins 1.1 reads a non-zero exit as a failed hook and may let the
  * call through, so there a block is exit 0 with a deny object on stdout. ALLOW prints nothing, because
  * {"decision":"allow"} would also answer the client's own permission prompt.
+ * `--output copilot`: Copilot CLI's own hooks block on exit 2 but show the agent only a reason given as JSON.
  */
 export async function runGate(args: readonly string[]): Promise<never> {
   // Read before validation so that even a usage error answers in the protocol the client expects.
   const at = args.indexOf('--output')
   const portable = at !== -1 && args[at + 1] === 'agent-plugins'
+  const copilot = at !== -1 && args[at + 1] === 'copilot'
   const source = gateSource(args.includes('--agent') ? args[args.indexOf('--agent') + 1] : undefined)
   let done = false
   const finish = (d: Decision): never => {
@@ -175,6 +187,7 @@ export async function runGate(args: readonly string[]): Promise<never> {
     const text = `[${oneLine(d.reason_code)}] ${d.status}: ${oneLine(d.reason)}`
     err(`airlock ${text}\n`)
     if (portable) out(JSON.stringify({ decision: 'deny', reason: `AirLock ${text}` }) + '\n')
+    else if (copilot) out(JSON.stringify({ permissionDecision: 'deny', permissionDecisionReason: `AirLock ${text}` }) + '\n')
     process.exit(portable ? 0 : 2)
   }
   const fail = (e: unknown): never => {
@@ -192,7 +205,7 @@ export async function runGate(args: readonly string[]): Promise<never> {
     rejectUnknown(args, ['--hook', '--output', '--map', '--policy', '--agent'], ['--fail-closed'])
     if (option(args, '--hook') !== 'pre-tool-use') throw new GateError('usage', '--hook must be pre-tool-use')
     const output = option(args, '--output')
-    if (output !== undefined && output !== 'agent-plugins' && output !== 'exit-code') throw new GateError('usage', '--output must be exit-code or agent-plugins')
+    if (output !== undefined && !['agent-plugins', 'copilot', 'exit-code'].includes(output)) throw new GateError('usage', '--output must be exit-code, agent-plugins or copilot')
     const agent = option(args, '--agent')
     if (agent !== undefined && !AGENT.test(agent)) throw new GateError('usage', '--agent must be 1 to 32 lowercase letters, digits or hyphens')
     checkFailClosedEnv()

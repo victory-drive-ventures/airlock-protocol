@@ -17,6 +17,8 @@ export interface Agent {
   scope: string
   /** `account`: the client's maker can switch MCP off for an account, so it is not promised. */
   mcp: 'tested' | 'account'
+  /** Where a real model was used to test blocking. Windows when left out. */
+  testedOn?: string
   ifHookFails: string
   perProject?: boolean
   connectNote?: string
