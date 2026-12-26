@@ -144,6 +144,7 @@
       "opa": "1.23.2"
     },
     "0.1.16": {
+      "published": "2026-12-26",
       "airlock": "airlock-mcp-v0.1.16",
       "tarmac": "airlock-mcp-v0.1.12",
       "integrity": "sha512-hZid8r34HFvl3cYlydF3v46itkHNA6IBLQ7DfGr72osKj2zdOCwHa7HrhGMpebLl4ihtk73o26LDmy2Amyb4Wg==",
