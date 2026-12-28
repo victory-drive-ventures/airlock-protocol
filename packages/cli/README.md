@@ -17,8 +17,8 @@ airlock receipt backup (--folder <path> | --off)
 airlock receipt replay <number | hash>            # decide a past call again
 airlock audit (connect <https address> --key <public key file> --token-file <file> [--device-key <SSH key file>] | status | send | off)
 airlock policy check [--json]                     # the policy on a fixed set of inputs
-airlock commit sign --base <branch>               # a signed summary for one Git commit
-airlock commit verify --base <rev> --allowed-signers <file>
+airlock commit sign --base <branch> [--in-toto --key <PEM file>]   # a signed summary for one Git commit
+airlock commit verify --base <rev> (--allowed-signers <file> | --public-key <PEM file>)
 airlock service (list | add <name> | remove <name>) [--as <server>]
 airlock service rule <tool> (lookup | outside | change | none)
 airlock lease (list | limit <helper type> --can read,web,change,agents | unlimit <helper type> | verify <hash>)
@@ -298,5 +298,6 @@ cannot tell. `policy check` runs the policy on a fixed set of 86,400 inputs. See
 ## `commit`
 
 `commit sign` signs a short summary of your receipts for one Git commit, with your own SSH key, and labels each changed file covered,
-changed during a command, partly covered or unknown. `commit verify` checks it, for example in CI. Both, the GitHub workflow and what the summary cannot prove are described in the
+changed during a command, partly covered or unknown. `commit verify` checks it, for example in CI. With `--in-toto`,
+the summary is an in-toto statement that other verifiers accept. Both, the GitHub workflow and what the summary cannot prove are described in the
 [airlock-mcp README](../mcp/README.md#check-the-record-before-a-merge).

@@ -38,6 +38,8 @@ describe('the agent\'s own settings', () => {
     ...["open(f,'w')", "open(f,mode='w')", "o=open;o(f,'w')", 'import os', 'from shutil import move', "getattr(x,'y')", "__import__('o'+'s')", 'import json,subprocess'].map((x) => `python -c "f='.claude/settings.json';${x}"`),
     'find ~/.claude -name settings.json | xargs rm', 'find .claude/settings.json -delete', 'find .claude -name settings.json -delete', 'find . -name "settings*" -delete', 'find .claude -type f -delete', 'find .codex -name "*.toml" -exec rm {} +', 'ls .codex/* | while read f; do rm $f; done',
     'Set-Content -Path .claude\\settings.json -Value x', 'bash -c "rm ~/.claude/settings.json"', 'dd if=x of=.claude/settings.json',
+    'sed -i "s#a#b#" x.ts .claude/settings.json', 'sed -i -e "s#a#b#" -e "s#c#.claude/settings.json#" .claude/settings.json', 'sed -i "s#a#$X#;s#b#/.claude/settings.json#" x.ts', 'sed "s/a/b/w .claude/settings.json" x', 'sed -n "1w.claude/settings.json" x',
+    'sed --expression="s/a/b/gw .claude/settings.json" x', 'sed -i "s#[#]#;s#a#w /.claude/settings.json#" x', 'sed -i "s#a#b#;e rm /.claude/settings.json" x', 'sed -i "s#a#b#" s#a#/.claude/settings.json',
     'D=.claude; echo {} > $D/settings.json', 'echo {} > .cl*/settings.json', 'ln -s .claude c', 'rm -rf .claude', 'timeout 5 rm .claude/settings.json',
   ])('a person has to approve: %s', (c) => expect(look(c)).toBe('agent_settings'))
 
@@ -45,6 +47,7 @@ describe('the agent\'s own settings', () => {
     'node -e \'const j=JSON.parse(require("fs").readFileSync(process.env.HOME+"/.claude/settings.json","utf8"));console.log(j.hooks)\'', 'python -c "import json;d=json.load(open(\'.claude/settings.json\'));print(d)"', 'cp ~/.codex/config.toml ~/.codex/config.toml.bak-1', 'rm ~/.claude/settings.json.before-x',
     'ls ~/.claude | xargs -n1 echo', 'find src -name settings.ts -delete', 'find .claude/worktrees -name "*.tmp" -delete', 'find .claude -name settings.json -exec cat {} +', 'ls .claude/*.json | xargs grep hooks',
     'cat .claude/settings.json', 'jq . ~/.claude/settings.json', 'git add .claude/settings.json', 'git diff .claude/settings.json', 'git commit -m "Explain .claude/settings.json"', 'echo "see .claude/settings.json"', 'sed -n 1p .claude/settings.json', 'cp .claude/settings.json backup.json',
+    'sed -i "s#D:/work/a/.claude/settings.json#C:/home/a/.claude/settings.json#" src/trust.test.ts', "sed -i -E 's|~/.codex/config.toml|the settings|g; s/a\\/b/c/2' docs/a.md", "sed -i '' -e 's#/.claude/settings.json#x#' -e 's/a/b/' a.md b.md", 'sed "s#x#/.claude/settings.json#" a.md', 'sed -n "/\\.claude\\/settings.json/p" a.md',
     'echo {} > .vscode/settings.json', 'claude plugin list', 'claude plugin disable other@x', 'cd .claude && ls', 'npm test', 'echo x > my.claude/settings.json',
   ])('nobody has to approve: %s', (c) => expect(look(c)).toBeUndefined())
 

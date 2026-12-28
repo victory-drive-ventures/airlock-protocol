@@ -31,7 +31,7 @@ export function ConsumerExperience({
       <div className="flex flex-col gap-5">
         <div className="max-w-xl">
           <p className="text-[15px] font-medium text-teal-300 ">
-            For everyday life
+            Everyday apps, a demo
           </p>
           <h2 className="font-display mt-2 text-3xl font-medium tracking-tight text-white sm:text-4xl">
             Let your agent run errands.
@@ -39,7 +39,7 @@ export function ConsumerExperience({
             <span className="signature">Keep it on a short leash.</span>
           </h2>
           <p className="mt-3 text-sm text-zinc-400">
-            Every app below is a different place your AI agent might act for you. Tap the
+            These apps are made up, to show where an AI agent might act for you. Tap the
             button, drag the slider, flip the scam switch. Each decision comes from the real
             AirLock policy running in this tab, and each one is sealed into a signed receipt.
           </p>
@@ -177,7 +177,7 @@ function PhoneApp({
   )
 }
 
-function StatusBar({ light }: { light: boolean }) {
+export function StatusBar({ light }: { light: boolean }) {
   return (
     <div className={`absolute inset-x-0 top-0 z-10 flex h-11 items-center justify-between px-7 text-[12px] font-medium ${light ? 'text-zinc-900' : 'text-white'}`}>
       <span>9:41</span>

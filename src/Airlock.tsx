@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Suspense, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Download, Gauge, KeyRound, Loader2, Lock, ShieldCheck, WifiOff } from 'lucide-react'
 import { usePolicyEvaluator, type PolicyStatus } from './hooks/usePolicyEvaluator'
 import { useSigningKey } from './hooks/useSigningKey'
@@ -14,7 +14,6 @@ import { AssuranceDrawer } from './components/AssuranceDrawer'
 import { Hero, Story } from './components/Hero'
 import { ReceiptsBand } from './components/ReceiptsPreview'
 import { BlockedCommand, ComparisonBand, ResultsBand } from './components/ResultsBand'
-import { ConsumerExperience } from './components/experience/ConsumerExperience'
 import {
   ACTION_GROUPS,
   CONSUMER_TABS,
@@ -48,13 +47,19 @@ const LazyDropInArtifactsPanel = IS_PUBLIC_DEMO
   ? null
   : lazyPage(() => import('./components/DropInArtifactsPanel').then((m) => ({ default: m.DropInArtifactsPanel })))
 
-// Only the consumer experience renders on first paint; the other workspaces load on demand.
+// Every workspace loads on demand.
 const ConnectMcpPanel = lazyPage(() => import('./components/ConnectMcpPanel').then((m) => ({ default: m.ConnectMcpPanel })))
 const AgentsPanel = lazyPage(() => import('./components/AgentsPanel').then((m) => ({ default: m.AgentsPanel })))
 const ReceiptsPanel = lazyPage(() => import('./components/ReceiptsPanel').then((m) => ({ default: m.ReceiptsPanel })))
 const UseCasesPanel = lazyPage(() => import('./components/UseCasesPanel').then((m) => ({ default: m.UseCasesPanel })))
 const GuidePanel = lazyPage(() => import('./components/GuidePanel').then((m) => ({ default: m.GuidePanel })))
 const DocsPanel = lazyPage(() => import('./components/DocsPanel').then((m) => ({ default: m.DocsPanel })))
+const ConsumerExperience = lazyPage(() =>
+  import('./components/experience/ConsumerExperience').then((m) => ({ default: m.ConsumerExperience })),
+)
+const DeveloperExperience = lazyPage(() =>
+  import('./components/experience/DeveloperExperience').then((m) => ({ default: m.DeveloperExperience })),
+)
 const BusinessExperience = lazyPage(() =>
   import('./components/experience/BusinessExperience').then((m) => ({ default: m.BusinessExperience })),
 )
@@ -74,7 +79,7 @@ const VIEWS: { id: View; label: string }[] = [
   { id: 'proof', label: 'Proof' },
 ]
 
-/** Institutional console also exposes the five foundational MCP protocol rules. */
+/** The security console also exposes the five foundational MCP protocol rules. */
 const INSTITUTION_CONSOLE_TABS: ScenarioTab[] = [
   { id: 'core-protocol', label: 'Core MCP Protocol', scenarios: CORE_PROTOCOL_SCENARIOS },
   ...INSTITUTIONAL_TABS,
@@ -83,33 +88,33 @@ const INSTITUTION_CONSOLE_TABS: ScenarioTab[] = [
 const ACTION_COUNT = new Set(ACTION_GROUPS.flatMap((g) => g.actions.map((a) => a.action))).size
 
 /**
- * Three personas over one engine. Every lens drives the same policy.wasm,
+ * Three audiences over one engine. Every lens drives the same policy.wasm,
  * the same signing key and the same ledger; only the framing changes.
  */
 const LENSES: { id: Lens; kicker: string; title: string; body: string; card: string; chip: string }[] = [
   {
-    id: 'consumer',
-    kicker: 'For you',
-    title: 'Consumer',
-    body: 'Cash, bills, health, trades, trips and games. Your agent runs errands and AirLock holds the leash.',
+    id: 'institutional',
+    kicker: 'For your organization',
+    title: 'Security & IT teams',
+    body: 'An admin console for SSO, managed devices and audit: govern the MCP registry, pin one policy, roll out with Intune or Jamf, stream signed decisions to your SIEM.',
+    card: 'bg-butter text-bark',
+    chip: 'bg-bark text-white',
+  },
+  {
+    id: 'developer',
+    kicker: 'For your coding agent',
+    title: 'Developers',
+    body: 'See what changes once an agent has read a web page, and approve one risky command with a YubiKey or passkey.',
     card: 'bg-mint text-forest',
     chip: 'bg-forest text-white',
   },
   {
     id: 'smb',
     kicker: 'For your business',
-    title: 'Solo LLC & SMB',
-    body: 'Payouts, refunds, outreach and books, with banking-grade dual control for every agent action.',
+    title: 'Small business',
+    body: 'Payouts, refunds, outreach and books. A person approves what goes over the limit.',
     card: 'bg-haze text-navy',
     chip: 'bg-navy text-white',
-  },
-  {
-    id: 'institutional',
-    kicker: 'For institutions & architects',
-    title: 'Institutions & Architects',
-    body: 'An admin console for SSO, managed devices and audit: govern the MCP registry, pin one policy, roll out with Intune or Jamf, stream signed decisions to your SIEM.',
-    card: 'bg-butter text-bark',
-    chip: 'bg-bark text-white',
   },
 ]
 
@@ -122,10 +127,23 @@ export function Airlock() {
   const api = useScenarioRuns({ status, evaluate, signingKey, passkey, ledger })
   // Deep links: ?view=connect&lens=smb opens straight into a workspace.
   const [view, setView] = useState<View>(() => pick(VIEWS.map((v) => v.id), 'view', 'experiences'))
-  const [lens, setLens] = useState<Lens>(() => pick(LENSES.map((l) => l.id), 'lens', 'consumer'))
+  const [lens, setLens] = useState<Lens>(() => pick<Lens>([...LENSES.map((l) => l.id), 'consumer'], 'lens', 'institutional'))
   const [agentId, setAgentId] = useState(() => pick(AGENTS.map((a) => a.id), 'tool', AGENTS[0].id))
   const [crossOriginIsolated] = useState(() => window.crossOriginIsolated)
   const workspaceRef = useRef<HTMLDivElement | null>(null)
+  // The console signs a receipt for every rule it shows, so the demo starts when someone gets near it, not on every visit.
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    if (near || view !== 'experiences' || !workspaceRef.current) return
+    const seen = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), { rootMargin: '300px' })
+    seen.observe(workspaceRef.current)
+    return () => seen.disconnect()
+  }, [near, view])
+
+  function choose(next: Lens) {
+    setLens(next)
+    remember({ lens: next })
+  }
 
   function go(next: View, tool?: string) {
     setView(next)
@@ -144,7 +162,7 @@ export function Airlock() {
 
   function home() {
     setView('experiences')
-    remember({ view: null, tool: null, topic: null })
+    remember({ view: null, tool: null, topic: null, lens: null })
     requestAnimationFrame(() => window.scrollTo(0, 0))
   }
 
@@ -200,7 +218,10 @@ export function Airlock() {
               actionCount={ACTION_COUNT}
               sealed={ledger.seq}
               onConnect={(tool) => go('agents', tool)}
-              onExplore={() => go('experiences')}
+              onExplore={() => {
+                choose('developer')
+                go('experiences')
+              }}
             />
             <ComparisonBand />
             <ResultsBand onOpen={openResults} />
@@ -230,7 +251,7 @@ export function Airlock() {
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      onClick={() => setLens(l.id)}
+                      onClick={() => choose(l.id)}
                       className={`relative flex flex-col gap-2 overflow-hidden rounded-3xl p-5 text-left transition-all ${l.card} ${
                         active ? 'outline-2 outline-offset-4 outline-white' : 'hover:brightness-95'
                       }`}
@@ -246,16 +267,20 @@ export function Airlock() {
               </div>
               <p className="-mt-4 text-[12px] text-zinc-500">
                 Same <code className="text-zinc-400">policy.wasm</code>, same signing key, same ledger behind every lens.
-                Nothing is simulated: each verdict you see was just computed and signed in this tab.
+                The companies and apps are made up. The verdicts are not: each was just computed and signed in this tab.
               </p>
+              <button type="button" aria-pressed={lens === 'consumer'} onClick={() => choose('consumer')} className="-mt-4 self-start text-[15px] text-zinc-300 underline underline-offset-4 hover:text-white">
+                See it in everyday apps
+              </button>
 
-              <div key={lens} className="animate-airlock-in">
+              {near && <div key={lens} className="animate-airlock-in">
+                {lens === 'developer' && <DeveloperExperience api={api} onConnect={() => go('agents')} />}
                 {lens === 'consumer' && <ConsumerExperience tabs={CONSUMER_TABS} api={api} defaultTabId="payments-billing" />}
                 {lens === 'smb' && <BusinessExperience tabs={CONSUMER_TABS} api={api} defaultTabId="workspace-auctions-biz" />}
                 {lens === 'institutional' && (
                   <InstitutionExperience tabs={INSTITUTION_CONSOLE_TABS} api={api} evaluate={evaluate} signingKey={signingKey} />
                 )}
-              </div>
+              </div>}
             </>
           )}
 

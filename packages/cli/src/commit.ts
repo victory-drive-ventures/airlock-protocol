@@ -11,6 +11,7 @@ import { canonicalStringify } from '@airlock/tarmac'
 import type { FileEdit, LedgerEntry } from '../../../src/lib/ledger'
 import { ABSENT, coverageOf, dataMac, pathMac, projectMac, repoName, type Coverage } from './coverage'
 import { parseBatch, program } from './git'
+import { isBundle, readStatement, signStatement } from './intoto'
 import { err, GateError, oneLine, option, out, rejectUnknown } from './io'
 import { LATE_EDIT } from './observe'
 import { seal } from './seal'
@@ -205,6 +206,17 @@ function parseSummary(text: string): Summary {
   return s
 }
 
+/** The same summary for other tools. The statement names the commit itself, and each label has its own name here. */
+function toPredicate(s: Summary): object {
+  const { commit: _commit, type: _type, files, ...rest } = s
+  return { ...rest, files: files?.map((f) => ({ path: f.path, old: f.old, new: f.new, coverage: labelOf(f) })) }
+}
+function fromPredicate(commit: string, predicate: unknown): Summary {
+  const p = (predicate ?? {}) as { files?: unknown }
+  const files = Array.isArray(p.files) ? p.files.map((f: { coverage?: unknown } | null) => (f?.coverage === 'command' ? { ...f, coverage: 'unknown', command: true } : { ...f, command: undefined })) : p.files
+  return parseSummary(JSON.stringify({ ...p, files, commit, type: NAMESPACE }))
+}
+
 function inTemp<T>(work: (dir: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), 'airlock-commit-'))
   try {
@@ -266,9 +278,11 @@ function problems(s: Summary): string[] {
 }
 
 async function signCommit(args: readonly string[]): Promise<number> {
-  rejectUnknown(args, ['--base', '--commit', '--key'], [])
+  rejectUnknown(args, ['--base', '--commit', '--key'], ['--in-toto'])
   const base = option(args, '--base')
-  if (!base) throw new GateError('usage', 'expected: airlock commit sign --base <branch> [--commit <rev>] [--key <file>]')
+  const given = option(args, '--key')
+  const standard = args.includes('--in-toto')
+  if (!base || (standard && !given)) throw new GateError('usage', 'expected: airlock commit sign --base <branch> [--commit <rev>] [--key <file>], or with --in-toto --key <PEM file>')
   const commit = commitOf(option(args, '--commit') ?? 'HEAD')
   const since = windowStart(commitOf(base), commit)
   const repo = repoName(resolve(git('rev-parse', '--git-common-dir')))
@@ -286,20 +300,21 @@ async function signCommit(args: readonly string[]): Promise<number> {
     files,
   }
   const text = canonicalStringify(summary)
-  const note = JSON.stringify({ v: 1, summary: text, signature: sign(text, option(args, '--key')) })
+  const statement = standard ? signStatement(commit, toPredicate(summary), given!) : undefined
+  const note = statement?.text ?? JSON.stringify({ v: 1, summary: text, signature: sign(text, given) })
   const r = run('git', ['notes', `--ref=${noteRef(commit)}`, 'add', '-f', '-F', '-', commit], note)
   if (!r.ok) throw new Error(`git could not save the note: ${r.err}`)
-  out(`Signed ${short(commit)}. ${describe(summary)}.\n${report(files.map((f) => ({ path: f.path, coverage: labelOf(f) })))}`)
+  out(`Signed ${short(commit)}${statement ? ` as an in-toto statement, with key ${short(statement.keyid)}` : ''}. ${describe(summary)}.\n${report(files.map((f) => ({ path: f.path, coverage: labelOf(f) })))}`)
   for (const p of problems(summary)) err(`airlock commit: ${p}. The check in CI will fail.\n`)
   out(`Nothing was sent. To share it, push it together with your branch:\n  git push origin HEAD ${noteRef(commit)}\n`)
   return 0
 }
 
 function verifyCommit(args: readonly string[]): number {
-  rejectUnknown(args, ['--base', '--commit', '--allowed-signers', '--policy'], ['--require-covered'])
-  const [base, signers, policy] = [option(args, '--base'), option(args, '--allowed-signers'), option(args, '--policy')]
-  if (!base || !signers || (policy !== undefined && !HEX.test(policy))) throw new GateError('usage', 'expected: airlock commit verify --base <rev> --allowed-signers <file> [--commit <rev>] [--policy <sha256>] [--require-covered]')
-  if (!existsSync(signers) || readFileSync(signers, 'utf8').trim() === '') throw new Error('the signers file is missing or empty')
+  rejectUnknown(args, ['--base', '--commit', '--allowed-signers', '--public-key', '--policy'], ['--require-covered'])
+  const [base, signers, keys, policy] = [option(args, '--base'), option(args, '--allowed-signers'), option(args, '--public-key'), option(args, '--policy')]
+  if (!base || (signers === undefined) === (keys === undefined) || (policy !== undefined && !HEX.test(policy))) throw new GateError('usage', 'expected: airlock commit verify --base <rev> (--allowed-signers <file> | --public-key <PEM file>) [--commit <rev>] [--policy <sha256>] [--require-covered]')
+  if (signers !== undefined && (!existsSync(signers) || readFileSync(signers, 'utf8').trim() === '')) throw new Error('the signers file is missing or empty')
   const commit = commitOf(option(args, '--commit') ?? 'HEAD')
   const r = run('git', ['notes', `--ref=${noteRef(commit)}`, 'show', commit])
   if (!r.ok) throw new Error(`${short(commit)} has no AirLock summary. Run "airlock commit sign", then push ${noteRef(commit)}`)
@@ -309,10 +324,19 @@ function verifyCommit(args: readonly string[]): number {
   } catch {
     throw new Error('the note is not an AirLock summary')
   }
-  if (note?.v !== 1 || typeof note.summary !== 'string' || typeof note.signature !== 'string') throw new Error('the note is not an AirLock summary')
+  // The caller says which kind of key it trusts. A note of the other kind is never accepted in its place.
+  if (isBundle(note) !== (keys !== undefined)) throw new Error(keys === undefined ? 'the summary is an in-toto statement. Check it with --public-key <PEM file>' : 'the summary is signed with an SSH key. Check it with --allowed-signers <file>, or sign again with --in-toto')
   // Nothing in the summary is read before its signature holds.
-  const who = signerOf(note.summary, note.signature, signers)
-  const s = parseSummary(note.summary)
+  let who: string, s: Summary
+  if (keys !== undefined) {
+    const found = readStatement(note, keys)
+    who = `key ${short(found.keyid)}`
+    s = fromPredicate(found.commit, found.predicate)
+  } else {
+    if (note?.v !== 1 || typeof note.summary !== 'string' || typeof note.signature !== 'string') throw new Error('the note is not an AirLock summary')
+    who = signerOf(note.summary, note.signature, signers!)
+    s = parseSummary(note.summary)
+  }
   if (s.commit !== commit) throw new Error(`the summary is for another commit, ${oneLine(s.commit).slice(0, 12)}`)
   if (Date.parse(s.since) > windowStart(commitOf(base), commit)) throw new Error('the summary starts too late to cover this work. Sign again with the same --base')
   const wrong = problems(s)

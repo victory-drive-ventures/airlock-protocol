@@ -72,6 +72,7 @@ export function Hero({
               <AgentIcon agent={a} size={18} /> {a.name}
             </button>
           ))}
+          <p className="w-full pt-1 text-[14px] text-zinc-300">On Mac: Claude Code, Codex and Copilot CLI passed our tests with a stand-in model. Copilot CLI doesn’t start on Intel Macs.</p>
         </div>
       </div>
 

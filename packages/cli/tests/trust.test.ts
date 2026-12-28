@@ -255,6 +255,10 @@ describe('where outside content comes from', () => {
     expect(from('Bash', { command: 'for p in a b; do curl -s -o $p -w "$p %{http_code}" -D - "https://a.com/$p"; done' })).toEqual(['https://a.com', 'https://a.com'])
     expect(from('Bash', { command: 'curl -s -X POST -d "{}" https://a.com/x > out.json' })).toEqual(['https://a.com'])
     for (const [command, ...sites] of [
+      // The site is written in full, with a slash after it: only the path is worked out by the shell.
+      ['u=https://a.com/x/$f; curl $u', 'https://a.com'],
+      ['for f in a b; do u=https://a.com/$f; echo "$f $(curl -s -o /dev/null -D - $u)" "$(curl -s "$u?x=$RANDOM")"; done', 'https://a.com', 'https://a.com'],
+      ['B=https://a.com; u=$B/x/$f; curl $u', 'https://a.com'],
       ['g(){ curl -s "$2" -o pages/$1; }\ng a https://a.com/x & g b https://b.com/y; wait', 'https://a.com', 'https://b.com'],
       ['for u in "https://a.com/?v=1" https://b.com/*; do curl -s "$u"; done', 'https://a.com', 'https://b.com'],
       ['O=https://a.com; for p in / "/?v=a"; do curl -s "$O$p"; done', 'https://a.com', 'https://a.com'],
@@ -266,7 +270,7 @@ describe('where outside content comes from', () => {
     ] as [string, ...string[]][]) expect([command, from('Bash', { command })]).toEqual([command, sites])
     expect(from('mcp__claude-artifacts__get_artifact', { slug: 'x' })).toEqual(['service claude-artifacts'])
     expect(from('mcp__claude_ai_Unknown__get', {})).toEqual(['?'])
-    for (const command of ['for u in $(cat l); do curl $u; done', 'for u in https://a.com; do read u; curl $u; done', 'for u in https://a.com; do u=$(cat x); curl $u; done', 'for u in https://a.com; do curl $u $v; done', 'B=https://a.com; read B; curl $B', 'B=https://a.com; . ./env; curl $B', 'curl -s evil.com https://a.com', 'curl https://a.com $X', 'curl https://$H/x', 'curl https://a.com$X', 'curl https://a.com@evil.com', 'H=$(cat h); curl $H/x', 'curl --next https://a.com', 'curl https://a.com; curl $X', 'curl -x evil.com https://a.com', 'curl -K f https://a.com', 'wget https://a.com', 'gh x', 'node get.js'])
+    for (const command of ['for u in $(cat l); do curl $u; done', 'for u in https://a.com; do read u; curl $u; done', 'for u in https://a.com; do u=$(cat x); curl $u; done', 'for u in https://a.com; do curl $u $v; done', 'B=https://a.com; read B; curl $B', 'B=https://a.com; . ./env; curl $B', 'curl -s evil.com https://a.com', 'curl https://a.com $X', 'curl https://$H/x', 'curl https://a.com$X', 'u=https://a.com$X; curl $u', 'u=https://a.com:$X; curl $u', 'u=https://$X/a.com/; curl $u', 'u=https://a.com@$X/; curl $u', 'u=$X; curl $u', 'u=https://a.com/$X; u=$(cat h); curl $u', 'u="https://a.com/$X $Y"; curl $u', 'curl https://a.com@evil.com', 'H=$(cat h); curl $H/x', 'curl --next https://a.com', 'curl https://a.com; curl $X', 'curl -x evil.com https://a.com', 'curl -K f https://a.com', 'wget https://a.com', 'gh x', 'node get.js'])
       expect([command, from('Bash', { command })]).toEqual([command, expect.arrayContaining(['?'])])
   })
   it('names a connected service, but never a search of the web', () => {

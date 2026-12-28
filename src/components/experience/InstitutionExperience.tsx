@@ -37,7 +37,7 @@ import { exportLedgerNdjson } from '../../lib/ledger'
 import { ProofModal } from './ProofModal'
 
 /**
- * INSTITUTION & ARCHITECT lens: an enterprise admin console.
+ * SECURITY & IT lens: an enterprise admin console.
  *
  * Everything an endpoint, identity or security team needs to put agents on
  * corporate-managed devices: a governed MCP registry (approve / block /

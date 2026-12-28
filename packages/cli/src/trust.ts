@@ -5,14 +5,14 @@
 // a program can fetch from anywhere. Commands that can destroy work still wait, and nothing here covers AirLock's own controls.
 import type { StepUpCounterSignature } from '@airlock/tarmac'
 import { randomBytes } from 'node:crypto'
-import { typed, ASK_MINUTES, show, terminal } from './approve'
+import { openAsk, show, terminal, typed } from './approve'
 import { buildReceipt } from '../../../src/wire/index'
 import { SERVICES, toolPrefixes } from '../../../src/lib/services'
 import { addressesIn, chromeAddresses, fetches, isLocal, isPageScript, opensFirst, pageScriptUrls, SHELLS } from './inspect'
 import { err, GateError, oneLine, out } from './io'
 import { confirmed, hasPasskeys, signedBy } from './passkey'
 import { mayTrust, runSites, trustedSites } from './sites'
-import { dropAsk, dropNameless, readAsk, readPages, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
+import { answeredAsk, dropNameless, readPages, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
 
 export const UNKNOWN = '?'
 const HOURS = 12
@@ -228,8 +228,7 @@ export async function runTrust(args: readonly string[]): Promise<number> {
     const [id = ''] = args
     if (args.length !== 1 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: airlock trust <code>, with the code from a refusal')
     if (!terminal()) throw new Error('a person has to run this in a terminal')
-    const ask = readAsk(id)
-    if (!ask || Date.now() - ask.at > ASK_MINUTES * 60_000) throw new Error(`there is no refused call ${id} from the last ${ASK_MINUTES} minutes`)
+    const ask = openAsk(id)
     const sources = await untrusted(ask.session)
     if (sources.includes(UNKNOWN)) throw new Error('this session also read something whose source AirLock cannot name, such as a web search, or something that looked like instructions to your agent, so it cannot be trusted as a whole. You can still approve the one call')
     if (!sources.length) throw new Error('you already trust everything this session has read')
@@ -247,7 +246,7 @@ export async function runTrust(args: readonly string[]): Promise<number> {
     const receipt = buildReceipt({ action: 'airlock.session.trust', taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: `A person trusted what this session read from ${sources.map(shown).join(', ')}, for up to ${HOURS} hours.`, reason_code: 'airlock.session.trust', blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust#${ask.session.slice(0, 12)}-${randomBytes(4).toString('hex')}`)
     writePending(receipt)
     writeTrust(ask.session, trust.id, { ...trust, ...(proof && { proof }) })
-    dropAsk(id)
+    answeredAsk(ask)
     out('Trusted. Tell your agent to try again. To end it: airlock approve revoke\n')
     const own = sources.filter(mayTrust)
     if (own.length) out(`\nIf you run one of these sites, or trust its owner, you can trust it in one project, with a passkey: airlock trust site <site>\n${own.map((s) => `  ${shown(s)}`).join('\n')}\n`)

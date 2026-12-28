@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirLock commit record, version 1</title>
+<style>
+body{margin:0;background:#050505;color:#f7f7f2;font:16px/1.55 system-ui,sans-serif}
+main{max-width:46rem;margin:0 auto;padding:3rem 1.25rem 4rem}
+h1{font-size:2rem;line-height:1.15;letter-spacing:-.02em}h2{margin-top:2.25rem;font-size:1.25rem}
+a{color:#2bffb1}code{font:.9em ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+td code{white-space:nowrap}.t{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.55rem .9rem .55rem 0;border-top:1px solid #3a3a3a}
+</style>
+</head>
+<body>
+<main>
+<h1>AirLock commit record, version 1</h1>
+<p>This address names a kind of <a href="https://github.com/in-toto/attestation">in-toto</a> statement: <code>https://victorydriveventures.com/airlock/attestation/commit/v1</code></p>
+<p>It says what AirLock recorded about the work behind one Git commit. Its subject is that commit, as <code>gitCommit</code>. <code>airlock commit sign --in-toto</code> makes it.</p>
+<h2>Fields</h2>
+<div class="t"><table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td><code>v</code></td><td>Always 1</td></tr>
+<tr><td><code>since</code>, <code>until</code></td><td>The time the record covers, by the signer's clock</td></tr>
+<tr><td><code>checked</code></td><td>Tool calls that AirLock checked. <code>refused</code> and <code>needs_approval</code> are counted in it</td></tr>
+<tr><td><code>unchecked</code></td><td>Tool calls that ran although AirLock had not checked them</td></tr>
+<tr><td><code>refusal_ignored</code></td><td>Tool calls that ran although AirLock had refused them</td></tr>
+<tr><td><code>apps</code></td><td>The agents that made the calls</td></tr>
+<tr><td><code>policies</code></td><td>SHA-256 of each policy that decided, or <code>unknown</code></td></tr>
+<tr><td><code>ledger</code></td><td>The number of receipts on the signer's computer, and the newest hash</td></tr>
+<tr><td><code>files</code></td><td>Each changed file: <code>path</code>, Git's ids <code>old</code> and <code>new</code>, and <code>coverage</code></td></tr>
+</table></div>
+<h2>Coverage</h2>
+<div class="t"><table>
+<tr><th>Value</th><th>Meaning</th></tr>
+<tr><td><code>covered</code></td><td>Recorded agent edits lead, without a gap, from the old text to the new</td></tr>
+<tr><td><code>command</code></td><td>The file changed while a recorded shell command was running</td></tr>
+<tr><td><code>partly</code></td><td>Some edits were recorded, but something else changed the file too</td></tr>
+<tr><td><code>unknown</code></td><td>Nothing recorded explains the change</td></tr>
+</table></div>
+<h2>What it does not prove</h2>
+<p>It is the signer's statement. It does not prove that their computer was honest, that AirLock saw everything, or that the code is safe. AirLock cannot tell a person's own edit from an agent that got around it: both are <code>unknown</code>.</p>
+<p>Readers must ignore fields they do not know. A change that would mislead an older reader gets a new address.</p>
+<p><a href="https://github.com/victory-drive-ventures/airlock-protocol/tree/main/verification">Check an example yourself</a></p>
+</main>
+</body>
+</html>

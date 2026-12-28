@@ -1,6 +1,6 @@
 # Roadmap
 
-**Part 1 is in versions 0.1.15 and 0.1.16, and the benchmark in part 4 is published. Parts 2 and 3 are not built yet.** This page says
+**Part 1 is in versions 0.1.15 and 0.1.16, part 2 in 0.1.18, and the benchmark in part 4 is published. Part 3 is not built yet.** This page says
 what we plan to try, and what each idea can't do. What AirLock does today is in the
 [README](README.md) and in [the package's own page](packages/mcp/README.md).
 
@@ -32,12 +32,13 @@ then, use the labels to choose what to review, not to block every merge.
 
 ## 2. Use a shared format
 
-We plan to replace AirLock's own summary format with an [in-toto](https://github.com/in-toto/attestation) statement. We will start from
-the proposed [Agentic Process Evidence](https://github.com/in-toto/attestation/issues/600), which describes a whole commit. The proposals
-for [agent actions](https://github.com/in-toto/attestation/pull/588) and
-[agent decisions](https://github.com/in-toto/attestation/pull/591) are closer to single receipts. None of the three is a standard yet.
+**In 0.1.18:** `commit sign --in-toto` writes the summary as an [in-toto](https://github.com/in-toto/attestation) statement, and `commit verify` reads it.
+The older format stays, because it works with an SSH key that needs a touch. We describe the statement [on its own page](https://victorydriveventures.com/airlock/attestation/commit/v1/).
+It is our own kind of statement, not a standard one. The proposed [Agentic Process Evidence](https://github.com/in-toto/attestation/issues/600) also describes
+a whole commit. The proposals for [agent actions](https://github.com/in-toto/attestation/pull/588) and
+[agent decisions](https://github.com/in-toto/attestation/pull/591) are closer to single receipts. When we looked in December 2026, none of the three was a standard yet.
 
-**Done when** a verifier that someone else wrote accepts an AirLock record.
+**Done:** [cosign](https://github.com/sigstore/cosign) accepts an AirLock record, and refuses a changed one. You can [try it](verification/README.md).
 
 ## 3. Distrust that travels with the code
 

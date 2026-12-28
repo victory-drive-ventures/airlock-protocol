@@ -31,7 +31,7 @@ or later. Claude Code, Codex, Copilot CLI and Antigravity CLI are covered. Devin
 | Copilot CLI | Tested | Tested | Stand-in model only | **Not supported yet:** Copilot CLI crashes when it starts ([copilot-cli#5782](https://github.com/github/copilot-cli/issues/5782)) |
 | Antigravity CLI, Devin, Grok Build | Tested | Tested | Not tested | Not tested |
 
-"Tested" means a live session with a real model. The Mac tests ran on GitHub's Macs, last with AirLock 0.1.13.
+"Tested" means a live session with a real model. The Mac tests ran on GitHub's Macs, last with a test build of 0.1.17.
 
 ### One agent, or one project
 
@@ -123,6 +123,33 @@ npx @victorydriveventures/airlock-mcp commit sign --base main                   
 git push origin HEAD refs/notes/airlock/<commit>  # `commit sign` prints this line
 ```
 
+### As an in-toto statement
+
+Since 0.1.18, `--in-toto` writes the same summary in a format that other tools know: an [in-toto](https://github.com/in-toto/attestation) statement in a
+Sigstore bundle. It needs an ECDSA P-256 or Ed25519 key in a PEM file, not your SSH key:
+
+```sh
+ssh-keygen -t ecdsa -b 256 -m PKCS8 -N "" -f airlock-key          # once. Keep airlock-key private
+ssh-keygen -e -m PKCS8 -f airlock-key.pub > airlock-key.pem       # the public half, for your repository
+npx @victorydriveventures/airlock-mcp commit sign --base main --in-toto --key airlock-key
+npx @victorydriveventures/airlock-mcp commit verify --base main --public-key airlock-key.pem
+```
+
+[cosign](https://github.com/sigstore/cosign) can check it without AirLock:
+
+```sh
+git notes --ref=refs/notes/airlock/<commit> show <commit> > record.json
+cosign verify-blob-attestation --bundle record.json --key airlock-key.pem --insecure-ignore-tlog \
+  --type https://victorydriveventures.com/airlock/attestation/commit/v1 --digest <commit> --digestAlg gitCommit
+```
+
+cosign checks who signed, and for which commit. Only `commit verify` also compares the list of files with the commit and fails when a tool ran
+unchecked. **This key has no passphrase and no hardware behind it, so any program that can read the file can sign**, also an agent. With an SSH
+key that needs a touch, that is not possible: then sign without `--in-toto`. `verify` accepts only the kind of signature you ask for. A commit
+has one summary, and signing again replaces it.
+
+### What the summary has
+
 The summary is a Git note. It has the commit, the time span, how many tool calls were checked, refused, sent for approval or ran
 unchecked, the names of the agents, the hashes of the policies, the ledger's length and hash, and a label for each changed file. It
 counts the calls made in this repository, and those that do not say where they were made (all calls from before 0.1.15). Anyone who
@@ -200,7 +227,7 @@ jobs:
         run: |
           git fetch origin "$HEAD"
           git fetch origin "+refs/notes/airlock/$HEAD:refs/notes/airlock/$HEAD" || true
-          npx -y @victorydriveventures/airlock-mcp@0.1.17 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
+          npx -y @victorydriveventures/airlock-mcp@0.1.18 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
 ```
 
 The signers list comes from the base branch, so a pull request cannot add a key for itself. GitHub takes the workflow file from the pull
@@ -325,7 +352,7 @@ The refusal ends with a code. In your own terminal:
 npx @victorydriveventures/airlock-mcp approve 4f2a1c9e                # this exact call, once
 npx @victorydriveventures/airlock-mcp approve 4f2a1c9e --edits 15     # or file edits in this project, for 15 minutes
 npx @victorydriveventures/airlock-mcp trust 4f2a1c9e                  # or trust the sites this session has read, until it ends
-npx @victorydriveventures/airlock-mcp session reset 4f2a1c9e          # or forget everything this session has read (since 0.1.17; before: --session <id>)
+npx @victorydriveventures/airlock-mcp session reset 4f2a1c9e          # or, also with a code you used, forget everything this session has read (since 0.1.17; before: --session <id>)
 ```
 
 It shows you the whole call first. The agent cannot run this itself, the session stays marked, and the receipt says that you approved it. Payments

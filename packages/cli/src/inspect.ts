@@ -249,7 +249,11 @@ export function script(file: string): string | undefined {
 
 /** The word with the variables set earlier in the same command line. A word that is only a variable can become several. */
 function known(word: string, vars: ReadonlyMap<string, string>): string[] {
-  const value = (name: string): string | undefined => (vars.get(name)?.includes('$') ? undefined : vars.get(name))
+  const value = (name: string): string | undefined => {
+    const v = vars.get(name)
+    // With the whole name of the site and a slash in it, only the path is still open: `u=https://example.com/$file`.
+    return v?.includes('$') && !/^https?:\/\/(?:[\w-]+\.)*[\w-]+(?::\d+)?\/\S*$/i.test(v) ? undefined : v
+  }
   const whole = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(word)
   if (whole) return value(whole[1]!)?.split(/\s+/).filter(Boolean) ?? [word]
   return [word.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, name: string) => value(name) ?? all)]
@@ -412,6 +416,39 @@ function onlyReads(name: string, written: string): boolean {
   return /^py/.test(name) && !/__|getattr|\bvars\b|globals|locals|replace\(.*\.json|shutil|pathlib|\bos\b|\bPath\b|dump\(|\blook\b(?!\()/.test(py) && [...py.matchAll(/\bopen\b(\(([^()]*)\))?/g)].every((m) => m[1] !== undefined && !/,(?!\s*encoding\s*=)/.test(m[2]!)) && [...py.matchAll(/\bimport\s+([\w, ]+)/g)].every((m) => m[1]!.split(',').every((x) => /^(?:json|sys|re|glob|hashlib|datetime|time)$/.test(x.trim()) || (/^\s*Counter(?: as \w+)?\s*$/.test(x) && /\bfrom collections import Counter\b/.test(py))))
 }
 
+/**
+ * Whether this script of sed only replaces text, such as `s#old#new#g; s/a/b/`. What it names is then text and not a file. Its other
+ * commands and flags can write a file or run a program. A value that the shell fills in, or a bracket, can hide one.
+ */
+function onlyReplaces(script: string): boolean {
+  if (/[[\n\r`]|\$[\w({'"]/.test(script)) return false
+  let left = script.trim()
+  while (left) {
+    const by = /^s([^\w\s\\;])/.exec(left)?.[1]
+    if (by === undefined) return false
+    let parts = 0, i = 2
+    for (; i < left.length && parts < 2; i++) {
+      if (left[i] === '\\') i++
+      else if (left[i] === by) parts++
+    }
+    const end = /^[gIip\d]*\s*(?:;\s*|$)/.exec(left.slice(i))
+    if (parts < 2 || !end) return false
+    left = left.slice(i + end[0].length)
+  }
+  return true
+}
+/** Whether a script of sed writes to an agent's settings, `s/a/b/w .claude/settings.json`, or runs a program that names them. */
+function sedWrites(script: string): boolean {
+  const text = slashes(script).replace(/w(?=\.)/g, 'w '), at = SETTINGS.exec(text)?.index
+  return at !== undefined && !onlyReplaces(script) && (/(?:^|[^a-z.-]|[gip\d])w\s*[^\s;]*$/.test(text.slice(0, at + 1)) || /(?:^|[;{}\n\d$])\s*e\s+\S/.test(text.slice(0, at)))
+}
+/** The files that sed is given, and every script that may do more than replace text. */
+function sedWords(rest: readonly string[]): string[] {
+  const given = rest.some((w) => /^(?:-[a-zA-Z]*[ef]|--(?:expression|file))/.test(w))
+  const first = given ? -1 : rest.findIndex((w) => w !== '' && !w.startsWith('-'))
+  return rest.filter((w, i) => !w.startsWith('-') && !((i === first || /^(?:-[a-zA-Z]*e|--expression)$/.test(rest[i - 1] ?? '')) && onlyReplaces(w)))
+}
+
 /** Whether the command would change an agent's settings, or take AirLock out of the agent. */
 function changesSettings(line: readonly string[], folder: string | undefined): boolean {
   const [name = '', ...rest] = program(line)
@@ -433,9 +470,10 @@ function changesSettings(line: readonly string[], folder: string | undefined): b
   // In an agent's own folder, the name of the file is enough, where the program opens it.
   const at = folder !== undefined && /(?:^|\/)\.(?:claude|codex|copilot|devin|grok|gemini)$/.test(slashes(folder))
   if (RUNNER.test(name)) return rest.some((w) => /\s|\(/.test(w) && (SETTINGS.test(slashes(w)) || (at && /["'`](?:\.\/)?(?:(?:settings(?:\.local)?|config|hooks)\.(?:json|toml)["'`]|(?:hooks|plugins)\/)/i.test(w))) && !onlyReads(name, w))
-  const files = rest.filter((w) => !w.startsWith('-'))
+  const files = name === 'sed' ? sedWords(rest) : rest.filter((w) => !w.startsWith('-'))
   if (name === 'cp' || name === 'copy' || name === 'copy-item') return named(files.at(-1) ?? '')
   if (name === 'git') return files.some((w) => /^(?:checkout|restore|rm|mv)$/.test(w)) && files.some(named)
+  if (name === 'sed' && rest.some(sedWrites)) return true
   if (name === 'sed' && !rest.some((w) => /^(?:-[a-zA-Z]*i|--in-place)/.test(w))) return false
   return !reads(line) && !/^(?:awk|cd|pushd|set-location|diff|cmp|code|open)$/.test(name) && files.some(named)
 }

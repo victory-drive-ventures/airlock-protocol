@@ -262,6 +262,8 @@ export interface Ask {
   why?: ('outside' | 'destructive' | 'agent_settings' | 'unlisted')[]
   /** The project folder, when this is an edit of an ordinary file in it. */
   root?: string
+  /** A person has answered it. Only its session is kept, so that the same code can still unlock that. */
+  used?: true
 }
 const asksDir = (): string => join(stateDir(), 'asks')
 const grantsDir = (session = ''): string => join(stateDir(), 'grants', session)
@@ -277,7 +279,8 @@ export function readAsk(id: string): Ask | undefined {
   const file = join(asksDir(), `${id}.json`)
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Ask) : undefined
 }
-export const dropAsk = (id: string): void => rmSync(join(asksDir(), `${id}.json`), { force: true })
+/** After the answer nobody needs the arguments. Without them an older AirLock cannot approve the call again either. */
+export const answeredAsk = (ask: Ask): void => writeAsk({ id: ask.id, session: ask.session, mac: ask.mac, tool: ask.tool, text: '', at: ask.at, used: true })
 /** Refused calls hold arguments, so they do not stay. */
 export function dropOldAsks(minutes: number): void {
   if (existsSync(asksDir())) for (const f of readdirSync(asksDir())) if (Date.now() - statSync(join(asksDir(), f)).mtimeMs > minutes * 60_000) rmSync(join(asksDir(), f), { force: true })

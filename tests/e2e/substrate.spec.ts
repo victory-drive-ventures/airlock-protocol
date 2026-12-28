@@ -46,6 +46,7 @@ test('policy loads through Tarmac, receipts persist to an intact OPFS hash chain
   await expect(page.getByText(/POLICY\.WASM · [\d.]+µs/).first()).toBeVisible({ timeout: 20_000 })
   await expect(page.getByText(/ES256 · /).first()).toBeVisible()
   await expect(page.getByText('LEDGER EMPTY')).toBeVisible()
+  await page.getByRole('button', { name: 'See it in everyday apps' }).click()
   // Each consumer action evaluates via Tarmac, signs, and seals one receipt.
   for (const name of ['Pay with agent', 'Let my agent pay', 'Auto-checkout', 'Resolve ticket']) {
     await page.getByRole('button', { name }).first().click()
@@ -62,7 +63,8 @@ test('policy loads through Tarmac, receipts persist to an intact OPFS hash chain
   await expect(page.getByText(/POLICY\.WASM · [\d.]+µs/).first()).toBeVisible({ timeout: 20_000 })
   // Append-only: the reloaded session reads the same file back...
   await expect.poll(() => ledgerSeq(page), { timeout: 20_000 }).toBe(seqBefore)
-  // ...and continues the same chain.
+  // ...and continues the same chain, once the demo is on screen again.
+  await page.getByRole('button', { name: 'See it in everyday apps' }).click()
   await page.getByRole('button', { name: 'Pay with agent' }).first().click()
   await expect.poll(() => ledgerSeq(page), { timeout: 20_000 }).toBe(seqBefore + 1)
   const second = await verifyOpfsChain(page)

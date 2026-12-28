@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The command contract. @victorydriveventures/airlock-mcp and the hooks inside the plugins dispatch here.
-import { ASK_MINUTES, runApprove, runWeb } from './approve'
+import { askOf, runApprove, runWeb } from './approve'
 import { runAudit } from './audit'
 import { runCommit } from './commit'
 import { runGate, sessionKey } from './gate'
@@ -12,7 +12,7 @@ import { runPin } from './pin'
 import { runPolicy } from './policycheck'
 import { runReceipt } from './seal'
 import { runService } from './service'
-import { clearTaint, readAsk, readTaint, rootOf } from './state'
+import { clearTaint, readTaint, rootOf } from './state'
 import { runTrust } from './trust'
 
 export const USAGE = `Usage:
@@ -26,8 +26,8 @@ export const USAGE = `Usage:
   airlock receipt replay <number | hash>
   airlock audit (connect <https address> --key <public key file> --token-file <file> [--device-key <SSH key file>] | status | send | off)
   airlock policy check [--json]
-  airlock commit sign --base <branch> [--commit <rev>] [--key <file>]
-  airlock commit verify --base <rev> --allowed-signers <file> [--commit <rev>] [--policy <sha256>] [--require-covered]
+  airlock commit sign --base <branch> [--commit <rev>] [--key <file>] [--in-toto]
+  airlock commit verify --base <rev> (--allowed-signers <file> | --public-key <PEM file>) [--commit <rev>] [--policy <sha256>] [--require-covered]
   airlock service (found | add --found)   (the MCP servers your agents already have)
   airlock service (list | add <name> | remove <name>) [--as <server>]
   airlock service rule <tool> (lookup | outside | change | none)
@@ -64,8 +64,8 @@ export async function dispatch(args: readonly string[]): Promise<number | null> 
     const code = rest[0] === 'reset' && rest.length === 2 && /^[0-9a-f]{8}$/.test(rest[1]!) ? rest[1]! : undefined
     if (id === undefined && code === undefined && !(rest[0] === 'reset' && rest[1] === '--stateless' && rest.length === 2)) return null
     try {
-      const ask = code === undefined ? undefined : readAsk(code)
-      if (code !== undefined && (!ask || Date.now() - ask.at > ASK_MINUTES * 60_000)) throw new Error(`there is no refused call ${code} from the last ${ASK_MINUTES} minutes`)
+      // Also after it was approved: the person may first allow one call and then unlock the session.
+      const ask = code === undefined ? undefined : askOf(code)
       const key = ask ? ask.session : rootOf(await sessionKey(id))
       const marked = readTaint(key).length > 0
       if (hasPasskeys()) await confirmed({ v: 1, kind: 'session.reset', session: key }, 'Unlock this session?', `Session: ${id ?? (code ? `the one of the refused call ${code}` : 'calls without a session')}\nAirLock forgets that it has read outside content.`)

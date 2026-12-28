@@ -14,7 +14,7 @@ import { err, GateError, oneLine, option, out, rejectUnknown } from './io'
 import { confirmed, hasPasskeys, signedBy } from './passkey'
 import { visible } from './pin'
 import { riskOf } from './unlisted'
-import { actionKey, clearApprovals, dropAsk, readAsk, readEdits, readHosts, takeGrant, writeAsk, writeEdits, writeGrant, writeHosts, type Ask } from './state'
+import { actionKey, answeredAsk, clearApprovals, readAsk, readEdits, readHosts, takeGrant, writeAsk, writeEdits, writeGrant, writeHosts, type Ask } from './state'
 
 const MINUTE = 60_000
 export const ASK_MINUTES = 60
@@ -60,6 +60,19 @@ export async function approvedBy(call: { session: string; tool: string; args: un
   if (!edits || file === undefined || Date.now() >= edits.until || !editable(edits.root, file)) return
   const passkey = need ? await signedBy(signedEdits(call.session, edits.root, edits.id, edits.until), edits.proof) : undefined
   return !need || passkey ? { id: edits.id, scope: 'edits', ...(passkey && { passkey }) } : undefined
+}
+
+/** The refused call that a person names by its code. */
+export function askOf(id: string): Ask {
+  const ask = readAsk(id)
+  if (!ask || Date.now() - ask.at > ASK_MINUTES * MINUTE) throw new Error(`there is no refused call ${id} from the last ${ASK_MINUTES} minutes. Tell your agent to try again, and use the code from the new refusal`)
+  return ask
+}
+/** The same, when a person is to answer it: each code is good for one answer. */
+export function openAsk(id: string): Ask {
+  const ask = askOf(id)
+  if (ask.used) throw new Error(`the code ${id} has been used already. Tell your agent to try again, and use the code from the new refusal. To unlock the whole session, this code still works: npx @victorydriveventures/airlock-mcp session reset ${id}`)
+  return ask
 }
 
 /** Remembers a refused call, so that a person can look at it. Returns what to tell the agent; undefined when there is nothing to offer. */
@@ -108,8 +121,7 @@ export async function runApprove(args: readonly string[]): Promise<number> {
     const minutes = given === undefined ? undefined : Number(given)
     if (!/^[0-9a-f]{8}$/.test(id) || (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > MOST_MINUTES))) throw new GateError('usage', `${USAGE}, with 1 to ${MOST_MINUTES} minutes`)
     if (!terminal()) throw new Error('a person has to run this in a terminal')
-    const ask = readAsk(id)
-    if (!ask || Date.now() - ask.at > ASK_MINUTES * MINUTE) throw new Error(`there is no refused call ${id} from the last ${ASK_MINUTES} minutes`)
+    const ask = openAsk(id)
     if (minutes !== undefined && !ask.root) throw new Error('this call is not an edit of an ordinary file inside its project, so only the call itself can be approved')
     const { why = ['outside'] } = ask
     const risky = why.includes('unlisted') && riskOf(ask.tool) === 'high'
@@ -139,7 +151,7 @@ export async function runApprove(args: readonly string[]): Promise<number> {
     }
     if (minutes === undefined) writeGrant(ask.session, ask.mac, { id, until, ...(proof && { proof }) })
     else writeEdits(ask.session, { id, root: ask.root!, until, ...(proof && { proof }) })
-    dropAsk(id)
+    answeredAsk(ask)
     out('Approved. Tell your agent to try again.\n')
     if (why.includes('unlisted') && ask.tool.startsWith('mcp__')) out(`If you use this tool often, say once what it does: npx @victorydriveventures/airlock-mcp service rule ${ask.tool} (lookup | outside | change)\n`)
     return 0

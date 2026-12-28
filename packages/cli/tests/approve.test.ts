@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFil
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { runApprove, runWeb, show } from '../src/approve'
+import { openAsk, runApprove, runWeb, show } from '../src/approve'
+import { runTrust } from '../src/trust'
 import { buildPackage, run, tempDir } from './helpers'
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -54,6 +55,36 @@ async function person(dir: string, command: () => Promise<number>, ...answers: s
   }
 }
 afterEach(() => vi.restoreAllMocks())
+
+describe('a code that was used', () => {
+  it.each([['approve', runApprove], ['trust', runTrust]] as const)('after %s it still unlocks the session, and answers nothing else', async (_, command) => {
+    const w = world()
+    const page = { url: 'https://docs.example.com/a' }
+    expect((await w.gate('WebFetch', page)).code).toBe(0)
+    const secret = 'echo kept-nowhere > y'
+    const id = codeIn((await w.gate('Bash', { command: secret })).stderr)
+    expect((await person(w.dir, () => command([id]), id)).code).toBe(0)
+    expect((await w.gate('Bash', { command: secret })).code).toBe(0)
+    // The arguments are gone, and only the session is left.
+    expect(readFileSync(join(w.dir, 'asks', `${id}.json`), 'utf8')).not.toContain('kept-nowhere')
+    for (const again of [runApprove, runTrust]) expect((await person(w.dir, () => again([id]), id)).code).toBe(1)
+    await person(w.dir, async () => {
+      expect(() => openAsk(id)).toThrow(/has been used already.*session reset/)
+      expect(() => openAsk('00000000')).toThrow(/no refused call.*try again/)
+      return 0
+    })
+    const done = await w.cli('session', 'reset', id)
+    expect([done.code, done.stdout]).toEqual([0, expect.stringContaining('Unlocked')])
+    expect((await w.gate('Bash', { command: 'echo other > z' })).code).toBe(0)
+    // Refused again, the same call can be answered again.
+    expect((await w.gate('WebFetch', page)).code).toBe(0)
+    if (command === runApprove) {
+      expect(codeIn((await w.gate('Bash', { command: secret })).stderr)).toBe(id)
+      expect((await person(w.dir, () => runApprove([id]), id)).code).toBe(0)
+      expect((await w.gate('Bash', { command: secret })).code).toBe(0)
+    }
+  })
+})
 
 describe('content of a call', () => {
   it('a download in a shell command marks the session, and the receipt says why', async () => {

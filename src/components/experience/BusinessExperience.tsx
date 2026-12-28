@@ -25,7 +25,7 @@ const STATUS: Record<DecisionStatus, { label: string; cls: string; icon: typeof 
 }
 
 /**
- * SOLO LLC & SMB lens: a business-banking console. Agent actions surface the
+ * SMALL BUSINESS lens: a business-banking console. Agent actions surface the
  * way pending payments do in a commercial banking portal -- an approvals
  * queue with dual-control, limits, and an audit trail -- because that is the
  * mental model an owner-operator already trusts with money.

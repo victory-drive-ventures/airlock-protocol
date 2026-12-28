@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Real Git repositories, real SSH keys and the built CLI. Most of these try to get a bad commit past the check.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -13,6 +14,11 @@ beforeAll(() => {
   CLI = buildPackage('cli')
   keys = tempDir()
   for (const k of ['ana', 'eve']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', k, '-f', key(k)])
+  for (const [k, type] of [['pem', 'ecdsa'], ['pem-eve', 'ecdsa'], ['pem-ed', 'ed25519']] as const) {
+    const pair = type === 'ecdsa' ? generateKeyPairSync('ec', { namedCurve: 'P-256' }) : generateKeyPairSync('ed25519')
+    writeFileSync(key(k), pair.privateKey.export({ type: 'pkcs8', format: 'pem' }))
+    writeFileSync(key(`${k}.pub`), pair.publicKey.export({ type: 'spki', format: 'pem' }))
+  }
   writeFileSync(key('signers'), `ana@example.com namespaces="airlock-commit" ${readFileSync(key('ana.pub'), 'utf8')}`)
 }, 60_000)
 
@@ -48,6 +54,84 @@ function repo() {
   }
 }
 const fails = (why: string) => ({ code: 1, stdout: '', stderr: expect.stringContaining(why) })
+
+type Bundle = { mediaType: string; dsseEnvelope: { payload: string; payloadType: string; signatures: { sig: string }[] } }
+const COMMIT_TYPE = 'https://victorydriveventures.com/airlock/attestation/commit/v1'
+const attest = (r: ReturnType<typeof repo>, k = 'pem') => r.cli(['commit', 'sign', '--base', 'main', '--in-toto', '--key', key(k)])
+const check = (r: ReturnType<typeof repo>, k = 'pem.pub', ...more: string[]) => r.cli(['commit', 'verify', '--base', 'main', '--public-key', key(k), ...more])
+const cosign = spawnSync('cosign', ['version'], { stdio: 'ignore', windowsHide: true }).status === 0
+
+describe('airlock commit as an in-toto statement', () => {
+  it.each(['pem', 'pem-ed'])('says the same as the summary, and holds for a reader that knows only the standards (%s)', async (k) => {
+    const r = repo()
+    const sha = r.commit('one')
+    await r.gate('t1')
+    await r.observe('t1')
+    expect(await attest(r, k)).toMatchObject({ code: 0, stdout: expect.stringContaining('as an in-toto statement') })
+    expect(await check(r, `${k}.pub`)).toMatchObject({ code: 0, stderr: '', stdout: expect.stringMatching(/signed by key [0-9a-f]{12}\. AirLock tool calls checked: 1[^]*a\.txt/) })
+    expect(await check(r, `${k}.pub`, '--require-covered')).toMatchObject({ code: 1, stderr: expect.stringContaining('cannot fully explain: 1') })
+    const { mediaType, dsseEnvelope: e } = JSON.parse(r.note(sha)) as Bundle
+    const body = Buffer.from(e.payload, 'base64')
+    expect([mediaType, e.payloadType]).toEqual(['application/vnd.dev.sigstore.bundle.v0.3+json', 'application/vnd.in-toto+json'])
+    // Checked from the text of the DSSE standard, without AirLock's code.
+    expect(verify(k === 'pem' ? 'sha256' : null, Buffer.concat([Buffer.from(`DSSEv1 28 application/vnd.in-toto+json ${body.length} `), body]), createPublicKey(readFileSync(key(`${k}.pub`))), Buffer.from(e.signatures[0]!.sig, 'base64'))).toBe(true)
+    expect(JSON.parse(body.toString())).toMatchObject({ _type: 'https://in-toto.io/Statement/v1', subject: [{ digest: { gitCommit: sha } }], predicateType: COMMIT_TYPE, predicate: { v: 1, checked: 1, files: [{ path: 'a.txt', coverage: 'unknown' }] } })
+  }, 60_000)
+
+  it.skipIf(!cosign).each(['pem', 'pem-ed'])('is accepted by cosign, and only for its own commit, key and content (%s)', async (k) => {
+    const r = repo()
+    const sha = r.commit('one')
+    await attest(r, k)
+    const file = join(r.dir, 'bundle.json')
+    const judge = (digest: string, pub = `${k}.pub`) => spawnSync('cosign', ['verify-blob-attestation', '--bundle', file, '--key', key(pub), '--insecure-ignore-tlog', '--type', COMMIT_TYPE, '--digest', digest, '--digestAlg', 'gitCommit'], { encoding: 'utf8', windowsHide: true })
+    writeFileSync(file, r.note(sha))
+    const good = judge(sha)
+    expect([good.status, good.stderr]).toEqual([0, expect.stringContaining('Verified OK')])
+    expect([judge('0'.repeat(40)).status, judge(sha, 'pem-eve.pub').status]).not.toContain(0)
+    const b = JSON.parse(r.note(sha)) as Bundle
+    b.dsseEnvelope.payload = Buffer.from(Buffer.from(b.dsseEnvelope.payload, 'base64').toString().replace('"checked":0', '"checked":9')).toString('base64')
+    writeFileSync(file, JSON.stringify(b))
+    expect(judge(sha).status).not.toBe(0)
+  }, 60_000)
+
+  it('refuses another key, another commit, changed content and the other kind of signature', async () => {
+    const r = repo()
+    const sha = r.commit('one')
+    await attest(r)
+    const good = r.note(sha)
+    expect(await check(r, 'pem-eve.pub')).toEqual(fails('not signed with a key from the public key file'))
+    expect(await r.verify()).toEqual(fails('Check it with --public-key'))
+    for (const [from, to] of [['"checked":0', '"checked":9'], ['"unchecked":0', '"unchecked":1'], [sha, '0'.repeat(40)]] as const) {
+      const b = JSON.parse(good) as Bundle
+      const text = Buffer.from(b.dsseEnvelope.payload, 'base64').toString()
+      expect(text).toContain(from)
+      r.put(sha, JSON.stringify({ ...b, dsseEnvelope: { ...b.dsseEnvelope, payload: Buffer.from(text.replace(from, to)).toString('base64') } }))
+      expect(await check(r)).toEqual(fails('or it was changed'))
+    }
+    for (const bad of ['{}', '[]', 'null', '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}', JSON.stringify({ ...JSON.parse(good), dsseEnvelope: { ...JSON.parse(good).dsseEnvelope, signatures: [] } })]) {
+      r.put(sha, bad)
+      expect((await check(r)).code, bad).toBe(1)
+    }
+    await r.sign()
+    expect(await check(r)).toEqual(fails('signed with an SSH key'))
+    expect((await r.verify()).code).toBe(0)
+    // A good statement of one commit says nothing about another.
+    const next = r.commit('two')
+    r.put(next, good)
+    expect(await check(r)).toEqual(fails('for another commit'))
+  }, 60_000)
+
+  it('needs a usable key, and one kind of trust', async () => {
+    const r = repo()
+    r.commit('one')
+    expect((await r.cli(['commit', 'sign', '--base', 'main', '--in-toto'])).code).toBe(1)
+    expect(await attest(r, 'ana')).toEqual(fails('cannot be read'))
+    expect((await r.cli(['commit', 'verify', '--base', 'main'])).code).toBe(1)
+    expect((await r.cli(['commit', 'verify', '--base', 'main', '--public-key', key('pem.pub'), '--allowed-signers', key('signers')])).code).toBe(1)
+    await attest(r)
+    expect(await check(r, 'ana.pub')).toEqual(fails('has no PEM public key'))
+  }, 60_000)
+})
 
 describe('airlock commit', () => {
   it('signs a commit and verifies it in another clone, without private details', async () => {

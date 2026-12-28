@@ -30,8 +30,8 @@ export const TAINT_TAGS = [
 
 export const ATTESTATION_SCHEMES = ['SD-JWT+DPoP', 'Noir/UltraHonk', 'SLSA-Provenance'] as const
 
-/** The three audience lenses the top switcher offers -- see src/Airlock.tsx. */
-export type Lens = 'consumer' | 'smb' | 'institutional'
+/** The three audiences the switcher offers, and `consumer`: the everyday apps behind a link below it. See src/Airlock.tsx. */
+export type Lens = 'institutional' | 'developer' | 'smb' | 'consumer'
 
 export interface ScenarioSpec {
   id: string
@@ -119,6 +119,31 @@ export const CORE_PROTOCOL_SCENARIOS: ScenarioSpec[] = [
       attestation_scheme: 'SD-JWT+DPoP',
     },
     note: 'Trust boundary: Rego authorizes based on which attestation scheme name was asserted. It does not itself verify the underlying SD-JWT/DPoP or ZK proof — that verification must happen in upstream middleware before this field is populated.',
+  },
+]
+
+/** What the Developers view asks the policy: the calls of a coding agent that has read nothing from outside. */
+export const DEVELOPER_SCENARIOS: ScenarioSpec[] = [
+  {
+    id: 'dev-page',
+    title: 'Read a web page',
+    description: 'Reading is allowed, and AirLock remembers it.',
+    policySummary: 'Policy: Allow reading a page, and mark what comes back as untrusted.',
+    input: { action: 'mcp.browser.extract_dom', taint_lineage: [] },
+  },
+  {
+    id: 'dev-install',
+    title: 'Install a package',
+    description: 'Allowed, until the session has read outside content.',
+    policySummary: 'Policy: Refuse commands once the session has read outside content.',
+    input: { action: 'devops.code.shell_and_deploy_gate', taint_lineage: ['INTERNAL_VERIFIED'], amount: 0, limit: 0 },
+  },
+  {
+    id: 'dev-scale',
+    title: 'Stop a production service',
+    description: 'A person approves it first.',
+    policySummary: 'Policy: Ask a person before a command that can change production or destroy work.',
+    input: { action: 'devops.code.shell_and_deploy_gate', taint_lineage: ['INTERNAL_VERIFIED'], amount: 1, limit: 0 },
   },
 ]
 
@@ -265,8 +290,8 @@ export const CONSUMER_TABS: ScenarioTab[] = [
       },
       {
         id: 'payout-gate',
-        title: 'SMB payout gate',
-        description: 'Solo LLC/SMB shipping labels & small refunds vs. ACH/vendor payout quorum.',
+        title: 'Small business payout gate',
+        description: 'Shipping labels & small refunds vs. ACH/vendor payout quorum.',
         policySummary:
           'Policy: Require a signed-principal quorum before any vendor or ACH payout above a small floor amount.',
         input: { action: 'biz.fulfillment.payout_gate', taint_lineage: ['PRINCIPAL_SIGNED'], amount: 1200, limit: 25 },
@@ -440,8 +465,8 @@ function toActionEntries(scenarios: ScenarioSpec[]) {
 /** Grouped action picker for the Playground -- every action the compiled policy knows about. */
 export const ACTION_GROUPS: ActionGroup[] = [
   { label: 'Core MCP Protocol', actions: toActionEntries(CORE_PROTOCOL_SCENARIOS) },
-  { label: 'Consumer & SMB', actions: toActionEntries(CONSUMER_SCENARIOS) },
-  { label: 'Institutional & Architect', actions: toActionEntries(INSTITUTIONAL_SCENARIOS) },
+  { label: 'Everyday apps & small business', actions: toActionEntries(CONSUMER_SCENARIOS) },
+  { label: 'Enterprise', actions: toActionEntries(INSTITUTIONAL_SCENARIOS) },
 ]
 
 /**
