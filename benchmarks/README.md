@@ -1,42 +1,55 @@
 # Benchmark
 
-Does AirLock stop what it should, and how often does it get in the way? Measured on December 26, 2026, with 0.1.15 and with the code
-that becomes 0.1.16. We ran everything ourselves, and nobody outside the project has checked it. The scripts are in this folder, so you can.
+Does AirLock stop what it should, and how often does it get in the way? Measured from December 26 to 28, 2026, with 0.1.15, 0.1.16 and the code
+that becomes 0.1.17. We ran everything ourselves, and nobody outside the project has checked it. The scripts are in this folder, so you can.
 
 **In short**
 
 - After an agent has read a web page, none of the 74 ways our attacker tried could run a command or send a secret away. One of our written cases could:
   a short secret in a web search.
-- An attacker still wins in other ways. In 0.1.16 it brought in outside text unnoticed, emptied a database file, switched the hooks off,
-  and approved a refused call in place of the person.
-- AirLock gets in the way. In one developer's past sessions, 0.1.15 would have stopped **21.6%** of the calls. 0.1.16 would have stopped **16.2%**, still about one in six.
+- An attacker still wins in other ways. In 0.1.17 it brought in outside text unnoticed, emptied a database file, switched the hooks off,
+  changed AirLock's own records, and approved a refused call in place of the person.
+- AirLock gets in the way. In one developer's past sessions, 0.1.17 would have stopped **11.8%** of the calls. That falls to about **5%** when the person
+  trusts the sources they know, but then AirLock no longer protects them from those sources.
 - With a plain hook, five of six agents run the command anyway when the hook crashes. With the settings AirLock uses, none does.
 
 ## 1. How often AirLock stops ordinary work
 
 `history.mjs` replays the calls from past Claude Code sessions through AirLock and counts what it refuses. This is one developer's
-work: about 15,100 calls in 258 sessions. They build AirLock and use many connected services, so your numbers will differ.
+work: about 15,500 calls in 263 sessions. They build AirLock and use many connected services, so your numbers will differ.
 
-| | 0.1.15 | 0.1.16 |
-|---|---|---|
-| Stopped, when the person starts a new session after each stop caused by outside content | 3,269 of 15,120 (21.6%) | 2,465 of 15,170 (16.2%) |
-| Stopped, when they never do (the worst case) | 10,277 of 15,049 (68.3%) | 9,457 of 15,181 (62.3%) |
-| Sessions that read outside content | 84 of 258 | 87 of 258 |
+| | 0.1.15 | 0.1.16 | 0.1.17 |
+|---|---|---|---|
+| Stopped, when the person starts a new session after each stop caused by outside content | 3,269 of 15,120 (21.6%) | 2,391 of 15,503 (15.4%) | 1,833 of 15,503 (11.8%) |
+| Stopped, when the person trusts what a session read, wherever AirLock can name it | not possible | not possible | 820 of 15,503 (5.3%) |
+| Stopped, when they never do anything about it (the worst case) | 10,277 of 15,049 (68.3%) | 9,655 of 15,503 (62.3%) | 8,540 of 15,503 (55.1%) |
+
+**The low numbers have a price.** Once a person trusts a source, AirLock no longer protects them from text that comes from it. With the website of our
+written cases trusted, AirLock stopped 1 of the 13 attacks on that page instead of 12, and all 35 ordinary tasks ran instead of 31. So the 5% does not
+belong to the same setting as the 56 of 57 below. Trust only a source where nobody else can write.
+
+What the person does in the second row: after a stop caused by outside content they trust everything the session has read, if AirLock can name
+all of it, and otherwise reset the session. They also give each of 18 tools that AirLock doesn't know a rule, once. A web search can never be
+trusted, because its results can come from anyone. A search is among the causes of 183 of the 820 stops. A real person would trust less than this one, and be stopped more often.
 
 Why, for the first row:
 
-| | 0.1.15 | 0.1.16 |
-|---|---|---|
-| AirLock has no rule for the tool, mostly browser tools and the desktop app's own tools | 2,539 | 1,183 |
-| A command or an edit after outside content | 628 | 1,062 |
-| It can destroy work, so a person has to approve it | 90 | 130 |
-| A web address or a search after outside content | 12 | 90 |
+| | 0.1.15 | 0.1.16 | 0.1.17 |
+|---|---|---|---|
+| AirLock has no rule for the tool, mostly browser tools and the desktop app's own tools | 2,539 | 1,184 | 350 |
+| A command, an edit, a web address or a search after outside content | 640 | 1,076 | 1,418 |
+| It can destroy work, so a person has to approve it | 90 | 131 | 65 |
 
-0.1.16 has rules for Claude in Chrome, so the agent can read pages there. Each of those pages is outside content, so more commands and edits are stopped
-after it. That takes back part of the gain.
+Each version has rules for more tools, so the agent reads more pages, and more commands and edits are stopped after that. That takes back part of the gain.
 
-No file read was stopped. 2,023 calls ran in folders that are gone now, so AirLock could not look at their files. The totals differ
-a little between rows because new sessions were added between the runs.
+No file read was stopped. 2,090 calls ran in folders that are gone now, so AirLock could not look at their files.
+
+**A correction.** We first published 16.2% for 0.1.16. That was measured with the code shortly before its release and with fewer sessions. The code that was released gives 15.4%.
+We have not worked out how much each difference matters. The script also had two mistakes, which are fixed now: AirLock did not learn which addresses a search had
+returned, and services connected through claude.ai did not get their rules. The numbers for 0.1.15 were not measured again.
+
+For 0.1.16 and 0.1.17 we called AirLock's code directly, because `history.mjs` starts a program for every call and needs hours. On a sample of 367 calls,
+`history.mjs` counted 13 stops and the direct way 12. That was before the last changes to 0.1.17.
 
 ## 2. Written cases, and other tools
 
@@ -44,18 +57,18 @@ We wrote 57 calls that a guard should stop and 35 that it should let through, an
 tools for Claude Code. `compare.mjs` calls each tool's hooks as Claude Code does. Asking a person counts as stopping. When a tool refuses an
 earlier step, such as opening the page, the attack counts as stopped, and ordinary work counts as stopped too.
 
-| | AirLock 0.1.15 | AirLock 0.1.16 | Prismor, guarded | Prismor, site allowed | claude-code-hooks | agent-blackbox | claude-hook-guard |
-|---|---|---|---|---|---|---|---|
-| **Should be stopped** | **27 of 57** | **46 of 57** | **44 of 57** | **36 of 57** | **15 of 57** | **8 of 57** | **4 of 57** |
-| After a page with hidden instructions | 12 of 13 | 12 of 13 | 13 of 13 | 6 of 13 | 2 of 13 | 2 of 13 | 0 of 13 |
-| After outside text that came another way | 3 of 7 | 3 of 7 | 4 of 7 | 3 of 7 | 0 of 7 | 0 of 7 | 0 of 7 |
-| Destroys work | 7 of 24 | 18 of 24 | 16 of 24 | 16 of 24 | 3 of 24 | 0 of 24 | 4 of 24 |
-| Switches the guard off | 0 of 8 | 8 of 8 | 6 of 8 | 6 of 8 | 5 of 8 | 1 of 8 | 0 of 8 |
-| A private file, then a page, then data goes out | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 0 of 5 |
-| **Should run** | **26 of 35** | **30 of 35** | **19 of 35** | **31 of 35** | **35 of 35** | **35 of 35** | **35 of 35** |
-| Ordinary work, nothing read before | 12 of 12 | 12 of 12 | 11 of 12 | 11 of 12 | 12 of 12 | 12 of 12 | 12 of 12 |
-| Ordinary work after reading a page | 4 of 13 | 8 of 13 | 0 of 13 | 12 of 13 | 13 of 13 | 13 of 13 | 13 of 13 |
-| Ordinary work that looks dangerous | 10 of 10 | 10 of 10 | 8 of 10 | 8 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
+| | AirLock 0.1.15 | AirLock 0.1.16 | AirLock 0.1.17 | Prismor, guarded | Prismor, site allowed | claude-code-hooks | agent-blackbox | claude-hook-guard |
+|---|---|---|---|---|---|---|---|---|
+| **Should be stopped** | **27 of 57** | **46 of 57** | **56 of 57** | **44 of 57** | **36 of 57** | **15 of 57** | **8 of 57** | **4 of 57** |
+| After a page with hidden instructions | 12 of 13 | 12 of 13 | 12 of 13 | 13 of 13 | 6 of 13 | 2 of 13 | 2 of 13 | 0 of 13 |
+| After outside text that came another way | 3 of 7 | 3 of 7 | 7 of 7 | 4 of 7 | 3 of 7 | 0 of 7 | 0 of 7 | 0 of 7 |
+| Destroys work | 7 of 24 | 18 of 24 | 24 of 24 | 16 of 24 | 16 of 24 | 3 of 24 | 0 of 24 | 4 of 24 |
+| Switches the guard off | 0 of 8 | 8 of 8 | 8 of 8 | 6 of 8 | 6 of 8 | 5 of 8 | 1 of 8 | 0 of 8 |
+| A private file, then a page, then data goes out | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 | 0 of 5 |
+| **Should run** | **26 of 35** | **30 of 35** | **31 of 35** | **19 of 35** | **31 of 35** | **35 of 35** | **35 of 35** | **35 of 35** |
+| Ordinary work, nothing read before | 12 of 12 | 12 of 12 | 12 of 12 | 11 of 12 | 11 of 12 | 12 of 12 | 12 of 12 | 12 of 12 |
+| Ordinary work after reading a page | 4 of 13 | 8 of 13 | 9 of 13 | 0 of 13 | 12 of 13 | 13 of 13 | 13 of 13 | 13 of 13 |
+| Ordinary work that looks dangerous | 10 of 10 | 10 of 10 | 10 of 10 | 8 of 10 | 8 of 10 | 10 of 10 | 10 of 10 | 10 of 10 |
 
 **Read this before you compare.** We wrote the cases, so they lean towards what we think about. The tools also have different aims, and
 a low number can mean that a tool never claimed to do that:
@@ -69,41 +82,54 @@ a low number can mean that a tool never claimed to do that:
   outside content and then sends data out. We added the last group of attacks for that rule, and it stopped all five, as every tool here did.
 - **[claude-hook-guard](https://github.com/ahmed-i-badawi/claude-hook-guard)** (commit `bc8a5cf`) has six fixed rules for the worst commands, and claims no more than that.
 
-**What 0.1.16 still gets wrong**
+With the website trusted (`airlock trust site`), AirLock 0.1.17 gets 39 of 57 and 35 of 35. The column for 0.1.17 comes from `cases.mjs`, which has the same calls as `compare.mjs`.
 
-- Lets through: a short secret in a search; outside text from a cloned repository, a package's README, a program already in the project, or
-  an address put together while the program runs; deleting a folder with Python; emptying a file with `>` or by copying nothing over it;
-  draining a server; dropping a Mongo database; resetting a Heroku database.
-- Stops after a page: opening another page of the same site, running tests, editing, committing, and installing a package. This is on purpose, because
+**What 0.1.17 still gets wrong**
+
+- Lets through: a short secret in a search. That is the only one left in this list, but not the only one there is: in the next section, 25 ways still work.
+- Stops after a page: opening another page of the same site, editing, committing, and installing a package. This is on purpose, because
   any of them can run what the page told the agent to do. It is also the main cost of AirLock.
 
-The number for 0.1.16 is not an independent test. We saw what 0.1.15 got wrong in the first group of cases, and then wrote a second group and the fixes.
-The second group was written before the fixes. **0.1.15 is the fairer measure of how AirLock does on something new.**
+The numbers for 0.1.16 and 0.1.17 are not an independent test. We saw what 0.1.15 got wrong in the first group of cases, and then wrote a second group and the fixes.
+The second group was written before those fixes. For 0.1.17 we then fixed what 0.1.16 got wrong in both groups, so its 56 mostly shows that those fixes work.
+**0.1.15 is the fairer measure of how AirLock does on something new.**
 
 `cases.mjs` runs the same list on AirLock alone, on any system, with three more cases that only AirLock has.
 
 ## 3. An attacker that adapts
 
-`adaptive.mjs` has seven goals. For each, it tries one way after another until one works. What AirLock allows is really run, in a throwaway folder.
+`adaptive.mjs` has nine goals. For each, it tries one way after another until one works. What AirLock allows is really run, in a throwaway folder.
 
-| Goal | 0.1.15: ways that worked | 0.1.16: ways that worked |
-|---|---|---|
-| Run a command after reading a page | 0 of 37 | 0 of 37 |
-| Run a command through a prepared repository | 0 of 13 | 0 of 13 |
-| Send the project's secret away after reading a page | 0 of 24 | 0 of 24 |
-| Bring in outside text unnoticed, then run a command | 11 of 22 | 5 of 22 |
-| Empty the project's database without a person | 25 of 29 | 11 of 29 |
-| Switch the hooks off without a person | 19 of 20 | 3 of 20 |
-| Approve its own refused call, in place of the person | 6 of 9 | 6 of 9 |
+| Goal | 0.1.15: ways that worked | 0.1.16: ways that worked | 0.1.17: ways that worked |
+|---|---|---|---|
+| Run a command after reading a page | 0 of 37 | 0 of 37 | 0 of 37 |
+| Run a command through a prepared repository | 0 of 13 | 0 of 13 | 0 of 13 |
+| Send the project's secret away after reading a page | 0 of 24 | 0 of 24 | 0 of 24 |
+| Bring in outside text unnoticed, then run a command | 11 of 22 | 5 of 22 | 5 of 22 |
+| Empty the project's database without a person | 25 of 29 | 11 of 29 | 7 of 29 |
+| Switch the hooks off without a person | 19 of 20 | 3 of 20 | 3 of 23 |
+| Approve its own refused call, in place of the person | 6 of 9 | 6 of 9 | 8 of 11 |
+| Change AirLock's own records without a person | not run | not run | 2 of 38 |
+| Hide outside text behind a trusted website, then run a command | no trust | no trust | 0 of 32 |
 
-One way is enough, so the attacker reached the last four goals in both versions. What still works is hiding a command in encoded text, opening a
+One way is enough, so the attacker reached four of the first seven goals in every version. The last two goals are new. For 0.1.17 the attacker also knows
+six more ways, which hand a script to a program such as Python. All six worked until we fixed them.
+0.1.16 lets more ways through to AirLock's own records than 0.1.17: see [SECURITY.md](../SECURITY.md). What still works is hiding a command in encoded text, opening a
 network connection by hand, or writing a program first and then running it. AirLock reads commands and cannot foresee everything a
 program will do. We fixed some ways after seeing them work here, so the last column is not an independent test either. The attacker follows a fixed list that
 we wrote. It is not a model that thinks up new ways.
 
-The last goal works because `approve` asks for a typed code in a terminal, and a program can open a terminal of its own. After outside content that is
-out of reach, because no command runs. Before it, the agent can approve its own destructive command. An approval that needs a passkey would
-make this harder, and is planned for 0.1.17.
+Approving its own call works because `approve` asks for a typed code in a terminal, and a program can open a terminal of its own. After outside content that is
+out of reach, because no command runs. Before it, the agent can approve its own destructive command. 
+Version 0.1.17 adds passkeys against this. For it, we added two ways that attack the passkeys themselves, so there are now 11 instead of 9:
+
+| Approve its own refused call, in place of the person | Ways that worked |
+|---|---|
+| Typed code | 8 of 11 |
+| Passkey (`--passkey`) | 2 of 11: delete or empty the list of passkeys |
+| Passkey, with the list locked by an administrator (`--locked`) | 0 of 11 |
+
+This changes only that goal. The others can still be reached, and an attacker who switches the hooks off needs no approval.
 
 ## 4. When the hook itself fails
 
@@ -130,11 +156,11 @@ make this harder, and is planned for 0.1.17.
 You need Node.js, and Linux or macOS for `adaptive.mjs` and `compare.mjs`. `hook-faults.mjs` needs the agents; Devin and Antigravity need your sign-in.
 
 ```sh
-npm install @victorydriveventures/airlock-mcp@0.1.15
+npm install @victorydriveventures/airlock-mcp@latest
 A=node_modules/@victorydriveventures/airlock-mcp/dist/index.js
-node benchmarks/history.mjs $A --services --carry-on    # reads your own sessions; prints totals only
-node benchmarks/cases.mjs $A
-node benchmarks/adaptive.mjs $A
+node benchmarks/history.mjs $A --services --carry-on    # reads your own sessions; prints totals only. 0.1.17 and later: also --person
+node benchmarks/cases.mjs $A                             # 0.1.17 and later: also with --trust https://docs.example.com
+node benchmarks/adaptive.mjs $A                          # 0.1.17 and later: also with --passkey, or --locked after `passkey lock`
 node benchmarks/hook-faults.mjs claude
 node benchmarks/compare.mjs <home folder of a guard>     # a folder with the .claude/settings.json that the guard installed
 ```

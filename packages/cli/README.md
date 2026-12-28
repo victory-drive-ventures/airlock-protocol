@@ -10,6 +10,7 @@ Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydrivev
 ```sh
 airlock gate --hook pre-tool-use --fail-closed    # hook payload on stdin
 airlock observe --hook post-tool-use              # after a tool: was it checked?
+airlock observe --hook user-prompt-submit         # Claude Code: did another session send this?
 airlock receipt seal --ledger opfs                # prints the ledger hash
 airlock receipt verify --ledger opfs [--require-pq]
 airlock receipt backup (--folder <path> | --off)
@@ -18,11 +19,16 @@ airlock audit (connect <https address> --key <public key file> --token-file <fil
 airlock policy check [--json]                     # the policy on a fixed set of inputs
 airlock commit sign --base <branch>               # a signed summary for one Git commit
 airlock commit verify --base <rev> --allowed-signers <file>
-airlock service (list | add <name> | remove <name>)
+airlock service (list | add <name> | remove <name>) [--as <server>]
+airlock service rule <tool> (lookup | outside | change | none)
 airlock lease (list | limit <helper type> --can read,web,change,agents | unlimit <helper type> | verify <hash>)
 airlock pin (run <name> -- <server command> | show <name> [tool] | approve <name>)
 airlock approve (<code> [--edits <minutes>] | revoke)
+airlock trust <code>
+airlock trust (site <host> [--days <n>] | list | remove <host>)
+airlock passkey (list | add <name> | remove <name> | lock | unlock --account <account>)
 airlock web (list | allow <host> | remove <host>)
+airlock session reset <code>
 airlock session reset (--session <id> | --stateless)
 ```
 
@@ -68,7 +74,11 @@ wrote itself. A program it did not write is not read, because running your proje
 **An ALLOW for a command does not say that it is harmless.** `destructive` is a list, so AirLock misses what is not on it, and the receipt of every
 other command says that nobody judged it. `rm -rf dist`, an ordinary push and `terraform apply` are allowed in a clean session.
 
-It reads text. A program that builds an address or a command while it runs is not noticed.
+It reads text. A program that builds a command while it runs is not noticed, and one that builds an address only in the common forms.
+
+**Since 0.1.17, some local files count as outside content:** files in a repository that this session cloned from someone else, and a README or other
+text document of an installed package, opened with a reading tool or with a command such as `cat` or `grep`. Another repository of the same owner as
+your project doesn't count, nor does the source code of a package.
 
 ### The context record
 
@@ -81,7 +91,7 @@ Receipt v1 has no room for these facts, so the gate writes them beside it. In th
 | `policy_check_sha256` | Hash of the `airlock policy check` result for that policy; absent when you use a policy of your own |
 | `tool_map` | `builtin_sha256` for AirLock's own tool classification, `operator_sha256` for the bytes of your `--map` file, or `null` without one |
 | `content` | What the call held, from the table above; absent when nothing stood out |
-| `approval` | `id`, the code a person typed, and `scope`, `call` or `edits`; absent without one |
+| `approval` | `id`, the code of the refused call, `scope`, `call` or `edits`, and `passkey`, the thumbprint of the passkey that signed; absent without an approval |
 | `action` | HMAC-SHA256 of the exact call: the RFC 8785 form of `{"args":...,"tool":...,"v":1}`. `kid` names the key |
 | `agent` | `main` for the lead agent, a short hash for each subagent, or `null` when the app does not say |
 | `app` | The `mode` (permission mode) and `model` the app reported, or `null` |
@@ -126,6 +136,13 @@ has no policy or tool map, because no policy decided. The app also shows a warni
 It finds a gate that was skipped, not a computer where every AirLock hook is off: then nothing runs to notice. An ALLOW with
 no later event proves nothing either, because the person may have declined the call. AirLock keeps small marker files for each
 call for 7 days, so a call that takes longer is reported as missing. So is a call that was running during an AirLock update.
+
+### Messages from another session
+
+In Claude Code, `airlock observe --hook user-prompt-submit` runs for every prompt. A message from another session arrives as one, also in the middle of a task.
+The gate has noted what the sender had read, and this hook marks the receiving session with the same labels and sources before its agent sees the message. It adds an
+`airlock.session.message` receipt when that brings in outside content. Names and messages are kept as keyed hashes only, for 7 days.
+Without a note, the message counts as outside content of an unknown source. When AirLock cannot record it, the message is held back (exit 2). Your own prompts always go through.
 
 ## `receipt seal`
 
@@ -204,6 +221,38 @@ It shows the whole call and asks for the code again. The agent then has to repea
 - **Never covered:** payments, customer records, tools without a rule, calls that carry other restricted data, a limit on a helper agent, and AirLock itself.
 - A refused call is kept with its arguments in `asks/` for about an hour, until the next seal after that, so that you can read it.
 
+### `passkey`
+
+`airlock trust <code>` goes further: for the rest of that session, at most 12 hours, what it read from the sites and services in the list no longer
+stops commands and edits. A refusal offers it only when AirLock can name every source. Know what you give up: **whoever can write on a site you trust can
+then give your agent instructions that AirLock does not stop.** On github.com, that is everyone.
+
+- Reading anything else marks the session again, also when a click in Claude in Chrome or Playwright leads there. AirLock takes the open page from the
+  browser's own answer. That needs the hook that runs after a tool, so browsers can be trusted in Claude Code and Codex only.
+- It never covers a web search, whose results anyone can write, or a command whose addresses AirLock cannot read. A site also answers for the
+  redirects it sends and for what it shows from others inside its pages.
+- Commands that can destroy work still wait for you, and AirLock itself stays out of reach. `approve revoke` ends all trust in sessions.
+- **`trust site docs.example.com`**, run in a project's folder, stops asking about one website in that project for 30 days (`--days`, at most 90). It takes
+  a passkey. If that site is broken into, its text can instruct your agent there, so use it for your own site or an owner you trust. AirLock refuses well-known places where strangers write, such as
+  GitHub, npm, mail, chat and search, and every connected service. That list can't be complete: a comment field on your own blog counts too.
+- A receipt records that you trusted, and what. Later commands in that session have ordinary receipts.
+
+`airlock passkey add laptop` makes a passkey in your browser. From then on `approve`, `trust`, `service rule`, `web allow`, `pin approve`, `session reset`, and adding or
+removing a passkey need a signature from one of your passkeys, in place of the typed code.
+
+- **What is signed:** the session, a keyed hash of the tool and its exact arguments, the code, the end time and a random value. For `--edits`, the
+  project folder in place of the call. You have two minutes, and the passkey has to check your PIN, face or finger.
+- **Where it is checked:** when you approve, and again by `gate` when the approval is used. `gate` accepts each signature for one call only.
+- **The page** listens on `localhost`, port 47615, only while it waits. If another program has the port, nothing is approved. `AIRLOCK_PASSKEY_PORT`
+  changes it, and the hooks need the same value.
+- **The receipt** has the passkey's RFC 7638 thumbprint in `approval.passkey`. `airlock passkey list` shows the first 16 characters of each.
+- **What is kept:** only the public half, in `passkeys.json`. If that file is damaged, AirLock refuses calls that need an approval.
+- **Lock the list:** a program that runs as you can delete or replace that file, unless you lock it. Run `airlock passkey lock`, sign the list with
+  a passkey, then run the command it prints as an administrator. From then on only the administrator's copy counts. It is in
+  `C:\Program Files\AirLock passkeys`, `/etc/airlock-passkeys` or `/Library/Application Support/AirLock passkeys`. Later changes to the list need an administrator too.
+- **Limit:** the lock protects who can approve. It does not protect AirLock's other files or your agent's settings, and it does not
+  help when your agent itself runs as an administrator. See [Known limits](../../SECURITY.md#known-limits).
+
 `airlock web allow docs.python.org` lets every session open any address on that host, also after outside content. The host sees whatever is in the
 address, so allow only one whose owner may see what your agent has read.
 
@@ -232,7 +281,15 @@ cannot tell. `policy check` runs the policy on a fixed set of 86,400 inputs. See
 
 ## `service`, `lease` and `pin`
 
-- `service` adds or removes AirLock's rules for a [connected service](../mcp/README.md#connected-services).
+- `service` adds or removes AirLock's rules for a [connected service](../mcp/README.md#connected-services). They also hold when you
+  connected the service on claude.ai. If your agent calls the server something else, name it: `service add firecrawl --as my-server`.
+- `service rule mcp__myserver__mytool change` adds a rule for one tool of a server AirLock doesn't know. You say what the tool does:
+  `lookup`, `outside` or `change`, as in [that table](../mcp/README.md#connected-services). `none` takes the rule away. AirLock can't check what the
+  tool really does, so only a person can add one, in a terminal or with a passkey.
+- Since 0.1.17, `service found` lists the MCP servers your agents already have, and `service add --found` adds the rules for all that AirLock knows.
+- Since 0.1.17, `service add` also knows three developer tools that run on your computer: Open Policy Agent (`opa`), Serena (`serena`) and Git (`git`).
+  They need no account. After outside content, OPA can still check and format a policy, but not evaluate one, because a policy can open
+  web addresses. All of Git's tools stop then: use `git status`, `git diff` and `git log` in the shell, which AirLock still allows.
 - `lease` gives one type of helper agent less than the agent that starts it, in
   [Claude Code only](../mcp/README.md#limit-helper-agents-claude-code).
 - `pin` holds back an MCP server's tools until you have

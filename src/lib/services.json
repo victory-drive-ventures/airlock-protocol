@@ -125,8 +125,8 @@
       "tools": {
         "lookup": ["browser_close", "browser_emulate_media", "browser_resize"],
         "outside": ["browser_console_messages", "browser_find", "browser_navigate", "browser_navigate_back", "browser_network_request", "browser_network_requests", "browser_snapshot", "browser_tabs", "browser_take_screenshot", "browser_wait_for"],
-        "change": ["browser_click", "browser_drag", "browser_drop", "browser_evaluate", "browser_file_upload", "browser_fill_form", "browser_handle_dialog", "browser_hover", "browser_press_key", "browser_select_option", "browser_type"],
-        "blocked": ["browser_run_code_unsafe"]
+        "change": ["browser_click", "browser_drag", "browser_drop", "browser_evaluate", "browser_file_upload", "browser_fill_form", "browser_handle_dialog", "browser_hover", "browser_press_key", "browser_run_code_unsafe", "browser_select_option", "browser_type"],
+        "blocked": []
       }
     },
     {
@@ -732,11 +732,11 @@
       "connect": "claude mcp add --transport http firecrawl https://mcp.firecrawl.dev/v2/mcp",
       "then": "It works without an account, up to a daily limit.",
       "checked": "2026-12-24",
-      "note": "The tools you only get after signing in are refused.",
+      "note": "Reading tools you only get after signing in are allowed too. Not all of them are tested.",
       "tools": {
         "lookup": [],
-        "outside": ["firecrawl_parse", "firecrawl_scrape", "firecrawl_search"],
-        "change": [],
+        "outside": ["alexandria_library_read", "alexandria_library_search", "firecrawl_developer_search", "firecrawl_find_tools", "firecrawl_gov_search", "firecrawl_parse", "firecrawl_research_inspect_paper", "firecrawl_research_read_paper", "firecrawl_research_related_papers", "firecrawl_research_search_papers", "firecrawl_scrape", "firecrawl_search", "jobs_search", "people_company_enrich", "people_company_search"],
+        "change": ["firecrawl_batch_cancel", "firecrawl_batch_create", "firecrawl_batch_export", "firecrawl_batch_run", "firecrawl_batch_status", "firecrawl_feedback", "firecrawl_save_skill", "firecrawl_search_feedback"],
         "blocked": []
       }
     },
@@ -754,10 +754,10 @@
       "connect": "claude mcp add --transport http exa https://mcp.exa.ai/mcp",
       "then": "It works without an account, up to a limit.",
       "checked": "2026-12-24",
-      "note": "The tools you only get after signing in are refused.",
+      "note": "Reading tools you only get after signing in are allowed too. Not all of them are tested.",
       "tools": {
         "lookup": [],
-        "outside": ["web_fetch_exa", "web_search_exa"],
+        "outside": ["agent_run", "agent_run_status", "web_fetch_exa", "web_search_exa"],
         "change": [],
         "blocked": []
       }

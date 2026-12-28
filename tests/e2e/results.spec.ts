@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test } from '@playwright/test'
+
+for (const width of [1440, 390]) {
+  test(`the front page shows the test results with what gets through at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Check what your coding agents do before they do it.')
+    const band = page.getByRole('region', { name: 'We attacked it ourselves' })
+    await expect(band.getByText('0 of 74', { exact: true })).toBeVisible()
+    // Five goals an attacker still reaches. docs.test.ts compares these numbers with the benchmark page.
+    await expect(band.getByRole('definition')).toHaveText(Array(5).fill(/^[1-9]\d* of \d+$/))
+    await expect(band.getByText('Ways that worked, out of those we tried. Zero is best.')).toBeVisible()
+    // How AirLock did beside other tools, how often it stops ordinary work, and why not to take the numbers at face value.
+    const compared = page.getByRole('region', { name: /four other tools/ })
+    await expect(compared.getByRole('rowheader')).toHaveCount(6)
+    await expect(compared.getByRole('rowheader').first()).toContainText('AirLock')
+    await expect(compared.getByText(/^\d+\.\d%$/)).toHaveCount(2)
+    await expect(compared.getByText(/not an independent result/)).toBeVisible()
+    await expect(page.getByRole('region', { name: /A page tells your agent/ }).getByRole('listitem')).toHaveCount(3)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+    await page.screenshot({ path: info.outputPath('front.png'), fullPage: true })
+    await band.getByRole('button', { name: 'See what each test did' }).click()
+    await expect(page).toHaveURL(/view=docs&topic=results|topic=results/)
+    await expect(page.locator('#docs-results')).toBeInViewport()
+  })
+}

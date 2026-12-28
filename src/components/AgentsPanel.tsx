@@ -53,7 +53,7 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
               chosen.current = true
               onSelect(a.id)
             }}
-            className={`flex min-h-32 flex-col justify-between gap-4 rounded-[10px] p-4 text-left transition-colors ${
+            className={`relative flex min-h-32 flex-col justify-between gap-4 rounded-[10px] p-4 text-left transition-colors ${
               a.id === agent.id ? 'bg-mint text-forest' : 'bg-zinc-800 text-white hover:bg-zinc-700'
             }`}
           >
@@ -62,6 +62,7 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
               <span className="block text-[16px] leading-tight font-medium">{a.name}</span>
               <span className={`text-[13px] ${a.id === agent.id ? '' : 'text-zinc-300'}`}>{a.maker}</span>
             </span>
+            {a.limited && <span className="absolute top-4 right-4 rounded-[6px] bg-butter px-2 py-1 text-[12px] leading-tight font-medium text-bark">Limited support</span>}
           </button>
         ))}
       </div>
@@ -71,6 +72,7 @@ export function AgentsPanel({ agentId, onSelect }: { agentId: string; onSelect: 
           <h3 id="agent-title" ref={title} tabIndex={-1} className="scroll-mt-32 focus:outline-none flex items-center gap-3 text-[28px] leading-tight font-medium tracking-[-0.03em]">
             <AgentIcon agent={agent} size={28} /> Set up {agent.name}
           </h3>
+          {agent.limited && <p className="mt-5 rounded-[10px] bg-butter p-4 text-[15px] leading-snug text-bark"><strong className="font-medium">Limited support.</strong> {agent.limited}</p>}
           <ol className="mt-6 flex flex-col gap-7">
             <li className="flex gap-3 sm:gap-4">
               <Num n={1} />

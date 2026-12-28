@@ -25,15 +25,15 @@ export function Hero({
   return (
     <section className="flex flex-col items-center gap-12 pt-14 pb-6 text-center sm:pt-20">
       <div className="flex flex-col items-center gap-6">
-        <p className="text-[15px] font-medium text-mint">TLS for MCP: the trust layer for AI agents</p>
+        <p className="text-[15px] font-medium text-mint">Guardrails and receipts for AI coding agents</p>
 
         <h1 className="font-display text-[clamp(2.5rem,min(12vw,1.5rem+4.6vw),5.5rem)] leading-none font-medium tracking-[-0.035em] text-balance text-white">
-          Every agent action passes through <em className="signature block">the AirLock.</em>
+          Check what your coding agents do <em className="signature block">before they do it.</em>
         </h1>
 
         <p className="max-w-2xl text-[18px] leading-snug text-balance text-zinc-300 sm:text-[21px]">
-          TLS proved who you&rsquo;re talking to. AirLock proves what an AI agent is allowed to do. Every tool call is
-          checked against a default-deny policy in microseconds and gets a signed receipt that anyone can verify offline.
+          AirLock asks a policy on your computer before your agent runs a tool. Once the agent has read a web page, commands
+          and edits wait for you. You get a signed record of each decision.
         </p>
         <p className="max-w-2xl text-[15px] leading-snug text-balance text-zinc-300">
           <strong className="font-medium text-white">A guardrail, not a sandbox.</strong> AirLock decides, and your agent&rsquo;s own
@@ -206,7 +206,7 @@ export function Story() {
             icon: ScrollText,
             k: 'The audit gap',
             t: 'No receipt, no accountability',
-            d: 'When a regulator, customer or board asks why an agent acted, logs can be edited. A signature over each decision cannot be.',
+            d: 'When a regulator, customer or board asks why an agent acted, logs can be edited without a trace. Once AirLock has signed its record, a change shows. With agent hooks that happens when the turn ends; until then, a program on your computer could still change it.',
           },
         ].map((c) => (
           <div key={c.t} className="flex flex-col gap-3 rounded-[10px] bg-mint-pale p-7 text-forest">

@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { repoOf } from './coverage'
 
 const READERS = new Set('Read NotebookRead read view read_file view_file notebook_read'.split(' '))
 const PATH_KEYS = ['file_path', 'path', 'filePath', 'target_file', 'notebook_path', 'AbsolutePath']
@@ -29,6 +30,36 @@ export function fromOutside(file: string): boolean {
     dir = dirname(dir)
   }
   return false
+}
+
+/** The text that comes with an installed package, such as its README. Its code and its types are read all the time, and stay trusted. */
+export const docOfPackage = (file: string): boolean => PACKAGES.test(file) && /(?:\.(?:md|mdx|markdown|txt|rst)|[\\/](?:readme|changelog)[^\\/]*)$/i.test(file)
+
+const REMOTE = /^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]*@)?([^/:\s]+)(?::\d+)?\/|(?:[\w.-]+@)?([\w-]+(?:\.[\w-]+)+):)(\S+)$/i
+/** The site, the owner and the name in the address of a repository. Undefined for a folder on this computer. */
+function remoteOf(address: string): { host: string; owner: string; name: string } | undefined {
+  const [, a, b, path] = REMOTE.exec(address) ?? []
+  const host = (a ?? b)?.toLowerCase()
+  if (!host || !path || /^(?:localhost|127\.)/.test(host)) return
+  const parts = path.replace(/\/+$/, '').replace(/\.git$/i, '').split('/')
+  return { host, owner: parts.slice(0, -1).join('/').toLowerCase(), name: parts.at(-1)! }
+}
+/**
+ * What `git clone <address>` in this folder downloads from someone else. Undefined for a folder on this computer, and for another
+ * repository of the same owner as the project itself: whoever writes there already writes the code the agent works on.
+ */
+export function clonedFrom(address: string, folder: string): { site: string; name: string } | undefined {
+  const remote = remoteOf(address)
+  if (!remote) return
+  try {
+    const at = repoOf(folder)
+    const config = at && join(at.repo, 'config')
+    const own = config && existsSync(config) ? [...readFileSync(config, 'utf8').matchAll(/^\s*url\s*=\s*(\S+)\s*$/gm)].map((m) => remoteOf(m[1]!)) : []
+    if (remote.owner && own.some((o) => o?.host === remote.host && o.owner === remote.owner)) return
+  } catch {
+    /* then nobody knows whose it is */
+  }
+  return { site: `https://${remote.host}`, name: remote.name }
 }
 
 /** Git writes one line per change of HEAD to logs/HEAD: "clone: from ..." first, then "commit: ..." once someone commits here. */

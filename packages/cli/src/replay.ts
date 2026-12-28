@@ -13,7 +13,7 @@ import { LEDGER, verifyLedger } from './seal'
 import { readCopy, readLines, restrictive } from './state'
 import { BUILTIN, loadToolMap, parseBuiltin, parseMap, WEB, type Entry, type ToolMap } from './toolmap'
 
-const CONTENT = { control: 'it would change AirLock itself', agent_settings: 'it changes the agent\'s own settings', destructive: 'the command can destroy work', downloads: 'it downloads something', read_only: 'the command only reads', network_path: 'the file is on another computer', sends_address: 'the web address could carry data out', sends_search: 'the search could carry data out' }
+const CONTENT = { control: 'it would change AirLock itself', agent_settings: 'it changes the agent\'s own settings', destructive: 'the command can destroy work', downloads: 'it downloads something', read_only: 'the command only reads', handoff: 'the lock goes with the message', project_check: 'the command only runs the project\'s own checks, and nothing from outside can have reached its files', network_path: 'the file is on another computer', sends_address: 'the web address could carry data out', sends_search: 'the search could carry data out' }
 type Same = 'yes' | 'no' | 'unknown'
 const facts = (d: Pick<Decision, 'status' | 'reason' | 'blast_radius' | 'output_taint_lineage'>): string => canonicalStringify([d.status, d.reason, d.blast_radius, [...d.output_taint_lineage].sort()])
 
@@ -52,7 +52,7 @@ export async function runReplay(args: readonly string[]): Promise<number> {
   if (then.sha256 !== (await sha256Hex(new Uint8Array(policy))) || then.sha256 !== context.policy_sha256) throw new Error('the saved policy is not the one the receipt names')
   // What was in the call led to another action than the tool's name alone.
   const { content, approval } = context
-  const moved = content !== undefined && (content === 'read_only' || [CONTROL, EGRESS, WEB.action].includes(receipt.action))
+  const moved = content !== undefined && (content === 'read_only' || content === 'project_check' || [CONTROL, EGRESS, WEB.action].includes(receipt.action))
   const entry = moved ? undefined : find(tool!, receipt.action, { ...parseBuiltin(builtin.toString('utf8')), entries: operator ? parseMap(operator.toString('utf8')) : new Map() })
   if (!entry && !moved && receipt.action !== `mcp.unmapped.${tool}`) throw new Error('the saved tool map does not lead to the action in the receipt')
   const taint = [...receipt.taint_lineage] as string[]
@@ -70,7 +70,12 @@ export async function runReplay(args: readonly string[]): Promise<number> {
   const all = answers(then, receipt.action, taint, step(entry), rights)
   if (approval) {
     const refused = all.every((d) => !d.allow)
-    say(refused ? `\nThe policy ${held ? 'does not allow this call by itself' : 'refuses this call after outside content'}, and a person approved it (code ${approval.id}, ${approval.scope === 'call' ? 'this one call' : 'file edits in one folder'}).` : '\nThe policy gives a DIFFERENT result: it did not refuse this call, so it needed no approval.')
+    say(refused ? `\nThe policy ${receipt.action.startsWith('mcp.unmapped.') ? 'has no rule for this tool' : held ? 'does not allow this call by itself' : 'refuses this call after outside content'}, and a person approved it (${approval.passkey ? `with the passkey ${approval.passkey.slice(0, 16)}, ` : ''}code ${approval.id}, ${approval.scope === 'call' ? 'this one call' : 'file edits in one folder'}).` : '\nThe policy gives a DIFFERENT result: it did not refuse this call, so it needed no approval.')
+    return refused ? 0 : 1
+  }
+  if (content === 'handoff') {
+    const refused = all.every((d) => !d.allow)
+    say(refused ? '\nThe policy refuses this call after outside content. AirLock let the message go, because the session that gets it is then marked too.' : '\nThe saved policy gives a DIFFERENT result: it allows this call by itself.')
     return refused ? 0 : 1
   }
   const same = compare(all, recorded)

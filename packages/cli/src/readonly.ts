@@ -3,8 +3,9 @@
 // a session can read files anyway. Everything here must be certain: a command that is not understood completely is not read-only,
 // and is refused as before. Git needs more than a look at the command, because settings in a repository can make
 // `git status` or `git diff` start a program.
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
+import { bashLines, elsewhere, reads, type Line } from './bashread'
 import { gitAt } from './git'
 
 /** Tools that start a new command. The ones that type into a running program are left out: nobody knows what reads the text there. */
@@ -103,35 +104,74 @@ function quiet(folder: string): boolean {
   return !/(?:^|\0)160000 /.test(gitAt(top, ['ls-files', '--stage', '-z'], 1500).toString('utf8'))
 }
 
-/** Whether the call only reads local files or Git's history, and starts nothing else. */
-export function readOnly({ tool, args, cwd }: { tool: string; args: unknown; cwd?: unknown }): boolean {
+const SCRIPTS = /^(?:test|lint|typecheck|type-check|build)$/
+/**
+ * A test, a lint, a type check or a build that the project itself defines, with nothing added that could choose other code. The caller has
+ * to know that nothing from outside can have reached the project's files: then outside content can only choose that they run.
+ */
+function projectCheck([name = '', ...rest]: readonly string[], folder: string): boolean {
+  const words = rest.filter((w) => !/^(?:-s|--silent)$/.test(w))
+  const line = words.join(' ')
+  if (/^(?:npm|pnpm|yarn)$/.test(name)) {
+    const script = words.length === 1 && words[0] === 'test' ? 'test' : words.length === 2 && words[0] === 'run' ? words[1]! : ''
+    const scripts = (JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? {}
+    return SCRIPTS.test(script) && Object.hasOwn(scripts, script)
+  }
+  // npx downloads what is not installed.
+  if (name === 'npx') return /^(?:tsc --noEmit|vitest run|jest|eslint \.)$/.test(line) && existsSync(join(folder, 'node_modules/.bin', words[0]!))
+  if (name === 'cargo') return /^(?:test|check|clippy|build)$/.test(line)
+  if (name === 'go') return /^(?:test|vet|build) \.\/\.\.\.$/.test(line)
+  return name === 'pytest' && words.every((w) => /^-(?:q|x|v)$/.test(w))
+}
+
+/**
+ * Whether the call only reads local files or Git's history, and starts nothing else. With `checks`, it may also run the project's own checks.
+ * `bash` is for a tool that is certain to be Bash or zsh.
+ */
+export function readOnly({ tool, args, cwd, bash }: { tool: string; args: unknown; cwd?: unknown; bash?: boolean | undefined }, checks = false): boolean {
   try {
     if (!STARTS.has(tool) || args === null || typeof args !== 'object' || Object.keys(args).some((k) => !HARMLESS.has(k))) return false
     const given = args as Record<string, unknown>
     const text = COMMAND.map((k) => given[k]).filter((v) => v !== undefined)
     const from = given.workdir ?? cwd
     if (text.length !== 1 || typeof text[0] !== 'string' || typeof from !== 'string' || !isAbsolute(from)) return false
-    const lines = plainLines(text[0].trim())
+    const certain = bash === true && tool === 'Bash'
+    const lines: readonly Line[] | undefined = certain ? bashLines(text[0].trim()) : plainLines(text[0].trim())?.map((words) => ({ words: words.map((w) => ({ text: w, glob: false, quoted: false })), after: '', before: '' }))
     if (!lines) return false
-    let folder = from
+    // Where the command may be by now. After `x && cd y`, that is either folder.
+    let folders = [from]
+    let sure = true
     const looked = new Set<string>()
-    for (const [name = '', ...rest] of lines) {
-      // Opening a path on another computer is a network request.
-      if (rest.some((w) => /(?:^|=)(?:\/\/|\/\?|\\\\)/.test(w) || /:\/\//.test(w))) return false
+    for (const { words, after, before } of lines) {
+      const [first, ...others] = words
+      const name = first!.text
+      const rest = others.map((w) => w.text)
+      if (certain && (first!.quoted || first!.glob || !/^\w+$/.test(name))) return false
+      if (after === ';') sure = true
+      if (elsewhere(certain ? name : '', others)) return false
       if (name === 'cd') {
-        const to = rest.length === 1 ? go(folder, rest[0]) : undefined
-        if (to === undefined) return false
-        folder = to
+        if (rest.length !== 1 || others[0]!.glob) return false
+        const to = folders.map((f) => go(f, rest[0]))
+        if (to.includes(undefined)) return false
+        folders = [...new Set([...(!sure || after === '|' || before === '|' ? folders : []), ...(to as string[])])]
       } else if (name === 'git') {
-        const at = gitLooks(rest, folder)
-        if (at === undefined) return false
-        looked.add(at)
+        for (const f of folders) {
+          const at = gitLooks(rest, f)
+          if (at === undefined) return false
+          looked.add(at)
+        }
+      } else if (checks && folders.length === 1 && folders[0] === from && !others.some((w) => w.glob) && projectCheck([name, ...rest], from)) {
+        // Judged above.
+      } else if (certain) {
+        if (!reads(name, others)) return false
       } else {
         const flags = Object.hasOwn(READERS, name) ? READERS[name]! : undefined
         if (!flags || !rest.every((w) => !w.startsWith('-') || flags.test(w))) return false
       }
+      // Only `;` starts afresh. After anything else, what comes next may not run.
+      if (before !== ';' && !((before === '&&' || !certain) && name === 'cd' && sure)) sure = false
       // cmd.exe looks for a program in the current folder first.
-      if (['', '.exe', '.com', '.cmd', '.bat', '.ps1'].some((end) => existsSync(join(folder, `${name}${end}`)) && statSync(join(folder, `${name}${end}`)).isFile())) return false
+      if (folders.some((folder) => ['', '.exe', '.com', '.cmd', '.bat', '.ps1'].some((end) => existsSync(join(folder, `${name}${end}`)) && statSync(join(folder, `${name}${end}`)).isFile()))) return false
     }
     return [...looked].every(quiet)
   } catch {

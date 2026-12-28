@@ -200,7 +200,7 @@ jobs:
         run: |
           git fetch origin "$HEAD"
           git fetch origin "+refs/notes/airlock/$HEAD:refs/notes/airlock/$HEAD" || true
-          npx -y @victorydriveventures/airlock-mcp@0.1.16 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
+          npx -y @victorydriveventures/airlock-mcp@0.1.17 commit verify --commit "$HEAD" --base "$BASE" --allowed-signers .github/airlock-signers
 ```
 
 The signers list comes from the base branch, so a pull request cannot add a key for itself. GitHub takes the workflow file from the pull
@@ -241,7 +241,13 @@ AirLock refuses a connected server's tools until it has rules for them. For thes
 
 ```sh
 npx @victorydriveventures/airlock-mcp service add notion     # also: list, remove
+npx @victorydriveventures/airlock-mcp service add --found    # since 0.1.17: every server your agents already have
 ```
+
+`service found` shows the MCP servers in the settings of Claude Code, Codex, Copilot CLI and Antigravity, and in this folder's `.mcp.json`, and changes nothing.
+`service add --found` adds the rules for those AirLock knows, and `setup` offers the same. AirLock knows a server by its address or package, not by its name, so
+one that only calls itself `notion` gets no rules. The rules hold in every project and session. Run it again after an update to get newer tool lists; rules
+you added yourself stay.
 
 **\* Not tested on a real account yet (26 of 56).** Their rules use the tool list the server gave, the vendor's documentation or the
 code of the server the vendor publishes, on 2026-12-24. They were tested against a stand-in server with the same tool names, in
@@ -255,7 +261,7 @@ Your agent talks to the service directly, so nothing passes through AirLock's ma
 | Reads what others wrote, such as messages and pages | Allowed. After that, commands and changes are refused in that session |
 | Changes something, such as sending a message | Allowed until then |
 | Is on the service's refused list: such as merging, deleting records, moving money, deciding who has access, changing security settings, or running any code or API call it is given. `service add` prints the list | Refused |
-| Anything else, including tools the service adds later | Refused |
+| Anything else, including tools the service adds later | Refused. Since 0.1.17, a person can [approve one call](#allow-one-refused-call) |
 
 So an agent that has read a page, an issue or a channel cannot edit or post in the same session, unless you [approve the call](#allow-one-refused-call).
 A documentation lookup counts as outside content too, and Playwright can open and read pages but not click or type.
@@ -294,6 +300,12 @@ be sure, so it still refuses a command with variables, wildcards, an output file
 repository's own settings or hooks can make Git start a program (such as `core.fsmonitor` or `diff.external`), and where there are submodules.
 In Devin these commands stay refused, because Devin does not tell AirLock which folder a command runs in.
 
+**In Claude Code, more of them run** (since 0.1.17), because its `Bash` tool is certain to be Bash or zsh:
+
+- **More programs that only read,** such as `sed`, `cut`, `sort`, `uniq`, `diff`, `find`, `jq` and `rg`, without the options that write a file or start a program.
+- **More of the shell's language:** patterns in quotes, several lines, `src/*.ts`, `~/`, and a variable with a name of one letter that the same command sets.
+- **Still refused:** `$(...)`, loops, here-documents, writing to a file, and scripts such as `python -c`.
+
 ### Commands that can destroy work
 
 `rm -rf` on your whole project or outside it, a forced push, `git reset --hard`, `terraform destroy`, `DROP TABLE` and similar commands wait for a person,
@@ -312,10 +324,48 @@ The refusal ends with a code. In your own terminal:
 ```sh
 npx @victorydriveventures/airlock-mcp approve 4f2a1c9e                # this exact call, once
 npx @victorydriveventures/airlock-mcp approve 4f2a1c9e --edits 15     # or file edits in this project, for 15 minutes
+npx @victorydriveventures/airlock-mcp trust 4f2a1c9e                  # or trust the sites this session has read, until it ends
+npx @victorydriveventures/airlock-mcp session reset 4f2a1c9e          # or forget everything this session has read (since 0.1.17; before: --session <id>)
 ```
 
 It shows you the whole call first. The agent cannot run this itself, the session stays marked, and the receipt says that you approved it. Payments
 and customer records can't be approved this way. [What it covers](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/packages/cli/README.md#approve-and-web).
+
+`trust` is new in 0.1.17. It lists the sites and services the session has read, and once you agree, they no longer stop commands and edits in that
+session, for at most 12 hours. Whoever can write on those sites can then instruct your agent, so don't use it for sites where strangers write.
+Reading anything else locks the session again. Web searches can't be trusted.
+
+Also new in 0.1.17:
+
+- **A trusted site.** Run `npx @victorydriveventures/airlock-mcp trust site docs.example.com` in a project's folder. For 30 days (`--days`, at most 90), reading that site doesn't
+  lock sessions in that project. It takes a passkey. Choose only sites where strangers can't post, such as your own documentation. AirLock refuses the best known ones where
+  they can, such as GitHub, npm and Stack Overflow, but can't know them all. `trust list` and `trust remove` show and end it.
+- **Messages between your sessions** (Claude Code). A session that has read outside content can still send a message to another session on the same computer. That session
+  is then locked as well, for the same sites and services, so you can trust them there in the same way. AirLock must also run in the other session, and it must have had a
+  prompt in the last 24 hours. A message that AirLock didn't see being sent, such as one from another computer, locks the session too.
+- **A tool without a rule** can be approved for one call. If its name says that it can delete, pay, publish, run code or change access, that takes a passkey. What it
+  answers counts as outside content. Tools on a service's refused list can't be approved.
+- **Signs of an injection.** When an answer holds hidden characters, or text such as "ignore all previous instructions", you get a warning, and that session can no longer be
+  trusted as a whole. This is a list of patterns that misses most careful attacks, so nothing depends on it: outside content locks the session either way.
+- **Pages from your own computer** (`localhost`, `127.0.0.1`), such as your development server, no longer lock the session when a web tool or the browser opens them, as was
+  already so for `curl`. AirLock can't tell when such a page shows text from outside, such as comments from a database. Other addresses in your network still lock it.
+- **Your project's own checks**, such as `npm test`, `npm run lint` or `cargo test`, still run after outside content, with nothing added to the command. They stop if the
+  session has downloaded something with a command, cloned a repository, or changed anything since.
+
+### Ask for a passkey
+
+New in 0.1.17. A program can type a code into a terminal, but it cannot give your PIN, face or finger. Add a passkey, and approvals ask for that:
+
+```sh
+npx @victorydriveventures/airlock-mcp passkey add laptop
+```
+
+`approve` then opens a page on your own computer. It shows the exact call, and your passkey signs that call only, for one use. `trust`,
+`service rule`, `web allow`, `pin approve` and `session reset` ask for it too. The receipt says which passkey approved the call.
+
+- **Add a second one as a spare.** Adding or removing a passkey needs one that you already have.
+- **It does not stop everything.** A program that runs as you can still delete or replace the list of your passkeys. [Known limits](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/SECURITY.md#known-limits).
+- It needs a browser on the same computer, and a passkey that makes ES256 signatures.
 
 ## Keep a copy your computer cannot change
 
@@ -406,9 +456,10 @@ proof that the policy is safe.
 
 ## Trial: files that someone else wrote
 
-AirLock treats every local file as trusted, although a README in a repository you just cloned can carry instructions like a web
-page. Since 0.1.11 it notes when an agent reads a file from an installed package, your Downloads folder, or a repository that was
-cloned and in which nobody has committed on this computer. It also notes which later actions it would have blocked. **It only
+AirLock treats most local files as trusted, although a README in a repository you cloned can carry instructions like a web
+page. Since 0.1.17, two kinds count as outside content: files in a repository that the same session cloned from someone else, and text documents of installed
+packages. For the rest there is a trial. Since 0.1.11 it notes when an agent reads a file from an installed package, your Downloads folder, or a repository that was
+cloned and in which nobody has committed on this computer. It also notes which later actions it would have blocked. **The trial only
 records this and blocks nothing.** Your receipts page shows the counts. It sees files opened with a reading tool, not `cat` in a
 shell command or a search.
 

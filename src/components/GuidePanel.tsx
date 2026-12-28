@@ -8,19 +8,21 @@ import { ViewHeading } from './ViewHeading'
 
 const TOPICS: { id: string; title: string; body: ReactNode }[] = [
   { id: 'refused', title: 'My agent was refused. What now?', body: <>
-    <p>The message names the rule and the reason. The usual one: the agent read a web page, so shell commands and file edits are off for the rest of that session.</p>
+    <p>The message names the rule and the reason. The usual one: the agent read a web page, so file edits and most shell commands are off for the rest of that session. If it says that a person has to approve the call, the command can destroy work, or would change the agent’s own settings.</p>
     <p><strong>To allow just that call,</strong> read it and approve it in your own terminal, with the code from the message. Then tell the agent to try again:</p>
     <Code>{`${NPM} approve <code>`}</Code>
     <p>For an edit, add <code>--edits 15</code> to allow file edits in that project for 15 minutes.</p>
     <p><strong>Start a new session</strong> to get everything back. If you have checked what the agent read, you can clear the session yourself:</p>
-    <Code>{`${NPM} session reset --session <id>`}</Code>
+    <Code>{`${NPM} session reset <code>`}</Code>
     <p>To see what caused a refusal, use the receipt’s number:</p>
     <Code>{`${NPM} receipt replay 12`}</Code>
   </> },
   { id: 'default', title: 'What does it allow by default?', body: <ul>
     <li><strong>Reading files and searching code:</strong> allowed.</li>
-    <li><strong>Reading the web:</strong> allowed, but it turns off the two below. After that, the agent can still search, and open pages it has opened before or that a search found. Any other address could carry data out, so it is refused.</li>
-    <li><strong>Shell commands and file edits:</strong> allowed until the session reads the web. Commands that can destroy work, such as deleting your whole project or a forced push, always wait for your approval.</li>
+    <li><strong>Reading the web:</strong> allowed, but it limits shell commands and file edits, as below. After that, the agent can still search, and open pages it has opened before or that a search found. Any other address could carry data out, so it is refused.</li>
+    <li><strong>Shell commands and file edits:</strong> allowed until the session reads the web. After that, commands that only read still run, such as <code>git log</code>, <code>git diff</code> and <code>ls</code>. In Devin they don’t, because it doesn’t say which folder a command runs in.</li>
+    <li><strong>Commands that can destroy work, and changes to the agent’s own settings:</strong> always wait for your approval. Deleting your whole project, a forced push and <code>npm publish</code> are examples.</li>
+    <li><strong>Claude in Chrome:</strong> opening and reading pages is allowed. After that, clicking and typing need your approval, one call at a time.</li>
     <li><strong>Tools nobody has classified,</strong> including your other MCP servers: refused until you add rules for them.</li>
   </ul> },
   { id: 'mcp', title: 'Allow one of my own MCP tools', body: <>

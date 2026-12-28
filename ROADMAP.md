@@ -1,7 +1,7 @@
 # Roadmap
 
-**Part 1 is in version 0.1.15. Nothing else on this page is built yet.** It says what we plan to try, and what each idea can't do. What
-AirLock does today is in the
+**Part 1 is in versions 0.1.15 and 0.1.16, and the benchmark in part 4 is published. Parts 2 and 3 are not built yet.** This page says
+what we plan to try, and what each idea can't do. What AirLock does today is in the
 [README](README.md) and in [the package's own page](packages/mcp/README.md).
 
 The aim is a signed, checkable record of what your coding agents did before you merge.
@@ -14,7 +14,7 @@ requests compares each changed file with the receipts:
 | Result | Meaning |
 |---|---|
 | Covered | An unbroken chain of recorded agent edits leads from the old version of the file to the new one |
-| During a command | The file changed while a recorded shell command was running. In the next version, not released yet |
+| During a command | The file changed while a recorded shell command was running. Since 0.1.16 |
 | Partly covered | Some edits were recorded, but something else also changed the file |
 | Unknown | No recorded edit explains the change |
 
@@ -24,10 +24,10 @@ the computer. The first version is for Claude Code and Codex.
 **What it can't do:** tell a person's own edit from an agent that got around AirLock. Both are "unknown".
 
 **Done:** it catches the planted bypasses in a [public test repository](https://github.com/victory-drive-ventures/airlock-coverage-test).
-**Not good enough yet:** in 0.1.15, files changed by a shell command or a formatter are always "unknown", and that is common. We looked at 120 of our own
+**Not good enough yet:** in 0.1.15, files changed by a shell command or a formatter were always "unknown", and that is common. We looked at 120 of our own
 commits from December 20 to 26, 2026. An agent had used its edit tool on at most 231 of the 977 changed files (24%), so the rest could
-not have been "covered". Only 7 commits could have passed with `--require-covered`. The next version shows
-which files changed during a recorded command, as a weaker label of its own. We do not know yet how much that leaves unknown. Until
+not have been "covered". Only 7 commits could have passed with `--require-covered`. Since 0.1.16, files that
+changed during a recorded command have a weaker label of their own. We have not measured yet how much that leaves unknown. Until
 then, use the labels to choose what to review, not to block every merge.
 
 ## 2. Use a shared format

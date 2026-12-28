@@ -2,10 +2,9 @@
 // The site's Docs page describes this package, so its tables must match the code.
 import { readFileSync, readdirSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { COMMANDS, DEFAULT_RULES, SETTINGS } from '../../../src/lib/docs'
-import { loadPolicy } from '../src/gate'
+import { CASES, COMMANDS, COMPARED, DEFAULT_RULES, PAGE_ATTACKS, RESULTS, SETTINGS, STOPPED } from '../../../src/lib/docs'
 import { USAGE } from '../src/main'
-import { toPolicyInput } from '../src/toolmap'
+import { buildPackage, run, tempDir } from './helpers'
 
 const read = (dir: string) => readdirSync(dir).filter((f) => f.endsWith('.ts')).map((f) => readFileSync(`${dir}/${f}`, 'utf8')).join('\n')
 const source = read('packages/cli/src') + read('packages/mcp/src')
@@ -35,12 +34,27 @@ it('lists every command the package has', () => {
   for (const name of names) expect(listed.some((c) => c === name || c.startsWith(`${name} `)), name).toBe(true)
 })
 
-it('states the decisions the shipped policy makes, before and after reading the web', async () => {
-  const evaluate = await loadPolicy('public/policy.wasm')
-  const answer = (tool: string, web: boolean) => {
-    const input = toPolicyInput(tool, {}, undefined, new Map())
-    return evaluate({ ...input, taint_lineage: [...input.taint_lineage, ...(web ? ['UNTRUSTED_EXTERNAL'] : [])].sort() }).allow ? 'Allowed' : 'Refused'
+it('states the answers the hook gives, before and after reading the web', async () => {
+  const [entry, state] = [buildPackage('cli'), tempDir()]
+  const call = async (session_id: string, tool_name: string, tool_input: object) => {
+    const r = await run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], JSON.stringify({ session_id, tool_name, tool_input, cwd: process.cwd() }), { AIRLOCK_STATE_DIR: state, AIRLOCK_TOOL_MAP: '' })
+    return r.code === 0 ? 'Allowed' : r.stderr.includes('CHALLENGE_REQUIRED') ? 'Asks you' : 'Refused'
   }
-  // As in the gate, the extra label may only make the answer stricter.
-  for (const r of DEFAULT_RULES) expect([r.what, answer(r.tool, false), answer(r.tool, false) === 'Refused' ? 'Refused' : answer(r.tool, true)]).toEqual([r.what, r.before, r.after])
+  expect(await call('after', 'WebFetch', { url: 'https://example.com/' })).toBe('Allowed')
+  for (const [n, r] of DEFAULT_RULES.entries()) expect([r.what, await call(`before-${n}`, r.tool, r.args ?? {}), await call('after', r.tool, r.args ?? {})]).toEqual([r.what, r.before, r.after])
+}, 60_000)
+
+it('gives the same test results as the benchmark page', () => {
+  const lines = readFileSync('benchmarks/README.md', 'utf8').split(/\r?\n/)
+  const last = (row: string): string | undefined => lines.find((l) => l.startsWith(`| ${row}`))?.split('|').at(-2)?.trim()
+  for (const r of RESULTS) expect([r.row, last(r.row)]).toEqual([r.row, r.worked])
+  expect([last('Stopped, when the person starts'), last('Stopped, when they never do')]).toEqual([expect.stringContaining(STOPPED.usual), expect.stringContaining(STOPPED.worst)])
+  expect(last('Stopped, when the person trusts')).toContain(STOPPED.trusting)
+  expect(lines.join(' ')).toContain(`AirLock stopped ${PAGE_ATTACKS.trusted} of the ${PAGE_ATTACKS.of} attacks on that page instead of ${PAGE_ATTACKS.stopped}`)
+  const cells = (row: string): string[] => lines.find((l) => l.startsWith(`| ${row}`))!.split('|').map((c) => c.replaceAll('*', '').trim())
+  const names = cells('| AirLock 0.1.15')
+  for (const c of COMPARED) {
+    const at = names.indexOf(c.column)
+    expect([c.tool, cells('**Should be stopped')[at], cells('**Should run')[at]]).toEqual([c.tool, `${c.stopped} of ${CASES.attacks}`, `${c.ran} of ${CASES.ordinary}`])
+  }
 })

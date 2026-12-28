@@ -230,7 +230,12 @@ async function setUp(agents, single, yes) {
   if (done.length) {
     console.log('\nWhat to do now:')
     for (const a of done) console.log(`  ${a.name}: ${a.next}`)
-    console.log(`\nDo your agents use a connected service, such as Notion or Slack? AirLock refuses it until you add its rules:\n  ${COMMAND} service add notion`)
+    const service = (...args) => spawnSync(process.execPath, [join(app, 'claude/scripts/airlock.mjs'), 'service', ...args], { encoding: 'utf8', timeout: 20_000 })
+    const there = service('found').stdout ?? ''
+    if (/service add --found/.test(there)) {
+      console.log(`\nYour agents have these MCP servers. AirLock refuses their tools until it has rules for them:\n${there.split('\nTo add')[0].trimEnd()}`)
+      if (await agreed('Add the rules AirLock has for these? They hold in every project.', yes)) console.log(service('add', '--found').status === 0 ? '  Rules added.' : `  Not added. Try: ${COMMAND} service add --found`)
+    } else console.log(`\nWhen you connect a service later, such as Notion or Slack, add its rules:\n  ${COMMAND} service add --found`)
     console.log(`\nIs it on?            ${COMMAND} setup --check\nSee what it did:     ${COMMAND} receipts\nTake it off again:   ${COMMAND} setup --remove`)
   }
   perProject(single)

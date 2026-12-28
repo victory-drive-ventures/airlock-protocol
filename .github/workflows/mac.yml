@@ -41,6 +41,9 @@ jobs:
       - name: sh
         if: ${{ !cancelled() }}
         run: /bin/sh check.sh
+      - name: trusted websites and messages between sessions
+        if: ${{ !cancelled() }}
+        run: node check-new.mjs
 
   # The real Claude Code, Codex and Copilot tools, with a stand-in model. No account or key is used.
   agents:

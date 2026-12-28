@@ -52,6 +52,8 @@ export function helperOf(payload: unknown, app: string | undefined, session: str
 }
 
 export interface CallFacts {
+  /** Whether a tool named `Bash` is certain to be Bash or zsh. */
+  readonly bash?: boolean
   readonly helper?: Helper | null
   readonly agent?: string | null
   readonly app?: ReceiptContext['app']
@@ -72,8 +74,8 @@ export function buildContext(receipt: string, call: { tool: string; args: unknow
 const HEX = /^[0-9a-f]{64}$/
 const actions = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.every((a) => typeof a === 'string' && /^[a-z0-9_.-]{1,200}$/.test(a)))
 /** Every reason, so that TypeScript notices one that is missing here. */
-const CONTENT = Object.keys({ control: 1, agent_settings: 1, destructive: 1, downloads: 1, network_path: 1, sends_address: 1, sends_search: 1, read_only: 1 } satisfies Record<NonNullable<ReceiptContext['content']>, 1>)
-const goodApproval = (a: NonNullable<ReceiptContext['approval']>): boolean => /^[0-9a-f]{8}$/.test(a.id) && (a.scope === 'call' || a.scope === 'edits')
+const CONTENT = Object.keys({ control: 1, agent_settings: 1, destructive: 1, downloads: 1, network_path: 1, sends_address: 1, sends_search: 1, read_only: 1, project_check: 1, handoff: 1 } satisfies Record<NonNullable<ReceiptContext['content']>, 1>)
+const goodApproval = (a: NonNullable<ReceiptContext['approval']>): boolean => /^[0-9a-f]{8}$/.test(a.id) && (a.scope === 'call' || a.scope === 'edits') && (a.passkey === undefined || /^[\w-]{43}$/.test(a.passkey))
 const goodLease = (l: NonNullable<ReceiptContext['lease']>): boolean => (l.sha256 === null || HEX.test(l.sha256)) && (l.refused === undefined || /^[a-z_]{1,40}$/.test(l.refused)) && actions(l.parent) && actions(l.requested)
 /** Only the known fields come back, so nothing else in a pending file can reach the ledger. */
 export function parseContext(raw: string): ReceiptContext | null {
@@ -85,7 +87,7 @@ export function parseContext(raw: string): ReceiptContext | null {
     const map = decided ? { builtin_sha256: tool_map.builtin_sha256, operator_sha256: tool_map.operator_sha256 } : null
     const named = decided ? HEX.test(policy_sha256) && HEX.test(map!.builtin_sha256) && (map!.operator_sha256 === null || HEX.test(map!.operator_sha256)) : policy_sha256 === null && tool_map === null
     const ok = v === 1 && named && (check === undefined || (decided && HEX.test(check))) && (local === undefined || local === 'read' || local === 'would_refuse') && (lease === undefined || goodLease(lease)) && (content === undefined || (decided && CONTENT.includes(content))) && (approval === undefined || (decided && goodApproval(approval))) && [receipt_sha256, mac].every((h) => HEX.test(h)) && alg === 'HMAC-SHA256' && /^[0-9a-f]{16}$/.test(kid) && (agent === null || /^(main|[0-9a-f]{12})$/.test(agent)) && (app.mode === null || MODE.test(app.mode)) && (app.model === null || MODEL.test(app.model)) && (call === null || HEX.test(call)) && (project === undefined || HEX.test(project))
-    return ok ? { v, receipt_sha256, policy_sha256, ...(check !== undefined && { policy_check_sha256: check }), ...(local !== undefined && { local }), ...(lease !== undefined && { lease: { sha256: lease.sha256, ...(lease.refused !== undefined && { refused: lease.refused }), ...(lease.parent && lease.requested && { parent: lease.parent, requested: lease.requested }) } }), ...(content !== undefined && { content }), ...(approval !== undefined && { approval: { id: approval.id, scope: approval.scope } }), tool_map: map, action: { alg, kid, mac }, agent, app: { mode: app.mode, model: app.model }, call, outcome: null, ...(project !== undefined && { project }) } : null
+    return ok ? { v, receipt_sha256, policy_sha256, ...(check !== undefined && { policy_check_sha256: check }), ...(local !== undefined && { local }), ...(lease !== undefined && { lease: { sha256: lease.sha256, ...(lease.refused !== undefined && { refused: lease.refused }), ...(lease.parent && lease.requested && { parent: lease.parent, requested: lease.requested }) } }), ...(content !== undefined && { content }), ...(approval !== undefined && { approval: { id: approval.id, scope: approval.scope, ...(approval.passkey !== undefined && { passkey: approval.passkey }) } }), tool_map: map, action: { alg, kid, mac }, agent, app: { mode: app.mode, model: app.model }, call, outcome: null, ...(project !== undefined && { project }) } : null
   } catch {
     return null
   }

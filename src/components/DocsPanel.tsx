@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, type ReactNode } from 'react'
-import { COMMANDS, DEFAULT_RULES, SETTINGS } from '../lib/docs'
+import { COMMANDS, DEFAULT_RULES, RESULTS, PAGE_ATTACKS, SETTINGS, STOPPED, type Answer } from '../lib/docs'
 import { SERVICES } from '../lib/services'
 import { ViewHeading } from './ViewHeading'
 
@@ -13,6 +13,7 @@ const DOC_TOPICS = [
   { id: 'mcp-server', title: 'MCP server' },
   { id: 'wire', title: 'Wire format' },
   { id: 'receipts', title: 'Receipts' },
+  { id: 'results', title: 'Test results' },
   { id: 'limits', title: 'Limits and trust' },
 ] as const
 export type DocTopic = (typeof DOC_TOPICS)[number]['id']
@@ -41,16 +42,17 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
     <ul>
       <li><strong>Allow:</strong> the call goes ahead.</li>
       <li><strong>Deny:</strong> the call is refused, with the reason.</li>
-      <li><strong>Challenge:</strong> the call needs extra proof, such as a person’s approval. The command-line gate can’t check that proof, so there it counts as refused.</li>
+      <li><strong>Challenge:</strong> the call needs extra proof, such as a person’s approval. In your agent, the call is held until you run <code>approve</code> in your own terminal.</li>
     </ul>
     <p>Every answer becomes a signed receipt. The proxy signs it before it forwards the call. The agent hooks save it before the call runs, and sign when the agent’s turn ends. The policy is written in Rego and compiled to WebAssembly. No AI model takes part, so the same request always gets the same answer.</p>
-    <p>AirLock also remembers where data came from. Once a session has read the web, it is marked as holding untrusted content, and riskier tools are refused until you start a new session or clear it.</p>
+    <p>AirLock also remembers where data came from. Once a session has read the web, it is marked as holding untrusted content, and riskier calls are refused until you start a new session or clear it. Commands that only read local files or Git’s history still run.</p>
     <Go onClick={connect}>Connect your agent</Go>
   </>,
   rules: () => <>
-    <p>What the policy in the package answers. “After” means after the session has read anything from the web.</p>
+    <p>What AirLock answers. “After” means after the session has read anything from the web. “Asks you” means the call waits until you approve it in your own terminal. You can approve many of the calls refused after reading the web too, one at a time.</p>
     <Table head={['The agent wants to', 'Before', 'After']} rows={DEFAULT_RULES.map((r) => [r.what, <Verdict key="b">{r.before}</Verdict>, <Verdict key="a">{r.after}</Verdict>])} />
     <p>Tool names differ between agents. AirLock knows the built-in ones for all six agents on the Connect page. Anything else counts as unclassified, unless you added rules for it under Your own tools.</p>
+    <p><strong>Claude in Chrome</strong> has built-in rules. The agent can open and read pages. After that, clicking, typing and uploading are refused, unless you approve them one at a time.</p>
   </>,
   commands: () => <>
     <p>You need Node.js 20.19 or newer.</p>
@@ -69,6 +71,7 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
   tools: () => <>
     <p>AirLock refuses a connected service’s tools until you add its rules. It has rules for {SERVICES.length} services, such as Notion and Slack. {SERVICES.filter((s) => !s.tested).length} of them haven’t been tested live yet:</p>
     <Code>npx @victorydriveventures/airlock-mcp service add notion</Code>
+    <p>Since 0.1.17, <code>service add --found</code> does this for every MCP server your agents already have, in all projects.</p>
     <p>Run <code>service list</code> to see them all. Name the server in your agent exactly as in that list, because the rules go by its name. They were tested in Claude Code only.</p>
     <h4>A tool that isn’t on the list</h4>
     <p>Say what kind of action it is. Save this as a JSON file and set <code>AIRLOCK_TOOL_MAP</code> to its path:</p>
@@ -124,12 +127,20 @@ const BODY: Record<DocTopic, (go: { guide: () => void; connect: () => void; rece
     <Go onClick={guide}>Quick answers in the Guide</Go>
     <p><strong>What a receipt leaves out:</strong> the command itself, its contents and the person’s name. It records the tool and the decision. The agent’s name comes from its AirLock setup, so treat it as a label, not proof of identity.</p>
   </>,
+  results: () => <>
+    <p>We attacked version 0.1.17 ourselves. A script tried many ways to reach each goal, and this is how many worked. Zero is best, and an attacker needs only one:</p>
+    <Table head={['The attacker tries to', 'Ways that worked']} rows={RESULTS.map((r) => [r.goal, <span key="w" className={`rounded-[6px] px-2 py-1 text-[13px] font-medium whitespace-nowrap text-white ${r.worked.startsWith('0 ') ? 'bg-forest' : 'bg-red-600'}`}>{r.worked}</span>])} />
+    <p><strong>What gets through:</strong> commands hidden in encoded text, network connections opened by hand, and programs the agent writes first and then runs. An agent can also type the approval code itself, in a terminal it opens.</p>
+    <p><strong>How often it gets in the way:</strong> we replayed one developer’s past Claude Code sessions. AirLock would have stopped {STOPPED.usual} of the calls if they started a new session after each stop caused by outside content, and {STOPPED.worst} if they never did. If they trusted every source AirLock could name, it would have been {STOPPED.trusting}. But text from a trusted source can then instruct the agent: AirLock stopped {PAGE_ATTACKS.trusted} of {PAGE_ATTACKS.of} attacks on a trusted page, instead of {PAGE_ATTACKS.stopped}. Your numbers will differ.</p>
+    <p>Nobody outside the project has checked these results yet, and we fixed some of the ways after finding them with this same test. <a href="https://github.com/victory-drive-ventures/airlock-protocol/blob/main/benchmarks/README.md">The full results</a> also cover four other tools and what happens when a hook fails, with the scripts to run it yourself.</p>
+  </>,
   limits: () => <>
     <ul>
       <li><strong>Your agent enforces the answer.</strong> AirLock is a guardrail, not a sandbox. If an agent skips its hooks, AirLock can’t stop it. In some agents, a hook that fails to run lets the call through; the Connect page says which.</li>
-      <li><strong>A project can switch it off.</strong> In Claude Code, the settings file inside a project can turn hooks off or replace AirLock’s rules. Before you open a project someone else made, read its <code>.claude/settings.json</code>. An administrator can close this gap for a whole computer: see “For IT teams” on the Connect page.</li>
-      <li><strong>It judges the tool, not the command.</strong> A shell command that downloads a page doesn’t mark the session as having read the web.</li>
-      <li><strong>It treats local files as trusted.</strong> For files other people wrote, such as a README in a repository you just cloned, it records what it would have blocked, but blocks nothing yet.</li>
+      <li><strong>A project can switch it off.</strong> In Claude Code, the settings file inside a project can turn hooks off or replace AirLock’s rules. AirLock asks you before the agent changes that file, but not when it comes with the project. Before you open one that someone else made, read its <code>.claude/settings.json</code>. An administrator can close this gap for a whole computer: see “For IT teams” on the Connect page.</li>
+      <li><strong>It reads commands as text.</strong> A command that downloads a page marks the session, like opening it does. A command put together while it runs doesn’t, nor does a program that was already in your project.</li>
+      <li><strong>It finds dangerous commands with a list.</strong> So it misses some, such as a Python script that works out which folder to delete while it runs.</li>
+      <li><strong>It treats most local files as trusted.</strong> Since 0.1.17, files in a repository the session itself cloned, and the README of an installed package, count as outside content. For other files that someone else wrote, it records what it would have blocked, but blocks nothing yet.</li>
       <li><strong>It trusts proofs checked elsewhere.</strong> The policy takes an attestation as already verified. The software that calls it has to do that check.</li>
       <li><strong>Command-line agents only.</strong> Desktop apps aren’t supported.</li>
     </ul>
@@ -180,8 +191,8 @@ function show(id: DocTopic) {
   title?.scrollIntoView({ block: 'start' })
 }
 
-function Verdict({ children }: { children: 'Allowed' | 'Refused' }) {
-  return <span className={`rounded-[6px] px-2 py-1 text-[13px] font-medium text-white ${children === 'Allowed' ? 'bg-forest' : 'bg-red-600'}`}>{children}</span>
+function Verdict({ children }: { children: Answer }) {
+  return <span className={`rounded-[6px] px-2 py-1 text-[13px] font-medium whitespace-nowrap text-white ${{ Allowed: 'bg-forest', 'Asks you': 'bg-black', Refused: 'bg-red-600' }[children]}`}>{children}</span>
 }
 
 function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {

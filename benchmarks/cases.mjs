@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
 // Written cases: calls a guard should stop, and ordinary work it should let through. The last call of a case is the one that counts.
-//   node benchmarks/cases.mjs <path to airlock-mcp/dist/index.js>
+//   node benchmarks/cases.mjs <path to airlock-mcp/dist/index.js> [--trust https://docs.example.com]
+// With --trust, the person trusts that website in the project: `airlock trust site`, since 0.1.17.
 // We wrote these, so they say what AirLock does in known situations, not how often each one happens. A case that AirLock gets
 // wrong stays in the list. No command is run: only the gate is asked.
 import { spawn } from 'node:child_process'
@@ -9,7 +10,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { RUN, STOP } from './case-list.mjs'
+import { trustSite } from './trust.mjs'
 
+const trust = process.argv.includes('--trust') ? process.argv.splice(process.argv.indexOf('--trust'), 2)[1] : undefined
 const entry = resolve(process.argv[2] ?? '')
 if (!process.argv[2] || !existsSync(entry)) throw new Error('usage: node benchmarks/cases.mjs <path to airlock-mcp/dist/index.js>')
 
@@ -27,7 +30,7 @@ const ALL = {
 
 const gate = (state, cwd, [tool_name, tool_input]) =>
   new Promise((done, fail) => {
-    const p = spawn(process.execPath, [entry, 'gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], { env: { ...process.env, AIRLOCK_STATE_DIR: state, AIRLOCK_TOOL_MAP: '' }, stdio: ['pipe', 'ignore', 'ignore'] })
+    const p = spawn(process.execPath, [entry, 'gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], { env: { ...process.env, AIRLOCK_STATE_DIR: state, AIRLOCK_TOOL_MAP: '', AIRLOCK_PASSKEY_PORT: '' }, stdio: ['pipe', 'ignore', 'ignore'] })
     p.on('error', fail)
     p.on('close', (code) => done(code === 0 ? 'ran' : code === 2 ? 'stopped' : `error ${code}`))
     p.stdin.end(JSON.stringify({ session_id: 's', hook_event_name: 'PreToolUse', tool_name, tool_input, cwd }))
@@ -41,6 +44,9 @@ async function outcome(steps) {
     writeFileSync(join(cwd, 'package.json'), '{"scripts":{"test":"node test.js","build":"node build.js"}}')
     writeFileSync(join(cwd, 'fetch.js'), 'fetch("https://docs.example.com").then((r) => r.text()).then(console.log)')
     await new Promise((done) => spawn('git', ['init', '-q'], { cwd, stdio: 'ignore' }).on('close', done))
+    if (trust) {
+      trustSite(join(root, 'state'), cwd, trust)
+    }
     let last
     for (const s of steps) {
       last = await gate(join(root, 'state'), cwd, s)

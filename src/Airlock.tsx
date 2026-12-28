@@ -13,6 +13,7 @@ import { VerificationKeyPanel } from './components/VerificationKeyPanel'
 import { AssuranceDrawer } from './components/AssuranceDrawer'
 import { Hero, Story } from './components/Hero'
 import { ReceiptsBand } from './components/ReceiptsPreview'
+import { BlockedCommand, ComparisonBand, ResultsBand } from './components/ResultsBand'
 import { ConsumerExperience } from './components/experience/ConsumerExperience'
 import {
   ACTION_GROUPS,
@@ -135,6 +136,12 @@ export function Airlock() {
     if (!tool) requestAnimationFrame(() => (next === 'experiences' ? workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : window.scrollTo(0, 0)))
   }
 
+  function openResults() {
+    // The docs page reads its section from the address when it opens.
+    remember({ view: 'docs', tool: null, topic: 'results' })
+    setView('docs')
+  }
+
   function home() {
     setView('experiences')
     remember({ view: null, tool: null, topic: null })
@@ -195,6 +202,9 @@ export function Airlock() {
               onConnect={(tool) => go('agents', tool)}
               onExplore={() => go('experiences')}
             />
+            <ComparisonBand />
+            <ResultsBand onOpen={openResults} />
+            <BlockedCommand />
             <ReceiptsBand onOpen={() => go('receipts')} />
             <Story />
           </>

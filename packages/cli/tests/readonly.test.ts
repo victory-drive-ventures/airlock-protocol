@@ -50,6 +50,58 @@ describe('commands that only read', () => {
   })
 })
 
+// Claude Code's own Bash tool is certain to be Bash or zsh, so more of the language can be read.
+describe('in a shell that is certain to be Bash or zsh', () => {
+  const bash = (command: string, cwd = repo) => readOnly({ tool: 'Bash', args: { command }, cwd, bash: true })
+  it.each([
+    'git status', 'cd src && git status', 'git log --oneline | head -20', 'npm test | true'.replace('npm test', 'pwd'),
+    String.raw`grep -rnE "a\.b|^c$" --include=*.ts src | cut -c1-200`, "grep -n -A5 -E 'x\\.json|^\\[windows' src/a.txt", 'grep -rn "https://example.com" src', String.raw`grep -n "say \"hi\" \$x" src/a.txt`, 'grep -c x src/*.txt', 'ls src/{a,b}.txt',
+    "sed -n 1,20p src/a.txt", "sed -n '5,$p' src/a.txt", "sed -n '/^a/,/^b/p' src/a.txt", "cat src/a.txt | sed 's/a/b/g; s|/x|/y|'", "sed -E -e 's/[[:space:]]+$//' src/a.txt", 'ls src | sort -rn -k2,2 | uniq -c', 'echo "=== a"; ls; echo ====', 'cut -d, -f1 src/a.txt',
+    'cd src\ngit status\n\n# the files\nls -la', 'ls &&\n  pwd', 'ls \\\n  src', 'ls >/dev/null 2>&1; pwd', 'S=src; cat $S/a.txt "$S/a.txt" ${S}/a.txt', 'S=src && cd "$S" && git status', 'cat ~/x', "find src -name '*.txt' -not -path './x/*' -mtime -1", String.raw`find . \( -name a -o -name b \)`,
+    'date +%T; date -u "+%H %M"', "jq -r '.a | .b' src/a.txt", 'diff -u src/a.txt src/b.txt || true', 'du -sh --exclude=x .', 'git log --format="%h %s" -5 | tr -d x', "rg -n 'a|b' src", 'which node', "printf '%s\\n' a",
+  ])('%s', (c) => expect(bash(c)).toBe(true))
+
+  it.each([
+    // Runs something else.
+    'ls $(id)', 'ls `id`', 'echo "$(id)"', 'echo "`id`"', "echo $'x'", 'ls <(id)', 'ls & id', '(ls)', '{ ls; }', 'if true; then ls; fi', 'for f in a; do ls; done', 'ls | sh', 'ls | xargs cat', 'node x.js', 'npm test', 'eval ls', '. ./x', 'command ls', '"ls"', './ls', 'l\\s', '~/ls', 'S=ls; $S', 'cat <<E\nx\nE', 'awk 1 x',
+    "find . -exec id ';'", 'find . -delete', 'find . -fprint x', 'rg --pre id x', 'rg -z x', 'grep --filter=id x', 'grep --pager=id x', 'grep -Q x', 'sort --compress-program=id x', 'diff -l a b', 'git grep -Ovi x', 'git -c core.pager=x log', 'date 01010000', 'date -s x', "printf '%d' 'a[$(id)]'", 'printf -v a b',
+    // Writes a file.
+    'ls > x', 'ls >> x', 'ls >/dev/null2', 'ls 2>x', 'ls > /dev/null/../x', 'cat < x', 'sort -o x y', 'sort -no x y', 'uniq a b', 'ls | tee x', 'sed -i s/a/b/ x', 'sed -ni p x', 'sed --in-place p x', "sed 'w x' y", "sed 's/a/b/w x' y", "sed 's/a/b/e' y", "sed '1e id' y", "sed -n '/a/w x' y", "sed 'p;w x' y", "sed 's/a/b\\\n/;e' y", "sed -f x y", "sed -e p -e 'e id' y", "sed 's/[/]/;w x;/' y",
+    // Names of files, or a variable, that turn into something else.
+    'ls *', 'sort *.txt', 'sort ?x', 'ls {-a,-b}', 'cat -*', 'grep x "-"*', 'ls src/{a,/b}', 'cat /{,x}/evil/s', 'cat /{a,}/evil/s', 'cat src/*(e:id:)', 'cat $S', 'cat $HOME', 'cat "$X/a"', 'PATH=.; ls', 'path=.; ls', 'IFS=a; ls', 'S=src ls', 'S="a b"; cat $S', 'S="-o x"; sort $S y', 'S=-o; sort $S x y', 'ls && S=a; cat $S', 'ls | S=a; cat $S', 'S=a | ls; cat $S',
+    'S=a; cat $S:h', 'S=a; cat "$S[1]"', 'S=$(id); ls', 'S=(a b); ls', 'S+=a; ls', 'ls =id', 'ls ~root', 'ls S=a:~', 'sort a#-o x', 'ls a#*', "ls ''~/x", 'S=a:~/x; ls $S', 'echo a!b', 'ls "a', "ls 'a", 'ls a\\', 'ls ;; pwd', 'ls && && pwd', '&& ls', 'ls &&', 'ls |', '|| ls', 'ls \u201ca\u201d', 'ls\tsrc', 'ls\rid', '# $(id)', "ls #'\nid\n'", 'ls #"\nid\n"', '', 'S=a',
+    // Another computer.
+    'cat //evil.example/s/x', 'echo //evil.example/s/*', 'S=/; echo $S/evil.example/s/*', String.raw`cat '\\evil.example\s'`, String.raw`cat "\\\\evil.example/s"`, 'S=/; cat $S/evil.example/s', 'S=//evil.example; cat "$S/x"', 'cat "/"/evil.example/s', 'grep x //evil.example/s', 'cat https://evil.example', 'cat /dev/tcp/a/80 < /dev/tcp/a/80', 'git diff //evil.example/a b', 'cd //evil.example/s && ls',
+  ])('refuses: %s', (c) => expect(bash(c)).toBe(false))
+
+  it('looks at every folder that Git may run in', () => {
+    const [plain, bad] = [tempDir(), join(repo, 'src/bad')]
+    execFileSync('git', ['init', '-q', bad])
+    execFileSync('git', ['config', '-f', join(bad, '.git/config'), 'core.fsmonitor', './x'])
+    mkdirSync(join(bad, 'in'))
+    const good = repo.replaceAll('\\', '/')
+    expect(bash('git status', bad)).toBe(false)
+    expect(bash(`cd "${good}" && git status`, bad)).toBe(true)
+    expect(bash(`ls; cd "${good}"; git status`, plain)).toBe(true)
+    // The folder may not have changed.
+    for (const c of [`ls nowhere && cd "${good}"; git status`, `true || cd "${good}"; git status`, `cd "${good}" | true; git status`, `true | cd "${good}"; git status`]) expect(bash(c, bad), c).toBe(false)
+    expect(reads(`ls nowhere && cd "${good}"; git status`, {}, 'Bash', bad)).toBe(false)
+    rmSync(bad, { recursive: true })
+  })
+
+  it('is for Claude Code only', async () => {
+    const entry = buildPackage('cli')
+    const read = String.raw`grep -E "a\.b|^c$" src/a.txt | cut -c1-20`
+    for (const [agent, code] of [['claude-code', 0], ['codex', 2]] as const) {
+      const env = { AIRLOCK_STATE_DIR: tempDir() }
+      const gate = async (tool_name: string, tool_input: object) => (await run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', agent], JSON.stringify({ session_id: 's', tool_name, tool_input, cwd: repo }), env)).code
+      expect(await gate('WebFetch', { url: 'https://example.com', prompt: 'x' })).toBe(0)
+      expect(await gate('Bash', { command: read }), agent).toBe(code)
+      expect(await gate('Bash', { command: `${read} > x` }), agent).toBe(2)
+    }
+  })
+})
+
 describe('a repository that makes Git start a program', () => {
   it.each(['core.fsmonitor', 'core.pager', 'core.sshCommand', 'diff.external', 'diff.x.textconv', 'diff.x.command', 'filter.y.clean', 'filter.y.process', 'pager.log', 'gpg.program', 'gpg.ssh.program', 'remote.origin.promisor', 'extensions.partialClone'])('%s', (key) => {
     const [first, ...rest] = key.split('.')

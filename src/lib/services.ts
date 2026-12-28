@@ -37,6 +37,8 @@ export interface Service {
 export const SERVICES: readonly Service[] = data.services
 /** What the rules are based on, for the page and the command. */
 export const listSource = (s: Service): string => (s.list === 'docs' ? `the tool list in ${s.name}'s documentation` : s.list === 'both' ? `${s.name}'s documentation and the tools its server offered` : s.list === 'code' ? `the tools in the server ${s.name} publishes` : `the tool list ${s.name} gave`)
+/** What a server's tools are called in the agent. The second name is the one Claude gives a service that was connected on claude.ai. */
+export const toolPrefixes = (s: Service): string[] => [`mcp__${s.id}__`, `mcp__claude_ai_${s.name.replace(/\W/g, '_')}__`]
 /** The policy action each group stands for. `blocked` has none, so the policy refuses it. */
 export const GROUP_RULES = {
   lookup: { action: 'mcp.storage.local_wasm_query', taint_lineage: ['INTERNAL_VERIFIED'] },

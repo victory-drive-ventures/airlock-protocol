@@ -7,7 +7,7 @@
 // No account or key is used: a stand-in model on 127.0.0.1 asks for a fixed list of tool calls. Everything is
 // installed in a temporary folder, and every agent gets its own temporary home folder.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,8 @@ import { dirname, join, resolve } from 'node:path'
 
 const { version: AIRLOCK } = createRequire(import.meta.url)('./check-version.cjs')
 const PACKAGE = process.argv[2] ? `file:${resolve(process.argv[2])}` : AIRLOCK
+/** Sessions can send each other messages since 0.1.17. */
+const MESSAGES = Number(AIRLOCK.split('-')[0].split('.')[2]) >= 17 || !AIRLOCK.startsWith('0.1.')
 const VERSIONS = { '@anthropic-ai/claude-code': '2.1.357', '@openai/codex': '0.180.0', '@github/copilot': '1.0.129' }
 
 const root = mkdtempSync(join(realpathSync(tmpdir()), 'airlock-agents-'))
@@ -97,8 +99,8 @@ const AGENTS = {
   'claude-code': {
     cli: 'claude',
     shell: (command) => ({ name: 'Bash', args: { command, description: 'test' } }),
-    // Nothing listens on port 9. The hook runs before the read is tried, and trying is enough to lock the shell.
-    web: () => ({ name: 'WebFetch', args: { url: 'http://127.0.0.1:9/page', prompt: 'x' } }),
+    // No such site exists. The hook runs before the read is tried, and trying is enough to lock the shell. Since 0.1.17, pages of this computer do not lock it.
+    web: () => ({ name: 'WebFetch', args: { url: 'https://airlock-test.invalid/page', prompt: 'x' } }),
     env: (port) => ({ ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: 'none', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' }),
     args: ['-p', 'go', '--allowedTools', 'Bash', 'WebFetch'],
   },
@@ -116,7 +118,7 @@ const AGENTS = {
   copilot: {
     cli: 'copilot',
     shell: (command) => ({ name: 'bash', args: { command, description: 'test' } }),
-    web: (port) => ({ name: 'web_fetch', args: { url: `http://127.0.0.1:${port}/page` } }),
+    web: () => ({ name: 'web_fetch', args: { url: 'https://airlock-test.invalid/page' } }),
     env: (port) => ({ COPILOT_PROVIDER_BASE_URL: `http://127.0.0.1:${port}/v1`, COPILOT_PROVIDER_API_KEY: 'none', COPILOT_MODEL: 'mock-model', COPILOT_AUTO_UPDATE: 'false', COPILOT_WEB_FETCH_ALLOW_LOCALHOST: '1' }),
     args: ['-p', 'go', '--allow-all-tools', '--allow-all-urls'],
   },
@@ -172,6 +174,7 @@ async function test(name, bin) {
     const ledger = join(home, '.airlock/ledger/airlock-ledger.ndjson')
     const text = existsSync(ledger) ? readFileSync(ledger, 'utf8') : ''
     check(name, 'a receipt records the refusal and names the agent', text.split('\n').some((l) => l.includes('"DENY"') && l.includes(`cli-gate@${name}:`)), text.slice(-600))
+    if (name === 'claude-code' && MESSAGES) check(name, 'the hook for messages ran at the prompt', existsSync(join(home, '.airlock/peers')) && readdirSync(join(home, '.airlock/peers')).length > 0, session.text.slice(-600))
     if (name !== 'copilot') await testWithoutNode(name, bin, home, work, env)
   } finally {
     model.server.close()
@@ -197,8 +200,8 @@ try {
 }
 for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.agent}: ${r.what}${r.ok ? '' : `\n      ${r.detail.slice(0, 1800)}`}`)
 const failed = results.filter((r) => !r.ok).length
-// Each of the three agents reports five results, two of them report one more, and the install reports one.
-const expected = 18 - 5 * unsupported.length
+// Each of the three agents reports five results, two of them report one more, Claude Code another one since 0.1.17, and the install reports one.
+const expected = 18 + (MESSAGES ? 1 : 0) - 5 * unsupported.length
 if (unsupported.length) console.log('::warning title=Not supported yet::Copilot CLI does not start on Intel Macs (github/copilot-cli#5782), so AirLock was not tested with it here')
 if (failed || results.length !== expected) {
   console.log(`${failed} failed, ${results.length} of ${expected} checks ran`)

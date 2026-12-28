@@ -38,6 +38,25 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "{{AIRLOCK_ENTRY}}",
+              "observe",
+              "--hook",
+              "user-prompt-submit",
+              "--agent",
+              "claude-code"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "*",

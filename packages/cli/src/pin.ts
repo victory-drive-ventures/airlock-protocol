@@ -8,6 +8,7 @@ import type { Readable } from 'node:stream'
 import { canonicalStringify } from '../../../src/lib/crypto'
 import { sha256 } from './context'
 import { err, oneLine, out } from './io'
+import { confirmed, hasPasskeys } from './passkey'
 import { readPin, writePin, type Definitions } from './state'
 
 const MAX_LINE = 64 * 1024 * 1024
@@ -206,12 +207,15 @@ async function approve(name: string): Promise<number> {
     out('Nothing to approve.\n')
     return 0
   }
-  const ask = createInterface({ input: process.stdin, output: process.stdout })
-  const answer = await ask.question(`\nTo approve this list, type ${name}: `)
-  ask.close()
-  if (answer.trim() !== name) {
-    out('Not approved. Nothing changed.\n')
-    return 1
+  if (hasPasskeys()) await confirmed({ v: 1, kind: 'pin.approve', name, list: hash(JSON.stringify(seen)) }, 'Approve these tools?', `Server: ${name}\nTools: ${Object.keys(seen).join(', ')}\n\nYour terminal shows what changed.`)
+  else {
+    const ask = createInterface({ input: process.stdin, output: process.stdout })
+    const answer = await ask.question(`\nTo approve this list, type ${name}: `)
+    ask.close()
+    if (answer.trim() !== name) {
+      out('Not approved. Nothing changed.\n')
+      return 1
+    }
   }
   // What was shown, even if a newer list has arrived since. A name listed twice stays refused. Earlier approvals stay,
   // because a server can offer each client a different list.

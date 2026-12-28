@@ -4,14 +4,17 @@
 import { randomBytes } from 'node:crypto'
 import { canonicalStringify } from '@airlock/tarmac'
 import type { Decision } from '../../../spec/airlock-pep'
+import { signsOf } from './signs'
 import { buildReceipt } from '../../../src/wire/index'
 import { agentTag, appFacts, buildContext } from './context'
 import { recordCommand } from './commandfiles'
 import { recordEdits } from './coverage'
 import { callId, gateSource, SEARCH_APPS, SEARCH_TOOLS, toToolCall, type ToolCall } from './gate'
-import { returnedAddresses } from './inspect'
+import { returnedAddresses, withShorter } from './inspect'
+import { runReceive } from './peers'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
-import { addLinks, callKey, callMarks, markCall, writePending } from './state'
+import { noteFailure, notePages } from './trust'
+import { addLinks, addSources, addTaint, readTaint, readTrusts, callKey, callMarks, markCall, writePending } from './state'
 
 const FINDINGS = {
   missing: { action: 'airlock.receipt.missing', reason: 'This tool ran, but AirLock has no record of checking it first.' },
@@ -35,7 +38,7 @@ async function noteSearch(v: unknown, app: string): Promise<number> {
   const failed = Boolean(payload.error) || (response as { success?: unknown } | null | undefined)?.success === false
   const ms = payload.duration_ms
   markCall(key, failed ? 'failed' : 'ran', Number.isSafeInteger(ms) && (ms as number) >= 0 ? String(ms) : '')
-  if (!failed && marks.has('allowed') && !marks.has('refused')) addLinks(session, returnedAddresses(tool, args, response))
+  if (!failed && marks.has('allowed') && !marks.has('refused')) addLinks(session, withShorter(returnedAddresses(tool, args, response)))
   return 0
 }
 
@@ -49,7 +52,8 @@ function note(v: unknown, app: string | undefined, key: string, call: ToolCall, 
 export async function runObserve(args: readonly string[]): Promise<number> {
   try {
     rejectUnknown(args, ['--hook', '--agent'], [])
-    if (option(args, '--hook') !== 'post-tool-use') throw new GateError('usage', '--hook must be post-tool-use')
+    if (option(args, '--hook') === 'user-prompt-submit') return await runReceive(args)
+    if (option(args, '--hook') !== 'post-tool-use') throw new GateError('usage', '--hook must be post-tool-use or user-prompt-submit')
     const app = option(args, '--agent')
     const v: unknown = JSON.parse(await readStdin())
     const { hook_event_name: event, duration_ms: ms } = (v ?? {}) as Record<string, unknown>
@@ -64,7 +68,22 @@ export async function runObserve(args: readonly string[]): Promise<number> {
     // The addresses a search returned may be opened later. Only their keyed hashes are kept.
     if (marks.has('allowed') && !marks.has('refused')) {
       const { tool, args: sent, session } = await toToolCall(v)
-      addLinks(session, returnedAddresses(tool, sent, (v as Record<string, unknown>).tool_response))
+      addLinks(session, withShorter(returnedAddresses(tool, sent, (v as Record<string, unknown>).tool_response)))
+      if (event === 'PostToolUseFailure') noteFailure(session, tool, (v as Record<string, unknown>).error, key)
+      const pages = notePages(session, tool, (v as Record<string, unknown>).tool_response, key, sent)
+      // A click can lead to a site that nobody has trusted, and the answer already shows its page.
+      const trusts = readTrusts(session).length > 0
+      if (pages.length && (trusts || readTaint(session).includes('UNTRUSTED_EXTERNAL'))) {
+        addSources(session, pages)
+        if (trusts) addTaint(session, ['UNTRUSTED_EXTERNAL'])
+      }
+      // A page that seems to talk to the agent. The session is locked already; now it cannot be trusted as a whole either.
+      const signs = readTaint(session).includes('UNTRUSTED_EXTERNAL') ? signsOf((v as Record<string, unknown>).tool_response) : []
+      if (signs.length) {
+        addSources(session, ['?'], `signs:${key}`)
+        addTaint(session, ['UNTRUSTED_EXTERNAL'])
+        out(JSON.stringify({ systemMessage: `AirLock: what ${oneLine(tool)} returned has ${signs.join(', and ')}. Look at it before you approve anything in this session. The session can no longer be trusted as a whole.` }) + '\n')
+      }
       const done = { tool, args: sent, cwd: (v as Record<string, unknown>).cwd }
       // A command that failed can have changed files before it did.
       const recorded = [event !== 'PostToolUseFailure' && recordEdits(key, done), recordCommand(key, done)].some(Boolean)

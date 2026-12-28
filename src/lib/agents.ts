@@ -22,6 +22,8 @@ export interface Agent {
   ifHookFails: string
   perProject?: boolean
   connectNote?: string
+  /** Why this agent has limited support. Left out for full support. */
+  limited?: string
   /** What to do after connecting. */
   steps: AgentStep[]
 }

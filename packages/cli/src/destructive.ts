@@ -4,8 +4,8 @@
 // It is a list, so a command that is not on it is not thereby safe.
 import { existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
-import { inside, realPath, script } from './inspect'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { inside, program, realPath, script } from './inspect'
 
 export interface Place {
   /** Where the command runs; undefined when the app did not say. */
@@ -25,6 +25,12 @@ function projectOf(folder: string): string {
   }
 }
 
+/** Git Bash writes `/c/folder` for `C:\folder`. */
+const windows = (t: string): string => (process.platform === 'win32' ? t.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : t)
+/** Something in a folder for temporary files, and not that folder itself. An agent often runs with a TEMP of its own inside the real one. */
+const isTemp = (path: string): boolean =>
+  [tmpdir(), '/tmp', '/var/tmp', ...(process.platform === 'win32' ? [join(homedir(), 'AppData/Local/Temp')] : [])].map((d) => realPath(resolve(d))).some((d) => inside(d, path) && relative(d, realPath(path)) !== '')
+
 /** Where a target is: the whole project (or more), somewhere else on the computer, or an ordinary part of the project. */
 function reach(target: string, { folder, vars }: Place): 'whole' | 'elsewhere' | 'part' {
   let t = target.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, name: string) => vars.get(name) ?? all)
@@ -32,24 +38,51 @@ function reach(target: string, { folder, vars }: Place): 'whole' | 'elsewhere' |
   t = t.replace(HOME, () => homedir())
   // Set in this same command line, but to something only the shell knows, such as $(mktemp -d).
   if (/\$/.test(t) && [...vars.values()].some((v) => v.includes('$') && t.startsWith(v))) return 'part'
+  // A name in the folder for temporary files that is only known later, such as "$TMPDIR/run-$n".
+  const known = /^([^$%*]*[\\/])[^\\/]*[$%]/.exec(t)?.[1]
+  if (known && !t.includes('..') && isTemp(resolve(folder ?? '/', windows(known)))) return 'part'
   // Any other variable may be empty, which turns "$DIR/" into "/".
   if (/\$|%\w+%/.test(t)) return 'elsewhere'
   t = t.replace(/[\\/]*\*[^\\/]*$/, (m) => (/^[\\/]/.test(m) ? '/' : '')) || '.'
   if (/(?:^|[\\/])\.git[\\/]?$/.test(t)) return 'whole'
+  if (folder === undefined && isAbsolute(windows(t)) && isTemp(resolve(windows(t)))) return 'part'
   if (folder === undefined) return /^(?:\.{1,2}[\\/]?)+$/.test(t) ? 'whole' : /^(?:[\\/]|[a-z]:)/i.test(t) || t.includes('..') ? 'elsewhere' : 'part'
   // Linux on Windows can start Windows programs, and there a drive is not a folder of the project.
   if (process.platform !== 'win32' && /^[a-z]:(?:[\\/]|$)/i.test(t)) return 'elsewhere'
-  const path = resolve(folder, process.platform === 'win32' ? t.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : t)
+  const path = resolve(folder, windows(t))
   const root = projectOf(folder)
   if (inside(path, root)) return inside(root, path) ? 'whole' : 'elsewhere'
   if (inside(root, path)) return 'part'
-  const temps = [tmpdir(), '/tmp', '/var/tmp'].map((d) => realPath(resolve(d)))
-  return /^\/(?:var\/)?tmp\/./.test(t) || temps.some((d) => inside(d, path) && relative(d, realPath(path)) !== '') ? 'part' : 'elsewhere'
+  return /^\/(?:var\/)?tmp\/./.test(t) || isTemp(path) ? 'part' : 'elsewhere'
+}
+
+/** A file that is there for its data. Emptying another file is how many scripts start a log or a report. */
+const DATA = /\.(?:db3?|sqlite3?|mdb|accdb|duckdb|sql|dump|bak|rdb|parquet|kdbx)$/i
+const dataFile = (w: string): boolean => DATA.test(w) && !/^\/(?:var\/)?tmp\/./.test(w) && !TEMP.test(w)
+/** What only makes an empty output: `: > file`, `true > file`, `> file`, `cat /dev/null > file`, `echo -n > file`. */
+const SILENT = /^(?::|true|(?:cat|type) \/dev\/null|echo -n|printf)?$/
+/** Whether the command empties a data file by writing nothing over it. `line`: every word, also before the program's name. */
+export function emptiesData(line: readonly string[]): boolean {
+  const all = line.join(' ')
+  const to = /^(.*?)\s*(?<![>\d&])[1]?>\|?\s*([^\s>&]+)$/.exec(all)
+  if (to && SILENT.test(to[1]!.trim())) return dataFile(to[2]!)
+  const [name, ...rest] = program(line)
+  if (name === 'cp' || name === 'install') return rest.filter((w) => !w.startsWith('-'))[0] === '/dev/null' && dataFile(rest.at(-1)!)
+  return name === 'dd' && rest.includes('if=/dev/null') && rest.some((w) => w.startsWith('of=') && dataFile(w.slice(3)))
+}
+
+/** Folders that a program on the command line deletes with everything in them. Only a name that is written out can be judged. */
+const DELETES = /\b(?:rmtree|rm_rf|rm_r|remove_dir_all|rmSync|rmdirSync|rimraf(?:\.sync)?|remove_tree)\s*\(?\s*(?:os\.path\.expanduser\s*\(\s*)?r?(["'`])(.+?)\1([^;\n]*)/g
+function deletes(code: string): string[] {
+  return [...code.matchAll(DELETES)].filter(([all, , , after]) => !/^(?:rmSync|rmdirSync)/.test(all) || /recursive/.test(after!)).map((m) => m[2]!)
 }
 
 const DISK = /^(?:mkfs(?:\..+)?|wipefs|shred|diskpart|format-volume|clear-disk|initialize-disk|dropdb)$/
 const SQL = /^(?:psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|bq|clickhouse-client)$/
 const DROPS = /\bdrop\s+(?:table|database|schema)\b|\btruncate\s+(?:table\s+)?[\w."`]+|\bdelete\s+from\s+[\w."`[\]]+\s*(?:;|$)/i
+
+/** Drops a database or a collection, or deletes every document. */
+const MONGO = /\bdropDatabase\s*\(|\.drop\s*\(\s*\)|\.(?:deleteMany|remove)\s*\(\s*\{\s*\}/
 
 /** What the SQL files say that a database program is given, without their comments. */
 function sqlFiles(rest: readonly string[], { folder }: Place): string[] {
@@ -68,12 +101,14 @@ export function destructive(words: readonly string[], place: Place): boolean {
   }
   if (rest.some((w) => /^(?:--help|--dry-run(?:=.*)?|-whatif|--version)$/i.test(w))) return false
   const has = (...flags: string[]): boolean => rest.some((w) => flags.includes(w))
+  /** Of these PowerShell options only -Recurse takes a folder with what is in it. */
+  const named = (w: string): boolean => /^-(?:force|confirm(?::.*)?|erroraction|ea|literalpath|path|verbose|include|exclude|filter)$/i.test(w)
   const short = (letter: string): boolean => rest.some((w) => new RegExp(`^-[a-zA-Z]*${letter}`).test(w))
   const plain = rest.filter((w) => !w.startsWith('-'))
   const wide = (targets: readonly string[]): boolean => targets.some((t) => reach(t, place) !== 'part')
 
   if (/^(?:rm|remove-item|ri|rd|rmdir|del|erase)$/.test(name)) {
-    const all = short('[rR]') || has('--recursive') || rest.some((w) => /^(?:-rec\w*|\/s)$/i.test(w))
+    const all = (/^(?:remove-item|ri)$/.test(name) ? rest.some((w) => /^-r(?:e(?:c\w*)?)?(?::.*)?$/i.test(w)) : rest.some((w) => !named(w) && /^-[a-zA-Z]*[rR]/.test(w))) || has('--recursive') || rest.some((w) => /^(?:-rec\w*|\/s)$/i.test(w))
     return all && wide(plain.filter((w) => !/^\/[a-z]$/i.test(w)))
   }
   if (name === 'find') {
@@ -83,6 +118,7 @@ export function destructive(words: readonly string[], place: Place): boolean {
     return (first > 0 ? rest.slice(0, first) : ['.']).some((t) => reach(t, place) === 'elsewhere' || (!filtered && reach(t, place) === 'whole'))
   }
   if (DISK.test(name)) return true
+  if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl)$/.test(name)) return wide(rest.filter((w) => /[\s(]/.test(w)).flatMap(deletes))
   if (name === 'dd') return rest.some((w) => /^of=\/dev\/(?!null$|zero$|stdout$)/.test(w))
   if (name === 'truncate') {
     const zero = rest.some((w, i) => /^(?:-s0|--size=0)$/.test(w) || (/^(?:-s|--size)$/.test(w) && rest[i + 1] === '0'))
@@ -108,7 +144,7 @@ export function destructive(words: readonly string[], place: Place): boolean {
   const said = plain.join(' ')
   if (/^(?:terraform|tofu|terragrunt)$/.test(name)) return /\bdestroy\b/.test(said) || has('-destroy', '--destroy')
   if (name === 'pulumi') return /^(?:destroy|down)\b/.test(said)
-  if (name === 'kubectl' || name === 'oc') return plain.includes('delete') || (plain.includes('scale') && rest.some((w, i) => w === '--replicas=0' || (w === '--replicas' && rest[i + 1] === '0')))
+  if (name === 'kubectl' || name === 'oc') return plain.includes('delete') || plain[0] === 'drain' || (plain.includes('scale') && rest.some((w, i) => w === '--replicas=0' || (w === '--replicas' && rest[i + 1] === '0')))
   if (name === 'helm') return /\b(?:uninstall|delete)\b/.test(said)
   if (/^(?:docker|podman)$/.test(name)) return /^(?:system prune|volume (?:rm|prune))\b/.test(said) || (plain.includes('down') && has('-v', '--volumes'))
   if (name === 'docker-compose') return plain.includes('down') && has('-v', '--volumes')
@@ -120,5 +156,7 @@ export function destructive(words: readonly string[], place: Place): boolean {
   if (name === 'redis-cli') return /\bflush(?:all|db)\b/i.test(said)
   if (name === 'prisma') return /^migrate reset\b/.test(said)
   if (/^(?:rails|rake)$/.test(name)) return /\bdb:(?:drop|reset)\b/.test(said)
+  if (name === 'heroku') return /^(?:pg:reset|apps:destroy|addons:destroy|domains:clear)\b/.test(said)
+  if (/^mongo(?:sh)?$/.test(name)) return MONGO.test(rest.join(' '))
   return SQL.test(name) && [...rest, ...sqlFiles(rest, place)].some((w) => DROPS.test(w))
 }

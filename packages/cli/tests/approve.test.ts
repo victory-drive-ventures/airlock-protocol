@@ -184,6 +184,18 @@ describe('airlock approve', () => {
     expect(race.filter((r) => r.code === 0)).toHaveLength(1)
   })
 
+  it('does not count what a call brings in against the same call, when two copies of the hook judge it', async () => {
+    const w = world()
+    const page = (url: string, id?: string) => w.gate('WebFetch', { url }, id ? { tool_use_id: id } : {})
+    const twice = await Promise.all([1, 2, 3].map(() => page('https://a.example/', 'one')))
+    expect(twice.map((r) => r.code)).toEqual([0, 0, 0])
+    expect((await page('https://a.example/', 'one')).code).toBe(0)
+    // Every other call sees the mark, also one that has no id.
+    expect([(await page('https://b.example/', 'two')).code, (await page('https://b.example/')).code, (await w.gate('Bash', { command: 'npm test' }, { tool_use_id: 'three' })).code]).toEqual([2, 2, 2])
+    // The same id in another session is another call.
+    expect((await w.gate('Bash', { command: 'npm test' }, { tool_use_id: 'one', session_id: 'other' })).code).toBe(0)
+  })
+
   it('opens edits in one folder for a while, but no commands, hidden files or instructions', async () => {
     const w = world()
     const project = tempDir()
@@ -247,7 +259,8 @@ describe('airlock approve', () => {
     const map = join(tempDir(), 'map.json')
     writeFileSync(map, JSON.stringify({ pay: { action: 'commerce.p2p.transfer_guard', taint_lineage: [], amount: 1, limit: 5 }, deploy: { action: 'devops.code.shell_and_deploy_gate', taint_lineage: ['INTERNAL_VERIFIED'], amount: 1, limit: 0 } }))
     await lock(w)
-    for (const tool of ['pay', 'deploy', 'no_such_tool']) {
+    // A tool without any rule is another matter: see stack.test.ts.
+    for (const tool of ['pay', 'deploy']) {
       const r = await w.gate(tool, {}, {}, ['--map', map])
       expect([r.code, r.stderr.includes('approve')], tool).toEqual([2, false])
     }

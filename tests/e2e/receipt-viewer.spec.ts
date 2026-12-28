@@ -443,7 +443,8 @@ test('a saved fingerprint tells a grown ledger from a replaced one', async ({ pa
 
 test('the local file trial shows what would have been blocked, and blocks nothing', async ({ page }) => {
   const dir = join(tempDir(), '.airlock')
-  const file = join(tempDir(), 'node_modules/x/README.md')
+  // Its README would count as outside content for real.
+  const file = join(tempDir(), 'node_modules/x/index.js')
   await airlock(dir, ['gate', '--hook', 'pre-tool-use', '--fail-closed'], JSON.stringify({ session_id: 's', tool_name: 'Read', tool_input: { file_path: file } }))
   await gate(dir, 'Bash')
   await seal(dir)

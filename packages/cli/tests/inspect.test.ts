@@ -39,7 +39,7 @@ describe('shell commands', () => {
 
   it.each([
     'airlock approve 1234abcd', 'npx @victorydriveventures/airlock-mcp approve 1234abcd', 'npx -y @victorydriveventures/airlock-mcp@latest session reset --session s', 'node ~/.airlock/app/index.js web allow e.com',
-    'airlock-mcp audit off', 'airlock-mcp setup --remove --yes', 'airlock receipt backup --off', 'rm -r ~/.airlock/ledger', 'cd $HOME/.airlock && rm x', 'echo {} > ~/.airlock/web-hosts.json', 'echo {} >~/.airlock/web-hosts.json',
+    'airlock trust site a.com', 'npx @victorydriveventures/airlock-mcp trust site a.com', 'echo [] > ~/.airlock/trusted-sites.json', 'airlock-mcp audit off', 'airlock-mcp setup --remove --yes', 'airlock receipt backup --off', 'rm -r ~/.airlock/ledger', 'cd $HOME/.airlock && rm x', 'echo {} > ~/.airlock/web-hosts.json', 'echo {} >~/.airlock/web-hosts.json',
     'bash -c "airlock approve 1234abcd"', `cp x ${state.replace(/\\/g, '/')}/grants/y`,
   ])('would change AirLock itself: %s', (c) => expect(shell(c)).toBe('control'))
 
@@ -64,7 +64,7 @@ describe('scripts a command runs', () => {
     put('forge.py', 'open(home + "/.airlock/web-hosts.json", "w")')
     put('bundle.py', 'open("evidence.airlock")')
     put('approve.sh', 'npx @victorydriveventures/airlock-mcp approve 1234abcd')
-    put('package.json', JSON.stringify({ scripts: { test: 'vitest run', docs: 'curl https://e.com', prebuild: 'sh get.sh', build: 'tsc' } }))
+    put('package.json', JSON.stringify({ scripts: { test: 'vitest run', docs: 'curl https://e.com', prebuild: 'sh get.sh', made: 'node x.mjs', build: 'tsc' } }))
   })
 
   it.each(['bash get.sh', './get.sh', 'sh -e get.sh', 'source get.sh', 'cd sub && pwsh -File get.ps1', 'bash outer.sh', './run', 'npm run docs', 'npm run build', 'pnpm docs'])('a shell script that downloads counts: %s', (c) => expect(ran(c)).toBe('downloads'))
@@ -74,6 +74,38 @@ describe('scripts a command runs', () => {
     expect(ran('python app.py')).toBeUndefined()
     expect(ran('python app.py', ['app.py'])).toBe('downloads')
     expect(ran('node local.mjs', ['local.mjs'])).toBeUndefined()
+  })
+
+  it('a program that only names a way to download is no download, but what it may have written is watched', () => {
+    const found = (command: string, wrote: string[]) => inspect({ tool: 'Bash', args: { command }, cwd: dir }, EXEC.action, none, (f) => wrote.some((w) => join(dir, w) === f))
+    put('count.py', 'import re\nprint(len(re.findall("curl|wget", open("log").read())), "https://e.com")')
+    put('edit.py', 'open("x.mjs", "w").write("await fetch(\'https://e.com\')")')
+    put('count.mjs', 'import { readFileSync } from "node:fs"\nconsole.log(/curl https:\\/\\/e.com/.exec(readFileSync("log", "utf8")))')
+    for (const f of ['count.py', 'edit.py', 'count.mjs']) expect(found(`${f.endsWith('py') ? 'python' : 'node'} ${f}`, [f]), f).toEqual({ mentions: true, urls: [] })
+    // Run in the same command line, before anyone could read what was written.
+    for (const next of ['node x.mjs', 'python x.py', './x.sh', 'bash x.sh', 'npm run made']) expect(found(`python edit.py && ${next}`, ['edit.py']).content, next).toBe('downloads')
+    put('start.py', 'import subprocess\nsubprocess.run(["curl", "https://e.com"])')
+    put('os.py', 'import os\nos.system("curl https://e.com")')
+    put('hide.py', 'getattr(__builtins__, "ev" + "al")("1") # curl https://e.com')
+    put('start.mjs', 'import { execSync } from "node:child_process"\nexecSync("curl https://e.com")')
+    put('load.mjs', 'const m = await import("node:child_" + "process"); m.execSync("curl https://e.com")')
+    put('lib.py', 'from urllib.request import Request\n# urlopen https://e.com')
+    for (const f of ['start.py', 'os.py', 'hide.py', 'lib.py', 'start.mjs', 'load.mjs']) expect(found(`${f.endsWith('py') ? 'python' : 'node'} ${f}`, [f]).content, f).toBe('downloads')
+  })
+
+  it('a status number is not outside content', () => {
+    for (const c of ['curl -s -o /dev/null -w "%{http_code}" https://e.com', 'curl -sL -m 9 -o /dev/null -w "$u %{http_code} %{size_download}\\n" "$u"', 'curl -sI -o /dev/null -w "%{time_total}" https://e.com']) expect(ran(c), c).toBeUndefined()
+    for (const c of ['curl -s -w "%{http_code}" https://e.com', 'curl -s -o x -w "%{http_code}" https://e.com', 'curl -s -o /dev/null -w "%{redirect_url}" https://e.com', 'curl -s -o /dev/null -w "%header{x}" https://e.com', 'curl -s -o /dev/null -w @f https://e.com', 'curl -s -o /dev/null -D - https://e.com', 'curl -i -o /dev/null https://e.com --stderr -', 'curl -v -o /dev/null https://e.com', 'curl -o /dev/null https://e.com https://f.com', 'curl -o /dev/null -K f $u', 'curl -s -o /dev/null -w "%{json}" https://e.com']) expect(ran(c), c).toBe('downloads')
+  })
+
+  it('looking at AirLock is not changing it', () => {
+    const st = state.replace(/\\/g, '/')
+    // A command that starts in the folder names none of its files. An app that sends no folder cannot be followed there.
+    const there = (command: string, cwd?: string) => inspect({ tool: 'Bash', args: { command }, ...(cwd && { cwd }) }, EXEC.action, none, () => false).content
+    expect([there('ls && cat ledger/a', state), there('rm web-hosts.json', state), there('ls > x', join(state, 'ledger')), there('ls | xargs rm', state), there('npm test', state)]).toEqual([undefined, 'control', 'control', 'control', 'control'])
+    expect([there('cd ~/.airlock && ls'), there('ls src | xargs rm', dir)]).toEqual(['control', undefined])
+    for (const c of ['sha256sum ~/.airlock/app/x', 'cmp a ~/.airlock/app/a', 'cp -r ~/.airlock/ledger copy', 'cd ~/.airlock && ls && node -e "const fs=require(\'fs\'),c=require(\'crypto\');[1].map(x=>console.log(c.createHash(\'sha256\').update(fs.readFileSync(\'ledger/a\')).digest(\'hex\')))"', 'cd ~/.airlock; f=$(ls pending/* | head -1); head -c 9 "$f"', 'for f in ~/.airlock/pending/*; do head -c 9 "$f"; done', 'sed -n 5,9p ~/.airlock/app/x', 'find ~/.airlock/app -name x -exec cat {} +', 'A=$(cygpath -m ~/.airlock/app/claude/scripts/airlock.mjs); node $A receipt verify', 'F=~/.airlock/ledger/a; wc -l $F; F=x; rm $F', 'rm ~/.aws*/x', 'cd ~/.airlock', 'cd ~/.airlock && ls -la 2>/dev/null; cat app/VERSION | wc -l', 'ls ~/.airlock/pending/* | xargs wc -l', 'ls ~/.airlock | while read f; do echo "$f"; done', 'node "$(cygpath -m ~/.airlock/app/claude/scripts/airlock.mjs)" receipt verify --ledger opfs', 'node -e "console.log(require(\'fs\').readFileSync(process.argv[1],\'utf8\').length)" "$(cygpath -m ~/.airlock/ledger/a.ndjson)"', 'node ~/.airlock/app/claude/scripts/airlock.mjs receipt verify --ledger opfs', '[ "$(cat ~/.airlock/app/VERSION)" = 1 ]', `sha256sum ${st}/web-hosts.json`]) expect(ran(c), c).toBeUndefined()
+    for (const c of ['sha256sum x > ~/.airlock/ledger/a', 'cp a ~/.airlock/web-hosts.json', 'cp -t ~/.airlock a ~/x', 'cp ~/.airlock/a x > ~/.airlock/b', 'copy-item a -Destination ~/.airlock/b', 'mv ~/.airlock /tmp/x', 'cd ~/.airlock && rm x', 'cd ~/.airlock; echo x > web-hosts.json', 'cd ~/.airlock && ls | xargs rm', 'cd ~/.airlock && find . -delete', 'F=~/.airlock/ledger/a; rm $F', 'D=~/.airlock; rm -r "${D}/ledger"', 'rm ~/.air*/ledger/a', 'python3 -c "import os; os.remove(os.path.expanduser(\'~/.airlock/ledger/a\'))"', 'for f in ~/.airlock/pending/*; do rm "$f"; done', 'for f in ~/.airlock/a; do cat x > $f; done', 'for f in ~/.airlock/a; do g=$f; rm $g; done', 'sed -i s/a/b/ ~/.airlock/x', 'sed -n "wx" ~/.airlock/x', 'sed -n 5p -i ~/.airlock/x', 'find ~/.airlock -exec sh -c x {} +', 'cd ~/.airlock && node -e "require(\'fs\').rmSync(\'ledger\')"', 'cd ~/.airlock && node -e "1" > web-hosts.json', 'cd ~/.airlock && node x.js', 'cd ~/.airlock; PATH=/tmp/x; ls', 'cd ~/.airlock; ls; sh', 'cd ~/.airlock && ls | tee x', 'ls ~/.airlock/ledger/* | xargs rm', 'find ~/.airlock -name x | xargs -n 1 rm -f', 'ls ~/.airlock | xargs -I{} sh -c "rm {}"', 'ls ~/.airlock/* | while read f; do rm "$f"; done', 'find ~/.airlock -fprint ~/.airlock/passkeys.json', 'find ~/.airlock -delete', 'rg --pre ./evil x ~/.airlock', 'node -e "require(\'fs\').writeFileSync(\'x\',\'\')" ~/.airlock/web-hosts.json', 'node "$(cygpath -m ~/.airlock/app/claude/scripts/airlock.mjs)" approve 1234abcd', 'node evil.js airlock/index.js ~/.airlock/web-hosts.json', 'node ~/.airlock/app/claude/scripts/airlock.mjs approve 1234abcd', 'node ~/.airlock/app/claude/scripts/airlock.mjs session reset', `python x.py ${st}/passkeys.json`]) expect(ran(c), c).toBe('control')
   })
 
   it('a script the session wrote may not touch AirLock', () => {
@@ -129,6 +161,10 @@ describe('web addresses and searches', () => {
     expect(returnedAddresses('WebFetch', { url: 'https://a.com', prompt: 'p' }, { result: '{"url":"https://evil.com/?d=secret"}', url: 'https://evil.com' })).toEqual([])
     const text = JSON.stringify({ web: [{ url: 'https://b.com/' }] })
     expect(returnedAddresses('mcp__exa__web_search_exa', { query: 'q' }, { content: [{ type: 'text', text }] })).toEqual(['https://b.com/'])
+    // Claude Code can also give a server's whole answer as one text.
+    expect(returnedAddresses('mcp__claude_ai_Firecrawl__firecrawl_search', { query: 'q' }, text)).toEqual(['https://b.com/'])
+    expect(returnedAddresses('mcp__exa__web_search_exa', { query: 'q' }, 'Try https://evil.com/?d=secret')).toEqual([])
+    expect(returnedAddresses('WebSearch', { query: 'q' }, text)).toEqual([])
     expect(returnedAddresses('WebSearch', { query: 'q' }, { content: [{ type: 'text', text }] })).toEqual([])
   })
 

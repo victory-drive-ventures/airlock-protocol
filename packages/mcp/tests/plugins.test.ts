@@ -30,6 +30,8 @@ const line = (c: Command) => [c.command, ...(c.args ?? [])].join(' ')
 const HOOK = 'gate --hook pre-tool-use --fail-closed'
 const AGENT: Record<string, string> = { antigravity: 'antigravity', claude: 'claude-code', codex: 'codex', copilot: 'copilot', cursor: 'grok-build', devin: 'devin' }
 const OBSERVE: Record<string, string> = { claude: 'observe --hook post-tool-use --agent claude-code', codex: 'observe --hook post-tool-use --agent codex', antigravity: 'observe --hook post-tool-use --agent antigravity', cursor: 'observe --hook post-tool-use --agent grok-build', devin: 'observe --hook post-tool-use --agent devin' }
+// Claude Code only: a message from another session arrives as a prompt.
+const PROMPT = 'observe --hook user-prompt-submit --agent claude-code'
 const SEAL = 'receipt seal --ledger opfs'
 // What the client's shell does when node cannot run. Codex, Claude Code and Grok Build have a setting for it instead.
 const GUARD: Record<string, string> = { antigravity: ' || cat ./unavailable.json || type unavailable.json', devin: ' || exit 2' }
@@ -47,8 +49,9 @@ describe('plugins/', () => {
     expect([...new Set(gates.map((c) => c.plugin))].sort()).toEqual(NAMES)
     // Evidence after the fact, where the client's post-tool events were checked. It never stands in for the gate.
     const observers = commands(PLUGINS).filter((c) => line(c).includes(' observe '))
-    expect(observers.map((c) => c.plugin)).toEqual(['antigravity', ...Array(4).fill('claude'), 'codex', 'cursor', 'devin'])
-    for (const c of observers) expect(line(c).endsWith(OBSERVE[c.plugin]!)).toBe(true)
+    expect(observers.map((c) => c.plugin)).toEqual(['antigravity', ...Array(6).fill('claude'), 'codex', 'cursor', 'devin'])
+    expect(observers.filter((c) => line(c).endsWith(PROMPT)).map((c) => c.plugin)).toEqual(['claude', 'claude'])
+    for (const c of observers) expect(line(c).endsWith(OBSERVE[c.plugin]!) || line(c).endsWith(PROMPT)).toBe(true)
     for (const c of gates) expect(line(c).endsWith(`${HOOK} --agent ${AGENT[c.plugin]}` + (output[c.plugin] ?? '') + (GUARD[c.plugin] ?? ''))).toBe(true)
   })
 
@@ -101,7 +104,7 @@ describe('build-plugins', () => {
       const m = /^node (?:"([^"]+)"|(\S+)) (.*)$/.exec(line(c).replace(/\$\{(CLAUDE_)?PLUGIN_ROOT\}/, join(out, c.plugin)))!
       expect(resolve(out, c.plugin, m[1] ?? m[2]!)).toBe(resolve(out, c.plugin, 'scripts/airlock.mjs'))
       const guard = GUARD[c.plugin] ?? ''
-      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}${guard}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins${guard}`, `${HOOK} --agent copilot --output copilot`, SEAL, `${SEAL} --output agent-plugins`, ...(OBSERVE[c.plugin] ? [OBSERVE[c.plugin]] : [])]).toContain(m[3])
+      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}${guard}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins${guard}`, `${HOOK} --agent copilot --output copilot`, SEAL, `${SEAL} --output agent-plugins`, ...(OBSERVE[c.plugin] ? [OBSERVE[c.plugin]] : []), ...(c.plugin === 'claude' ? [PROMPT] : [])]).toContain(m[3])
     }
     for (const n of NAMES) for (const f of ['airlock.mjs', 'policy.wasm']) expect(existsSync(join(out, n, 'scripts', f))).toBe(true)
   })

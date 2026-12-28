@@ -20,7 +20,7 @@ const held = (command: string, cwd?: string) => look(command, cwd).content === '
 describe('commands that can destroy work', () => {
   it.each([
     'rm -rf /', 'rm -rf ~', 'rm -rf "$HOME"', 'rm -fr .', 'rm -rf *', 'rm -rf ./*', 'rm -r --force ..', 'rm -rf .git', 'sudo rm -rf /usr', 'cd src && rm -rf ../', 'rm -rf ../other', 'rm -rf "$DIR/"', 'rm -rf ${BUILD}/x', 'rm -rf dist ~/Documents', `rm -rf ${slashes(homedir())}/Documents`,
-    'bash -c "rm -rf ~"', 'npm test; rm -rf /', 'Remove-Item -Recurse -Force ~', 'Remove-Item C:/Users -Recurse', 'rd /s /q ..', 'find / -name x -delete', 'find . -delete', 'find .. -name "*.ts" -exec rm {} \\;',
+    'bash -c "rm -rf ~"', 'npm test; rm -rf /', 'Remove-Item -Recurse -Force ~', 'Remove-Item C:/Users -Recurse', 'Remove-Item -r ~', 'Remove-Item ~ -Recurse:$true -Force', 'rm -Recurse -Force ~', 'rm -rf "$OTHER/run-$n"', 'rm -rf "/tmp/../$n"', 'N=x; rm -rf ~/$N/$M', `rm -rf ${slashes(tmpdir())}`,'rd /s /q ..', 'find / -name x -delete', 'find . -delete', 'find .. -name "*.ts" -exec rm {} \\;',
     'git push --force', 'git push -f origin main', 'git push origin +main', 'git push origin :old', 'git push origin --delete old', 'git -C sub reset --hard HEAD~1', 'git clean -fdx', 'git checkout -- .', 'git checkout .', 'git restore .', 'git stash clear', 'git filter-branch --all',
     'mkfs.ext4 /dev/sda1', 'dd if=x of=/dev/sda', 'shred x', 'Format-Volume -DriveLetter C',
     'terraform destroy -auto-approve', 'terraform apply -destroy', 'tofu -chdir=x destroy', 'pulumi down', 'kubectl delete ns prod', 'kubectl -n x delete pod y', 'helm uninstall app', 'docker system prune -af', 'docker volume rm db', 'docker compose down -v',
@@ -29,7 +29,7 @@ describe('commands that can destroy work', () => {
   ])('a person has to approve: %s', (c) => expect(held(c)).toBe(true))
 
   it.each([
-    'npm test', 'rm -rf dist', 'rm -rf ./node_modules packages/*/dist', 'rm -rf dist/*', 'rm -f a.txt', 'rm "$FILE"', 'cd src && rm -rf generated', 'rm -rf "$TMPDIR/x"', 'rm -rf /tmp/build-1', `rm -rf ${slashes(tmpdir())}/x`, 'D=$(mktemp -d); rm -rf "$D"', 'OUT=dist; rm -rf $OUT', 'rm --help', 'find . -name "*.pyc" -delete', 'find dist -delete', 'Remove-Item -Recurse dist',
+    'npm test', 'rm -rf dist', 'rm -rf ./node_modules packages/*/dist', 'rm -rf dist/*', 'rm -f a.txt', 'Remove-Item $f -Force', 'Remove-Item -LiteralPath $s -Confirm:$false -ErrorAction Stop', 'rm $f -Force -ErrorAction SilentlyContinue', `S=${slashes(tmpdir())}/s; rm -rf $S/$n`, `rm -rf ${slashes(tmpdir())}/s/run-$n`,'rm "$FILE"', 'cd src && rm -rf generated', 'rm -rf "$TMPDIR/x"', 'rm -rf /tmp/build-1', `rm -rf ${slashes(tmpdir())}/x`, 'D=$(mktemp -d); rm -rf "$D"', 'OUT=dist; rm -rf $OUT', 'rm --help', 'find . -name "*.pyc" -delete', 'find dist -delete', 'Remove-Item -Recurse dist',
     'git push', 'git push -u origin feature', 'git push --force-with-lease', 'git reset HEAD~1', 'git reset --soft HEAD~1', 'git clean -n', 'git clean -nfd', 'git checkout main', 'git checkout -b x', 'git restore a.ts', 'git restore --staged .', 'git stash', 'git stash pop', 'git commit -m "rm -rf / and git push --force"',
     'terraform plan', 'terraform apply', 'kubectl get pods', 'kubectl delete pod x --dry-run=client', 'docker rm x', 'docker compose down', 'aws s3 ls', 'gcloud projects list', 'gh repo view', 'psql -c "select 1"', 'sqlite3 a.db "DELETE FROM users WHERE id = 1"', 'echo "DROP TABLE users"', 'grep -r "rm -rf /" .', 'dd if=/dev/zero of=file',
   ])('nobody has to approve: %s', (c) => expect(look(c).content).toBeUndefined())

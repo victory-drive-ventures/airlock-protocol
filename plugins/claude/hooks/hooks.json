@@ -22,6 +22,25 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/airlock.mjs",
+              "observe",
+              "--hook",
+              "user-prompt-submit",
+              "--agent",
+              "claude-code"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "*",

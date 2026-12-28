@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { validateToolMap } from '../../../src/lib/mcpImport'
+import { LOCAL_SERVERS } from '../../../src/lib/localServers'
 import { SERVICES } from '../../../src/lib/services'
 import { buildPackage, run, tempDir } from './helpers'
 
@@ -54,6 +55,53 @@ describe('airlock service', () => {
     expect(await gate('mcp__entra__microsoft_graph_get', 'admin')).toBe(0)
     expect((await service('add', 'nope')).code).toBe(1)
     expect((await service('add')).code).toBe(2)
+  }, 60_000)
+
+  it('has rules for developer tools that run on this computer', async () => {
+    for (const s of LOCAL_SERVERS) {
+      const all = Object.values(s.tools).flat()
+      expect(new Set(all).size, s.id).toBe(all.length)
+      expect(SERVICES.some((x) => x.id === s.id)).toBe(false)
+    }
+    const env = { AIRLOCK_STATE_DIR: tempDir() }
+    const gate = async (tool: string, session = 's') => (await run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed'], JSON.stringify({ session_id: session, tool_name: tool, tool_input: {} }), env)).code
+    expect(await gate('mcp__opa__rego_check')).toBe(2)
+    for (const id of ['opa', 'serena', 'git', 'context7']) expect((await run(entry, ['service', 'add', id], '', env)).code).toBe(0)
+    for (const t of ['opa__rego_check', 'opa__rego_eval', 'serena__serena_repl', 'git__git_status', 'git__git_commit', 'context7__query-docs']) expect(await gate(`mcp__${t}`), t).toBe(0)
+    // The library documentation counts as outside content. Reading a policy as text goes on; what runs or changes something stops.
+    for (const t of ['opa__rego_check', 'serena__initial_instructions', 'context7__query-docs']) expect(await gate(`mcp__${t}`), t).toBe(0)
+    for (const t of ['opa__rego_eval', 'serena__serena_repl', 'git__git_status', 'git__git_commit']) expect(await gate(`mcp__${t}`), t).toBe(2)
+    for (const t of ['opa__rego_playground_share', 'opa__opa_delete_policy', 'opa__conftest_pull', 'opa__tool_from_next_year']) expect(await gate(`mcp__${t}`, 'new'), t).toBe(2)
+  }, 60_000)
+
+  it('knows a service by the name claude.ai gives it, and by a name the person gives', async () => {
+    const env = { AIRLOCK_STATE_DIR: tempDir() }
+    const service = (...args: string[]) => run(entry, ['service', ...args], '', env)
+    const gate = async (tool: string, input: object = {}, session = 's') => (await run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed'], JSON.stringify({ session_id: session, tool_name: tool, tool_input: input }), env)).code
+    expect(await gate('mcp__claude_ai_Slack__slack_send_message')).toBe(2)
+    expect((await service('add', 'slack')).code).toBe(0)
+    expect(await gate('mcp__claude_ai_Slack__slack_send_message')).toBe(0)
+    expect(await gate('mcp__my-id__firecrawl_search')).toBe(2)
+    expect((await service('add', 'firecrawl', '--as', 'my-id')).code).toBe(0)
+    expect(await gate('mcp__firecrawl__firecrawl_search')).toBe(2)
+    expect(await gate('mcp__my-id__firecrawl_search', { query: 'q' })).toBe(0)
+    // It is outside content under that name too.
+    expect(await gate('mcp__claude_ai_Slack__slack_send_message')).toBe(2)
+    expect((await service('remove', 'firecrawl', '--as', 'my-id')).code).toBe(0)
+    expect(await gate('mcp__my-id__firecrawl_search', { query: 'q' }, 'new')).toBe(2)
+    expect((await service('add', 'firecrawl', '--as', 'a b')).code).toBe(2)
+  }, 60_000)
+
+  it('lets only a person add a rule for a tool it does not know', async () => {
+    const env = { AIRLOCK_STATE_DIR: tempDir() }
+    const alone = await run(entry, ['service', 'rule', 'mcp__mine__run', 'change'], '', env)
+    expect([alone.code, alone.stderr]).toEqual([1, expect.stringContaining('a person has to run this in a terminal')])
+    expect((await run(entry, ['service', 'rule', 'Bash', 'lookup'], '', env)).code).toBe(2)
+    expect((await run(entry, ['service', 'rule', 'mcp__mine__run', 'all'], '', env)).code).toBe(2)
+    for (const command of ['npx @victorydriveventures/airlock-mcp service rule mcp__mine__run lookup', 'airlock service add slack --as mine']) {
+      const r = await run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed'], JSON.stringify({ session_id: 's', tool_name: 'Bash', tool_input: { command } }), env)
+      expect([r.code, r.stderr]).toEqual([2, expect.stringContaining('only a person may do')])
+    }
   }, 60_000)
 
   it('refuses every call when the rules file is damaged', async () => {

@@ -5,9 +5,9 @@
 // the same OS user can edit. See packages/cli/README.md, "What a receipt proves".
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { SigningIdentity } from '@airlock/tarmac'
+import type { SigningIdentity, StepUpCounterSignature } from '@airlock/tarmac'
 import type { ReceiptContext } from '../../../src/lib/ledger'
 import type { WireReceipt } from '../../../src/wire/index'
 
@@ -66,24 +66,63 @@ export function patiently<T>(act: () => T): T {
 }
 
 // ---------------------------------------------------------------- taint: one marker file per tag,
-// so parallel hooks can only add to a session's taint and never overwrite each other.
+// so parallel hooks can only add to a session's taint and never overwrite each other. A file holds the call that made it:
+// two installed copies of the hook judge one call twice, and what the call itself brings in must not count against it.
 
-export function readTaint(key: string): string[] {
+export function readTaint(key: string, call?: string): string[] {
   try {
-    return restrictive(readdirSync(sessionDir(key)))
+    return restrictive(readdirSync(sessionDir(key))).filter((tag) => call === undefined || readFileSync(join(sessionDir(key), tag), 'utf8') !== call)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw e
   }
 }
-export function addTaint(key: string, tags: readonly string[]): void {
-  for (const tag of restrictive(tags)) writeFileSync(join(ensure(sessionDir(key)), tag), '', { mode: 0o600 })
+export function addTaint(key: string, tags: readonly string[], call = ''): void {
+  for (const tag of restrictive(tags)) {
+    const file = join(ensure(sessionDir(key)), tag)
+    try {
+      writeFileSync(file, call, { flag: 'wx', mode: 0o600 })
+    } catch (e) {
+      // The first call that brought it in stays the owner, so that it counts for every other call.
+      if (!existsSync(file)) throw e
+    }
+  }
 }
 
 /** Beside the taint, but not taint: `readTaint` never returns it, and `session reset` clears both. */
 const LOCAL = 'LOCAL_FROM_OUTSIDE'
 export const markLocal = (key: string): void => writeFileSync(join(ensure(sessionDir(key)), LOCAL), '', { mode: 0o600 })
 export const hasLocal = (key: string): boolean => existsSync(join(sessionDir(key), LOCAL))
+
+// ---------------------------------------------------------------- where the outside content came from, one file per source, and
+// which pages a browser has open. `session reset` clears both with the taint. A person's trust is kept with the approvals.
+
+const sourcesDir = (key: string): string => join(sessionDir(key), 'sources')
+export function readSources(key: string): string[] {
+  try {
+    return readdirSync(sourcesDir(key)).map((f) => readFileSync(join(sourcesDir(key), f), 'utf8') || '?')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw e
+  }
+}
+/** Before the mark itself. A session marked by an older AirLock has read something that has no name here. */
+export function addSources(key: string, sources: readonly string[], call?: string): void {
+  const older = !existsSync(sourcesDir(key)) && existsSync(join(sessionDir(key), 'UNTRUSTED_EXTERNAL'))
+  for (const s of new Set([...sources, ...(older || !sources.length ? ['?'] : [])])) {
+    const name = s === '?' && call !== undefined && !older ? nameless(call) : createHash('sha256').update(s).digest('hex').slice(0, 32)
+    if (!existsSync(join(sourcesDir(key), name))) writeNew(sourcesDir(key), name, s)
+  }
+}
+const nameless = (call: string): string => `call-${createHash('sha256').update(call).digest('hex').slice(0, 32)}`
+/** The answer to this call named its source after all. */
+export const dropNameless = (key: string, call: string): void => rmSync(join(sourcesDir(key), nameless(call)), { force: true })
+const pagesFile = (browser: string): string => `${browser.replace(/\W/g, '_')}.json`
+export function readPages(key: string, browser: string): string[] | undefined {
+  const file = join(sessionDir(key), 'pages', pagesFile(browser))
+  return existsSync(file) ? (JSON.parse(patiently(() => readFileSync(file, 'utf8'))) as string[]) : undefined
+}
+export const writePages = (key: string, browser: string, pages: readonly string[]): void => writeNew(join(sessionDir(key), 'pages'), pagesFile(browser), JSON.stringify(pages))
 
 // ---------------------------------------------------------------- subagents that have a session id of their own:
 // one file per subagent, naming its parent. Only the hook writes them, never a what-if check, whose input a model chooses.
@@ -131,6 +170,83 @@ export function addLinks(key: string, urls: readonly string[]): void {
 }
 export const hasLink = (key: string, url: string): boolean => existsSync(linksDir(key)) && existsSync(join(linksDir(key), linkName(actionKey().key, url)))
 
+// ---------------------------------------------------------------- the sessions that AirLock watches here, and the messages between
+// them. Names and texts are kept as keyed hashes only.
+
+const keyed = (kind: string, text: string): string => createHmac('sha256', actionKey().key).update(`airlock:${kind}:${text}`).digest('hex')
+export interface Peer {
+  session: string
+  names: string[]
+  at: number
+}
+const peersDir = (): string => join(stateDir(), 'peers')
+function readPeer(session: string): Peer & { address?: string; name?: string } | undefined {
+  const file = join(peersDir(), `${session}.json`)
+  if (!existsSync(file)) return
+  const p = JSON.parse(patiently(() => readFileSync(file, 'utf8'))) as { name?: string; address?: string; at: number }
+  return { ...p, session, names: [p.name, p.address].filter((n) => typeof n === 'string') }
+}
+/** The session's present name, or the address its last message came from. A prompt without a name leaves the one it had. */
+export function writePeer(session: string, { name, address }: { name?: string; address?: string }): void {
+  const had = readPeer(session)
+  if (address !== undefined && !had) return
+  const [n, a] = [name === undefined ? had?.name : keyed('peer', name), address === undefined ? had?.address : keyed('peer', address)]
+  // Only a prompt shows that the session is there. An address alone does not.
+  writeNew(peersDir(), `${session}.json`, JSON.stringify({ ...(n && { name: n }), ...(a && { address: a }), at: address === undefined ? Date.now() : had!.at }))
+}
+export function readPeers(names: readonly string[]): Peer[] {
+  if (!existsSync(peersDir())) return []
+  const wanted = names.map((n) => keyed('peer', n))
+  return readdirSync(peersDir()).filter((f) => f.endsWith('.json')).flatMap((f) => readPeer(f.slice(0, -5)) ?? []).filter((p) => p.names.some((n) => wanted.includes(n)))
+}
+
+/** What the session that sends a message has read. Several sessions can send the same text, and then all of it counts. */
+export interface Message {
+  from: string
+  tags: string[]
+  sources: string[]
+  touched: boolean
+  at: number
+}
+const messagesDir = (): string => join(stateDir(), 'messages')
+export const writeMessage = (text: string, m: Message): void => writeNew(messagesDir(), `${keyed('message', text)}.${randomBytes(6).toString('hex')}.json`, JSON.stringify(m))
+export function readMessages(text: string): Message[] {
+  if (!existsSync(messagesDir())) return []
+  const name = keyed('message', text)
+  return readdirSync(messagesDir()).filter((f) => f.startsWith(`${name}.`) && f.endsWith('.json')).map((f) => JSON.parse(patiently(() => readFileSync(join(messagesDir(), f), 'utf8'))) as Message)
+}
+export function dropOldMessages(): void {
+  for (const dir of [messagesDir(), peersDir()]) if (existsSync(dir)) for (const f of readdirSync(dir)) if (Date.now() - (statSync(join(dir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) > CALL_DAYS * 864e5) rmSync(join(dir, f), { force: true })
+}
+
+/** The repositories this session downloaded, one file each. `session reset` forgets them with the rest. */
+const clonesDir = (key: string): string => join(sessionDir(key), 'clones')
+export function addClones(key: string, clones: readonly { folder: string; site: string }[]): void {
+  for (const c of clones) writeNew(clonesDir(key), `${createHash('sha256').update(c.folder).digest('hex').slice(0, 32)}.json`, JSON.stringify({ folder: c.folder, site: c.site }))
+}
+export const readClones = (key: string): { folder: string; site: string }[] =>
+  existsSync(clonesDir(key)) ? readdirSync(clonesDir(key)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(clonesDir(key), f), 'utf8')) as { folder: string; site: string }) : []
+
+/** From now on, files here may hold something from outside: a command downloaded, or something ran while the session was marked. */
+export function markTouched(key: string): void {
+  if (!wasTouched(key)) writeNew(sessionDir(key), 'touched', '')
+}
+export const wasTouched = (key: string): boolean => existsSync(join(sessionDir(key), 'touched'))
+
+const sinceFile = (key: string): string => join(sessionDir(key), 'writes-since')
+/** From now on, every file that changes may hold something this session wrote. */
+export function watchFiles(key: string): void {
+  if (!existsSync(sinceFile(key))) writeNew(sessionDir(key), 'writes-since', '')
+}
+/** Whether the file changed since then. A program can set the time of writing back, but not the time of the last change. */
+export function changedSince(key: string, file: string): boolean {
+  try {
+    return existsSync(sinceFile(key)) && statSync(file).ctimeMs >= statSync(sinceFile(key)).ctimeMs
+  } catch {
+    return true
+  }
+}
+
 // ---------------------------------------------------------------- what a person allowed (`airlock approve`, `airlock web`)
 
 /** A refused call, kept for an hour so that a person can read it before deciding. It holds the call's arguments. */
@@ -143,7 +259,7 @@ export interface Ask {
   text: string
   at: number
   /** What stood in the way. */
-  why?: ('outside' | 'destructive' | 'agent_settings')[]
+  why?: ('outside' | 'destructive' | 'agent_settings' | 'unlisted')[]
   /** The project folder, when this is an edit of an ordinary file in it. */
   root?: string
 }
@@ -165,19 +281,30 @@ export const dropAsk = (id: string): void => rmSync(join(asksDir(), `${id}.json`
 /** Refused calls hold arguments, so they do not stay. */
 export function dropOldAsks(minutes: number): void {
   if (existsSync(asksDir())) for (const f of readdirSync(asksDir())) if (Date.now() - statSync(join(asksDir(), f)).mtimeMs > minutes * 60_000) rmSync(join(asksDir(), f), { force: true })
+  const spent = join(stateDir(), 'spent')
+  if (existsSync(spent)) for (const f of readdirSync(spent)) if (Date.now() - statSync(join(spent, f)).mtimeMs > CALL_DAYS * 864e5) rmSync(join(spent, f), { force: true })
   if (existsSync(grantsDir())) for (const s of readdirSync(grantsDir())) if (Date.now() - statSync(grantsDir(s)).mtimeMs > CALL_DAYS * 864e5) rmSync(grantsDir(s), { recursive: true, force: true })
 }
-export const writeGrant = (session: string, mac: string, grant: { id: string; until: number }): void => writeNew(grantsDir(session), `${mac}.once`, JSON.stringify(grant))
+/** `proof` is the signature of the person's passkey, when they have one. */
+export interface Grant {
+  id: string
+  until: number
+  proof?: StepUpCounterSignature
+}
+export const writeGrant = (session: string, mac: string, grant: Grant): void => writeNew(grantsDir(session), `${mac}.once`, JSON.stringify(grant))
 /**
- * Uses up the approval for one call and returns its code. The mark beside it is what uses it up, so of two calls at once only one gets it.
+ * Uses up the approval for one call and returns it. The mark beside it is what uses it up, so of two calls at once only one gets it.
  * Two installed copies of the hook judge one call twice; with the app's id for the call, the second gets the same answer.
  */
-export function takeGrant(session: string, mac: string, call = randomBytes(8).toString('hex')): string | undefined {
+export function takeGrant(session: string, mac: string, call = randomBytes(8).toString('hex')): Grant | undefined {
   const file = join(grantsDir(session), `${mac}.once`)
   if (!existsSync(file)) return
   const text = readFileSync(file, 'utf8')
-  const { id, until } = JSON.parse(text) as { id: string; until: number }
-  return Date.now() < until && claim(join(grantsDir(session), `${mac}.${createHash('sha256').update(text).digest('hex').slice(0, 32)}`), call) ? id : undefined
+  const grant = JSON.parse(text) as Grant
+  if (!(Date.now() < grant.until) || !claim(join(grantsDir(session), `${mac}.${createHash('sha256').update(text).digest('hex').slice(0, 32)}`), call)) return
+  // One signature allows one call, also when someone puts a changed copy of the approval back.
+  if (grant.proof && !(/^[\w-]{22}$/.test(grant.proof.nonce) && claim(join(ensure(join(stateDir(), 'spent')), grant.proof.nonce), call))) return
+  return grant
 }
 /**
  * Whether `call` is the one that made this file. Making a file that must not exist yet works for one process only. A rename does not:
@@ -198,19 +325,51 @@ function claim(file: string, call: string): boolean {
   }
   return false
 }
-export interface EditWindow {
-  id: string
+export interface EditWindow extends Grant {
   root: string
-  until: number
 }
 export const writeEdits = (session: string, w: EditWindow): void => writeNew(grantsDir(session), 'edits.json', JSON.stringify(w))
 export function readEdits(session: string): EditWindow | undefined {
   const file = join(grantsDir(session), 'edits.json')
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as EditWindow) : undefined
 }
+export const writeTrust = (session: string, id: string, trust: object): void => writeNew(grantsDir(session), `${id}.trust`, JSON.stringify(trust))
+export function readTrusts<T>(session: string): T[] {
+  const dir = grantsDir(session)
+  return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.trust')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as T) : []
+}
+/** A site that a person trusts in one project. The passkey's signature covers every other field. */
+export interface SiteTrust {
+  readonly id: string
+  readonly origin: string
+  readonly project: string
+  readonly until: number
+  readonly proof?: StepUpCounterSignature
+}
+const sitesFile = (): string => join(stateDir(), 'trusted-sites.json')
+export function readSites(): SiteTrust[] {
+  if (!existsSync(sitesFile())) return []
+  const d = JSON.parse(readFileSync(sitesFile(), 'utf8')) as unknown
+  if (!Array.isArray(d) || !d.every((s: SiteTrust | null) => typeof s?.project === 'string' && typeof s.until === 'number' && URL.canParse(s.origin))) throw new Error(`${sitesFile()} is damaged`)
+  return d as SiteTrust[]
+}
+export const writeSites = (sites: readonly SiteTrust[]): void => writeNew(stateDir(), 'trusted-sites.json', JSON.stringify(sites, null, 2) + '\n')
 export function clearApprovals(): void {
+  rmSync(sitesFile(), { force: true })
   for (const dir of [asksDir(), grantsDir()]) rmSync(dir, { recursive: true, force: true })
 }
+
+/** The person's passkeys: only the public half. */
+export interface Passkey {
+  id: string
+  name: string
+  publicKeyJwk: { kty: 'EC'; crv: 'P-256'; x: string; y: string }
+  signCount: number
+  /** Whether it can be copied to other devices. */
+  synced: boolean
+  added: string
+}
+
 const hostsFile = (): string => join(stateDir(), 'web-hosts.json')
 export function readHosts(): string[] {
   if (!existsSync(hostsFile())) return []
@@ -220,7 +379,13 @@ export function readHosts(): string[] {
 }
 export const writeHosts = (hosts: readonly string[]): void => writeNew(stateDir(), 'web-hosts.json', JSON.stringify(hosts, null, 2) + '\n')
 
-export const clearTaint = (key: string): void => rmSync(sessionDir(key), { recursive: true, force: true })
+/** Which pages a browser has open is still true afterwards. Where nobody knows the page, forget it: reading it again then counts as unknown. */
+export function clearTaint(key: string): void {
+  const dir = sessionDir(key)
+  const pages = join(dir, 'pages')
+  if (existsSync(pages)) for (const f of readdirSync(pages)) if ((JSON.parse(readFileSync(join(pages, f), 'utf8')) as string[]).includes('?')) rmSync(join(pages, f), { force: true })
+  if (existsSync(dir)) for (const f of readdirSync(dir)) if (f !== 'pages') rmSync(join(dir, f), { recursive: true, force: true })
+}
 
 // ---------------------------------------------------------------- receipts waiting to be sealed
 
@@ -527,17 +692,53 @@ export function installOpfs(): void {
   Object.defineProperty(navigator, 'storage', { value: { getDirectory: async () => directory }, configurable: true })
 }
 
-/** One sealer at a time. A lock left by a crash is reported, not stolen: stealing it can fork the chain. */
+/** Process ids mean something on one system only: Linux inside Windows has the same computer name, and a container has another. */
+const here = (): string => `${process.platform} ${hostname()}`
+/**
+ * Clears a lock whose process ended without doing so, as after a crash. Two sealers at once can fork the chain, so this needs a
+ * lock that says which system it is from, and a process that is certain to be gone. Only the one who makes the claim may clear
+ * it, and looks again afterwards, so nobody can take away the lock of someone who came later.
+ */
+export function clearDeadLock(lock: string): boolean {
+  const dead = (): string | undefined => {
+    const text = existsSync(lock) ? readFileSync(lock, 'utf8') : ''
+    const [, pid, where] = /^([1-9]\d{0,9}) (.+)$/.exec(text) ?? []
+    if (pid === undefined || where !== here()) return
+    try {
+      process.kill(Number(pid), 0)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ESRCH') return text
+    }
+    return
+  }
+  const claimed = `${lock}.clearing`
+  if (dead() === undefined) return false
+  try {
+    writeFileSync(claimed, '', { flag: 'wx', mode: 0o600 })
+  } catch {
+    return false
+  }
+  try {
+    if (dead() === undefined) return false
+    rmSync(lock, { force: true })
+    return true
+  } finally {
+    rmSync(claimed, { force: true })
+  }
+}
+
+/** One sealer at a time. A lock that may still be in use is reported, not taken: taking it can fork the chain. */
 export async function withLock<T>(run: () => Promise<T>): Promise<T> {
   const lock = join(ensure(ledgerDir()), 'seal.lock')
   for (let tries = 0; ; tries++) {
     try {
-      writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
+      writeFileSync(lock, `${process.pid} ${here()}`, { flag: 'wx', mode: 0o600 })
       break
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
       // Windows reports EPERM while another process is deleting the file.
       if (code !== 'EEXIST' && code !== 'EPERM') throw e
+      if (tries % 20 === 1 && clearDeadLock(lock)) continue
       if (tries >= 100) {
         const age = existsSync(lock) ? Math.round((Date.now() - statSync(lock).mtimeMs) / 1000) : 0
         throw new Error(`another seal holds ${lock} (${age} s old); delete it only if no seal is running`)
