@@ -1,6 +1,7 @@
 # Check AirLock without trusting us
 
-Everything here runs on your computer. You don't need an account, and nothing is sent. Parts 1 and 2 need no AirLock and no network.
+Everything here runs on your computer. You don't need an account, and nothing is sent. Parts 1 to 3 need no AirLock and no network, and
+this folder works on its own: you can copy it somewhere else. [THREAT-MODEL.md](THREAT-MODEL.md) says which attack each part is about.
 You need Node.js 20.19 or later, and Node 24 to check the post-quantum signatures too.
 
 ```sh
@@ -34,7 +35,26 @@ node verification/check.mjs --state ~/.airlock
 
 If an agent of yours runs this command, AirLock refuses it, because the command names AirLock's own folder. Run it yourself.
 
-## 2. Does a verifier that we didn't write agree?
+## 2. Does the policy decide what it should?
+
+```sh
+node verification/policy.mjs
+```
+
+It asks the compiled policy 34 questions and compares the whole answers. 12 of the questions are wrong on purpose: no action, a list in place of a word, a letter
+that only looks the same, or a caller who claims to be allowed. [`policy.mjs`](policy.mjs) runs the WebAssembly file directly and uses none of our code. The
+expected answers in [`fixtures/policy.json`](fixtures/policy.json) came from `opa eval`, which reads the Rego source. Then it changes one word in the policy, and
+checks that the answers change too.
+
+To check the policy inside the npm package, or your own copy:
+
+```sh
+node verification/policy.mjs --policy check-airlock/node_modules/@victorydriveventures/airlock-mcp/dist/policy.wasm
+```
+
+The hooks add rules of their own around this policy, for example for commands and websites. Part 5 checks those.
+
+## 3. Does a verifier that we didn't write agree?
 
 `commit.sigstore.json` is AirLock's record of one Git commit, as an [in-toto](https://github.com/in-toto/attestation) statement.
 [cosign](https://github.com/sigstore/cosign) can check it (we used 3.1.6):
@@ -48,10 +68,20 @@ cosign verify-blob-attestation --bundle verification/vectors/commit.sigstore.jso
 It should say `Verified OK`. Change one character of the id, and it should fail. `--insecure-ignore-tlog` is there because AirLock publishes
 nothing: the record is in no public log, so its time is only what the signer's computer said.
 
-## 3. Does it stop the attacks? (a few minutes)
+## 4. Does the MCP relay stop a server that changes? (under a minute)
 
 ```sh
 npm install --prefix check-airlock --ignore-scripts @victorydriveventures/airlock-mcp
+node verification/relay.mjs check-airlock/node_modules/@victorydriveventures/airlock-mcp/dist/index.js
+```
+
+[`relay.mjs`](relay.mjs) is a misbehaving MCP server and an agent in one file. It puts the server behind `pin run` and tries 23 things: changed descriptions
+and parameters, invisible characters, two tools with one name, crashes, damaged files. It counts the calls that really reach the server. **Three things get
+through, and it says so.** [MCP-RELAY.md](../MCP-RELAY.md) explains each one.
+
+## 5. Does it stop the attacks? (a few minutes)
+
+```sh
 node benchmarks/cases.mjs check-airlock/node_modules/@victorydriveventures/airlock-mcp/dist/index.js
 ```
 

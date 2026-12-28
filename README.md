@@ -110,6 +110,9 @@ The script (shown in full in the **Drop-in Artifacts** tab) re-derives the
 canonical bytes and checks the signature using Node's built-in WebCrypto —
 nothing to install.
 
+To check more than one receipt, use the [verification pack](verification/README.md): example records, policy questions with
+known answers, a misbehaving MCP server, and a [threat model](verification/THREAT-MODEL.md).
+
 ## Use it with your agent
 
 One package has every command, behind one fail-closed contract, and six thin wrappers connect it to agent clients:
@@ -130,6 +133,9 @@ npm ci; npm run build:plugins   # after the steps in "Building from source"
 $env:AIRLOCK_FAIL_CLOSED = "true"
 '{"tool_name":"Bash","tool_input":{"command":"echo selftest"},"session_id":"airlock-selftest","_meta":{"airlock":{"taint_lineage":["UNTRUSTED_EXTERNAL"]}}}' | node ./packages/mcp/dist/index.js gate --hook pre-tool-use --fail-closed; if ($LASTEXITCODE -eq 2) { 'PASS: blocked' } else { throw "FAIL: exit $LASTEXITCODE" }
 ```
+
+To put AirLock in front of a single MCP server, and to see what happens when something fails: [MCP-RELAY.md](MCP-RELAY.md). What it
+costs in time, CPU and memory: [benchmarks/OVERHEAD.md](benchmarks/OVERHEAD.md).
 
 AirLock decides, and the client enforces. Agent Plugins 1.1 leaves final enforcement to each client's
 security settings, and some clients let a call through when a hook fails to run. See
@@ -375,7 +381,7 @@ The Python package is `airlock-wire`, a receipt verifier; `airlock-protocol` on 
 
 Copyright 2026
 Victory Drive Ventures LLC. Licensed under the Apache License 2.0 — see
-[`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE).
+[`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE). [`LICENSING.md`](./LICENSING.md) shows what stays free, and what we keep for paid products.
 
 See [`SECURITY.md`](./SECURITY.md) for how to report a vulnerability.
 

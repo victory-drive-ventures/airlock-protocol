@@ -13,6 +13,8 @@ that becomes 0.1.17. We ran everything ourselves, and nobody outside the project
   trusts the sources they know, but then AirLock no longer protects them from those sources.
 - With a plain hook, five of six agents run the command anyway when the hook crashes. With the settings AirLock uses, none does.
 
+What it costs in time, CPU and memory is on [a page of its own](OVERHEAD.md).
+
 ## 1. How often AirLock stops ordinary work
 
 `history.mjs` replays the calls from past Claude Code sessions through AirLock and counts what it refuses. This is one developer's

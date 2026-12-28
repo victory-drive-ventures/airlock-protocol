@@ -367,6 +367,8 @@ fromClient.on('line', (line) => {
     .then(() => handleClientLine(line))
     .catch((err) => process.stderr.write(`[airlock] error handling client message: ${err.message}\n`))
 })
+// A client ends a stdio session by closing this pipe. Without passing that on, the server and this proxy would stay behind.
+fromClient.on('close', () => void clientQueue.then(() => child.stdin.end()))
 
 fromServer.on('line', (line) => {
   if (pendingAllowed.size === 0) {
