@@ -93,7 +93,7 @@ function asAdmin(act: () => void): void {
 /** The administrator's half: keeps this exact list where the person's own programs cannot change it. */
 export function acceptList(who: string, list: string, file: string): void {
   const keys = parse(file)
-  if (fingerprint(keys) !== list) throw new Error('this is not the list that was confirmed, so nothing was changed. Run airlock passkey lock again')
+  if (fingerprint(keys) !== list) throw new Error('this is not the list that was confirmed, so nothing was changed. Run this again: npx @victorydriveventures/airlock-mcp passkey lock')
   if (process.platform === 'win32' && (process.env.ProgramFiles ?? 'C:\\Program Files').toLowerCase() !== 'c:\\program files') throw new Error('the list can be locked only when Program Files is on drive C')
   asAdmin(() => {
     mkdirSync(lockPlace.dir, { recursive: true, mode: 0o755 })
@@ -110,11 +110,11 @@ export function acceptList(who: string, list: string, file: string): void {
       rmSync(next, { force: true })
     }
   })
-  out(`Locked: ${keys.map((k) => k.name).join(', ') || 'an empty list'}\nOnly an administrator can change it now: ${lockedFile(who)}\nTo undo this, as an administrator: airlock passkey unlock --account "${who}"\n`)
+  out(`Locked: ${keys.map((k) => k.name).join(', ') || 'an empty list'}\nOnly an administrator can change it now: ${lockedFile(who)}\nTo undo this, as an administrator: npx @victorydriveventures/airlock-mcp passkey unlock --account "${who}"\n`)
 }
 
 export function removeLock(who: string): void {
   if (!existsSync(lockedFile(who))) throw new Error(`no list is locked for the account ${who}`)
   asAdmin(() => rmSync(lockedFile(who)))
-  out("Unlocked. The person's own file counts again, so check what is in it: airlock passkey list\n")
+  out("Unlocked. The person's own file counts again, so check what is in it: npx @victorydriveventures/airlock-mcp passkey list\n")
 }

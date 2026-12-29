@@ -137,6 +137,14 @@ It finds a gate that was skipped, not a computer where every AirLock hook is off
 no later event proves nothing either, because the person may have declined the call. AirLock keeps small marker files for each
 call for 7 days, so a call that takes longer is reported as missing. So is a call that was running during an AirLock update.
 
+### Calls that something else refused
+
+The gate marks the session before a call runs. If another hook, or the classifier of auto mode, then refuses that call, Claude Code runs no hook that says so. Before it
+refuses a later call, the gate therefore looks at the end of Claude Code's own record of the session (`transcript_path`). It takes the mark away only when that record
+names every call that brought outside content in as refused before it ran, and no hook saw one of them run. It adds an `airlock.session.never_ran` receipt. If such a
+call turns out to have run after all, the session is marked again, with an unknown source. A missing, late or unfamiliar record changes nothing, and other labels stay.
+Someone who can already write to that record as you could change AirLock's own files too.
+
 ### Messages from another session
 
 In Claude Code, `airlock observe --hook user-prompt-submit` runs for every prompt. A message from another session arrives as one, also in the middle of a task.

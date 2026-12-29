@@ -15,12 +15,13 @@ import { planCommand } from './commandfiles'
 import { planEdits } from './coverage'
 import { checkLease } from './lease'
 import { fromOutside, readPath } from './localfile'
+import { liftIfNeverRan } from './neverran'
 import { messageOf, noteMessage, watched } from './peers'
 import { shippedCheck } from './policycheck'
 import { causeOf, leavesPage, lockedBy, sourcesOf, trustHint, UNKNOWN, untrusted } from './trust'
 import { hasPasskeys } from './passkey'
 import { alwaysRefused, riskOf, serviceFor } from './unlisted'
-import { addClones, addLinks, addSources, addTaint, callKey, changedSince, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, markTouched, readClones, readHosts, readTaint, restrictive, rootOf, wasTouched, watchFiles, writePending } from './state'
+import { addClones, addLinks, addSources, addTaint, callKey, changedSince, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, markTouched, noteBrought, OTHER, readClones, readHosts, readTaint, restrictive, rootOf, wasTouched, watchFiles, writePending } from './state'
 import { readOnly } from './readonly'
 import { BUILTIN, EXEC, loadToolMap, READ, toPolicyInput, WEB } from './toolmap'
 
@@ -105,7 +106,7 @@ export async function parseToolCall(text: string, app?: string): Promise<ToolCal
   const call = await toToolCall(v)
   // Only calls that `airlock observe` sees afterwards need a mark to compare with.
   const id = app === 'claude-code' || app === 'codex' || (app !== undefined && SEARCH_APPS.has(app) && SEARCH_TOOLS.has(call.tool)) ? callId(v) : undefined
-  return { ...call, facts: { bash: app === 'claude-code', agent: agentTag(v, app, call.session), helper: helperOf(v, app, call.session), app: appFacts(v), cwd: isObject(v) ? v.cwd : undefined, ...(id && { key: callKey(id) }) } }
+  return { ...call, facts: { bash: app === 'claude-code', agent: agentTag(v, app, call.session), helper: helperOf(v, app, call.session), app: appFacts(v), cwd: isObject(v) ? v.cwd : undefined, ...(app === 'claude-code' && isObject(v) && { record: v.transcript_path }), ...(id && { key: callKey(id) }) } }
 }
 
 /** Copilot CLI gives each subagent its own session id and names only the direct parent, which may be a subagent too. */
@@ -178,6 +179,7 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   // The policy's own step for what can destroy work: an amount over the limit needs a person.
   const held = content === 'destructive' || content === 'agent_settings'
   const strict = held ? { ...ordinary, ...STEP_UP } : ordinary
+  if (options.remember && call.facts?.record !== undefined && readTaint(call.session).includes(OUTSIDE)) liftIfNeverRan(call.session, call.facts.record)
   const marked = readTaint(call.session, call.facts?.key)
   // The mark stays. While a person trusts every source of it, it does not count.
   const doubt = marked.includes(OUTSIDE) ? await untrusted(call.session, seen.cwd) : []
@@ -235,7 +237,10 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     const answers = Boolean(approval && unlisted)
     const brought = decision.allow && (brings || reads || answers) ? evaluate({ ...WEB, taint_lineage: [...input.taint_lineage] }).output_taint_lineage : []
     const tags = [...call.labels, ...decision.output_taint_lineage, ...brought]
-    if (tags.includes(OUTSIDE) && (input.action === WEB.action || brings || answers || call.labels.includes(OUTSIDE) || (!reads && !input.taint_lineage.includes(OUTSIDE))))
+    const opens = tags.includes(OUTSIDE) && (input.action === WEB.action || brings || answers || call.labels.includes(OUTSIDE) || (!reads && !input.taint_lineage.includes(OUTSIDE)))
+    // What the caller says it carries came in before this call.
+    if (opens || (decision.allow && reads)) noteBrought(call.session, call.labels.includes(OUTSIDE) || !call.facts?.key ? OTHER : call.facts.key)
+    if (opens)
       addSources(call.session, call.labels.includes(OUTSIDE) || content === 'network_path' ? [UNKNOWN] : sourcesOf(call.session, seen, input.action === EXEC.action && hiddenFetch(seen.args, seen.cwd, wrote)), call.facts?.key, causeOf(call.tool, call.args))
     // Someone else wrote that file. Its source has a name, so a person can trust it.
     if (decision.allow && reads) addSources(call.session, reads, call.facts?.key, causeOf(call.tool, {}).replace(/ \(.*/, ''))

@@ -238,6 +238,6 @@ export async function runPin(args: readonly string[]): Promise<number> {
     err(`airlock pin: ${(e as Error).message}\n`)
     return 1
   }
-  err('airlock pin: expected: airlock pin (run <name> -- <server command> | show <name> [tool] | approve <name>), with a name in small letters, digits, - and _\n')
+  err('airlock pin: expected: npx @victorydriveventures/airlock-mcp pin (run <name> -- <server command> | show <name> [tool] | approve <name>), with a name in small letters, digits, - and _\n')
   return 2
 }

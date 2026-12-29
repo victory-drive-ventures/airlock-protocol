@@ -250,14 +250,14 @@ export async function runAnchor(args: readonly string[], sealed: number): Promis
       known.push({ count: lines.length, proof })
     }
   }
-  if (!known.length) throw new Error('nothing is anchored yet; run "airlock receipt anchor"')
+  if (!known.length) throw new Error('nothing is anchored yet; run "npx @victorydriveventures/airlock-mcp receipt anchor"')
   for (const { count, proof } of known) {
     const [first] = blocks(proof)
     out(`receipts 1-${count}: ${first ? `Bitcoin block ${first.height}, Merkle root ${first.merkleRoot}` : 'waiting for a Bitcoin block'}\n`)
   }
   const waiting = readPending().length
   if (waiting) err(`airlock: ${waiting} newer ${waiting === 1 ? 'receipt is' : 'receipts are'} not sealed yet, so not included\n`)
-  if (known.some((k) => !blocks(k.proof).length)) err('airlock: a Bitcoin block takes a few hours. Run "airlock receipt anchor" again later to complete the proof\n')
+  if (known.some((k) => !blocks(k.proof).length)) err('airlock: a Bitcoin block takes a few hours. Run "npx @victorydriveventures/airlock-mcp receipt anchor" again later to complete the proof\n')
   err(`airlock: the proofs are in ${dir}. Keep a copy somewhere else. AirLock does not ask Bitcoin itself: check a .ots file with any OpenTimestamps client\n`)
   return 0
 }

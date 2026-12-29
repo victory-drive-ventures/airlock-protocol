@@ -28,7 +28,7 @@ const compare = (all: Decision[], recorded: Decision): Same => (all.every((d) =>
 /** Exit 0 same result, 1 different or not possible, 3 when the receipt cannot tell. */
 export async function runReplay(args: readonly string[]): Promise<number> {
   const [which] = args
-  if (args.length !== 1 || !/^(\d{1,9}|[0-9a-f]{12,64})$/.test(which!)) throw new Error('expected: airlock receipt replay <receipt number, or 12 or more characters of its hash>')
+  if (args.length !== 1 || !/^(\d{1,9}|[0-9a-f]{12,64})$/.test(which!)) throw new Error('expected: npx @victorydriveventures/airlock-mcp receipt replay <receipt number, or 12 or more characters of its hash>')
   const state = await verifyLedger()
   const entries = readLines(LEDGER).map((l) => (JSON.parse(l) as LedgerEntry).unmapped)
   const found = entries.filter((u) => (/^\d{1,9}$/.test(which!) ? u.seq === Number(which) : u.entry_hash.startsWith(which!)))

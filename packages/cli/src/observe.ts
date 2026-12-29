@@ -14,7 +14,7 @@ import { returnedAddresses, withShorter } from './inspect'
 import { runReceive } from './peers'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
 import { noteFailure, notePages } from './trust'
-import { addLinks, addSources, addTaint, readTaint, readTrusts, callKey, callMarks, markCall, writePending } from './state'
+import { addLinks, addSources, addTaint, noteBrought, OTHER, readTaint, readTrusts, callKey, callMarks, markCall, writePending } from './state'
 
 const FINDINGS = {
   missing: { action: 'airlock.receipt.missing', reason: 'This tool ran, but AirLock has no record of checking it first.' },
@@ -65,6 +65,12 @@ export async function runObserve(args: readonly string[]): Promise<number> {
     const marks = callMarks(key)
     // Codex reports a failed command the same way as one that worked.
     markCall(key, event === 'PostToolUseFailure' ? 'failed' : app === 'codex' ? 'finished' : 'ran', Number.isSafeInteger(ms) && (ms as number) >= 0 ? String(ms) : '')
+    // It counted as refused, and ran after all.
+    if (callMarks(key).has('lifted')) {
+      const { tool, session } = await toToolCall(v)
+      addSources(session, ['?'], `lifted:${key}`, oneLine(tool).slice(0, 80))
+      addTaint(session, ['UNTRUSTED_EXTERNAL'])
+    }
     // The addresses a search returned may be opened later. Only their keyed hashes are kept.
     if (marks.has('allowed') && !marks.has('refused')) {
       const { tool, args: sent, session } = await toToolCall(v)
@@ -74,6 +80,7 @@ export async function runObserve(args: readonly string[]): Promise<number> {
       // A click can lead to a site that nobody has trusted, and the answer already shows its page.
       const trusts = readTrusts(session).length > 0
       if (pages.length && (trusts || readTaint(session).includes('UNTRUSTED_EXTERNAL'))) {
+        noteBrought(session, OTHER)
         addSources(session, pages)
         if (trusts) addTaint(session, ['UNTRUSTED_EXTERNAL'])
       }

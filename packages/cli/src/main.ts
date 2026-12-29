@@ -80,7 +80,7 @@ export async function dispatch(args: readonly string[]): Promise<number | null> 
       if (marked) writePending(buildReceipt({ action: 'airlock.session.reset', taint_lineage: tags }, { allow: true, status: 'ALLOW', reason: `A person unlocked this session${list && `, which had read ${list}`}. Its earlier outside content no longer counts.`, reason_code: 'airlock.session.reset', blast_radius: 'HIGH', output_taint_lineage: [] }, 0, `cli-session:reset#${key.slice(0, 12)}-${randomBytes(4).toString('hex')}`))
       clearTaint(key)
       if (readTaint(key).length) throw new Error('the session is still locked, because something marked it again meanwhile. Wait until your agent has stopped, then run this again')
-      out(marked ? `Unlocked${list && `. It had read: ${list}`}.\nIt locks again when it reads something new from outside, and the refusal then says when and why.\nAirLock forgot what this session has read, but your agent still has it in its conversation. Tell it to try again.\n` : 'Nothing to clear: this session is not locked. If your agent is still refused, use the code at the end of the refusal: airlock session reset <code>\n')
+      out(marked ? `Unlocked${list && `. It had read: ${list}`}.\nIt locks again when it reads something new from outside, and the refusal then says when and why.\nAirLock forgot what this session has read, but your agent still has it in its conversation. Tell it to try again.\n` : 'Nothing to clear: this session is not locked. If your agent is still refused, use the code at the end of the refusal: npx @victorydriveventures/airlock-mcp session reset <code>\n')
       return 0
     } catch (e) {
       err(`airlock session: ${(e as Error).message}\n`)

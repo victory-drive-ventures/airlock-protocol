@@ -80,6 +80,7 @@ export function readTaint(key: string, call?: string): string[] {
 export function addTaint(key: string, tags: readonly string[], call = ''): void {
   for (const tag of restrictive(tags)) {
     const file = join(ensure(sessionDir(key)), tag)
+    if (tag === OUTSIDE && (!call || !existsSync(file))) noteBrought(key, call || OTHER)
     try {
       writeFileSync(file, call, { flag: 'wx', mode: 0o600 })
     } catch (e) {
@@ -87,6 +88,26 @@ export function addTaint(key: string, tags: readonly string[], call = ''): void 
       if (!existsSync(file)) throw e
     }
   }
+}
+
+const OUTSIDE = 'UNTRUSTED_EXTERNAL'
+/** Something that no call of this session can answer for, such as a message from another session. */
+export const OTHER = 'other'
+const broughtDir = (key: string): string => join(sessionDir(key), 'brought')
+/** Before the mark itself: which calls may have brought outside content in. */
+export function noteBrought(key: string, call: string): void {
+  // A session that an older AirLock marked has no such list, so nobody knows what is missing from it.
+  const older = !existsSync(broughtDir(key)) && existsSync(join(sessionDir(key), OUTSIDE))
+  for (const c of new Set([call, ...(older ? [OTHER] : [])])) if (!existsSync(join(broughtDir(key), c))) writeFileSync(join(ensure(broughtDir(key)), c), '', { mode: 0o600 })
+}
+export const readBrought = (key: string): string[] => (existsSync(broughtDir(key)) ? readdirSync(broughtDir(key)) : [])
+/** Takes away the mark for outside content and what goes with it. Every other mark stays, and so does all that a newer call wrote. */
+export function forgetOutside(key: string, calls: readonly string[]): void {
+  const dir = sessionDir(key)
+  rmSync(join(dir, OUTSIDE), { force: true })
+  for (const d of ['causes', 'sources']) rmSync(join(dir, d), { recursive: true, force: true })
+  forgetLostPages(key)
+  for (const c of calls) rmSync(join(broughtDir(key), c), { force: true })
 }
 
 /** Beside the taint, but not taint: `readTaint` never returns it, and `session reset` clears both. */
@@ -399,9 +420,13 @@ export const writeHosts = (hosts: readonly string[]): void => writeNew(stateDir(
 /** Which pages a browser has open is still true afterwards. Where nobody knows the page, forget it: reading it again then counts as unknown. */
 export function clearTaint(key: string): void {
   const dir = sessionDir(key)
-  const pages = join(dir, 'pages')
-  if (existsSync(pages)) for (const f of readdirSync(pages)) if ((JSON.parse(readFileSync(join(pages, f), 'utf8')) as string[]).includes('?')) rmSync(join(pages, f), { force: true })
+  forgetLostPages(key)
   if (existsSync(dir)) for (const f of readdirSync(dir)) if (f !== 'pages') rmSync(join(dir, f), { recursive: true, force: true })
+}
+
+function forgetLostPages(key: string): void {
+  const pages = join(sessionDir(key), 'pages')
+  if (existsSync(pages)) for (const f of readdirSync(pages)) if ((JSON.parse(readFileSync(join(pages, f), 'utf8')) as string[]).includes('?')) rmSync(join(pages, f), { force: true })
 }
 
 // ---------------------------------------------------------------- receipts waiting to be sealed
@@ -436,7 +461,7 @@ const callsDir = (): string => join(stateDir(), 'calls')
 const today = (): number => Math.floor(Date.now() / 864e5)
 export const callKey = (id: string): string => createHash('sha256').update(`airlock:call:${id}`).digest('hex')
 type Outcome = NonNullable<ReceiptContext['outcome']>
-export type CallMark = 'allowed' | 'refused' | 'reported' | 'sealed' | Outcome['status']
+export type CallMark = 'allowed' | 'refused' | 'reported' | 'sealed' | 'lifted' | Outcome['status']
 
 /** False when the mark was there already. Two gates can judge one call, so a refusal never replaces an ALLOW or the reverse. */
 export function markCall(key: string, mark: CallMark, data = ''): boolean {
@@ -451,7 +476,7 @@ export function markCall(key: string, mark: CallMark, data = ''): boolean {
 const callDays = (): string[] => (existsSync(callsDir()) ? readdirSync(callsDir()).filter((d) => /^\d+$/.test(d)) : [])
 export function callMarks(key: string): ReadonlySet<CallMark> {
   const days = callDays()
-  return new Set((['allowed', 'refused', 'reported', 'sealed'] as const).filter((m) => days.some((d) => existsSync(join(callsDir(), d, `${key}.${m}`)))))
+  return new Set((['allowed', 'refused', 'reported', 'sealed', 'lifted'] as const).filter((m) => days.some((d) => existsSync(join(callsDir(), d, `${key}.${m}`)))))
 }
 /** What `airlock observe` saw: whether the tool ran or failed, and for how long. */
 export function callOutcome(key: string): Outcome | null {

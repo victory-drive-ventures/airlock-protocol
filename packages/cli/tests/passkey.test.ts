@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Approvals with a passkey, against a stand-in for the browser and its passkeys: it reads AirLock's page and signs as WebAuthn does.
-import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import http from 'node:http'
@@ -157,11 +157,12 @@ describe('approvals with a passkey', () => {
       return (await hook('Bash', { command: 'echo x > y' })).code
     }
     const none = await person(() => trust('site', 'docs.example.com'), async () => undefined)
-    expect([none.code, none.text]).toEqual([1, expect.stringContaining('takes a passkey')])
+    expect([none.code, none.text]).toEqual([1, expect.stringMatching(/takes a passkey.*npx @victorydriveventures\/airlock-mcp passkey add <name>\nNothing was saved/s)])
     const k = newKey()
     await enroll(k)
     for (const h of ['github.com', 'gist.github.com', 'context7.com', 'netlify.app', 'xn--pple-43d.com']) expect((await person(() => trust('site', h), async () => undefined)).code, h).toBe(1)
     for (const a of [['http://docs.example.com'], ['docs.example.com/a'], ['10.0.0.1'], ['docs.example.com', '--days', '91'], []]) expect((await person(() => trust('site', ...a), async () => undefined)).code, a.join(' ')).toBe(2)
+    mkdirSync(join(project, 'docs/deep'), { recursive: true })
     expect(await after(project)).toBe(2)
     let shown = ''
     const yes = await person(() => trust('site', 'docs.example.com'), async (d, post) => { shown = d.text; await post(signed(k, d.sign!.challenge)) })
@@ -176,7 +177,10 @@ describe('approvals with a passkey', () => {
     }
     writeFileSync(file, text)
     expect(await after(project)).toBe(0)
+    // The agent often works in a folder further down.
+    expect(await after(join(project, 'docs/deep'))).toBe(0)
     expect(await trust('remove', 'docs.example.com')).toBe(0)
+    mkdirSync(join(project, 'docs/deep'), { recursive: true })
     expect(await after(project)).toBe(2)
   })
 

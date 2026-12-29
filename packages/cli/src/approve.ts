@@ -107,13 +107,13 @@ export function show(ask: Pick<Ask, 'tool' | 'text'>): string {
   return visible([`Tool: ${ask.tool}`, ...parts].join('\n'))
 }
 
-const USAGE = 'expected: airlock approve (<code> [--edits <minutes>] | revoke)'
+const USAGE = 'expected: npx @victorydriveventures/airlock-mcp approve (<code> [--edits <minutes>] | revoke)'
 export async function runApprove(args: readonly string[]): Promise<number> {
   try {
     const [id = '', ...rest] = args
     if (id === 'revoke' && rest.length === 0) {
       clearApprovals()
-      out('All approvals that were still open are gone, and no session trusts a site any more. Sites you trust in every session stay: airlock trust list\n')
+      out('All approvals that were still open are gone, and no session trusts a site any more. Sites you trust in every session stay: npx @victorydriveventures/airlock-mcp trust list\n')
       return 0
     }
     rejectUnknown(rest, ['--edits'], [])
@@ -125,7 +125,7 @@ export async function runApprove(args: readonly string[]): Promise<number> {
     if (minutes !== undefined && !ask.root) throw new Error('this call is not an edit of an ordinary file inside its project, so only the call itself can be approved')
     const { why = ['outside'] } = ask
     const risky = why.includes('unlisted') && riskOf(ask.tool) === 'high'
-    if (risky && !hasPasskeys()) throw new Error('this tool can delete, pay, publish, run code or change access, going by its name, so approving it takes a passkey: airlock passkey add <name>')
+    if (risky && !hasPasskeys()) throw new Error('this tool can delete, pay, publish, run code or change access, going by its name, so approving it takes a passkey: npx @victorydriveventures/airlock-mcp passkey add <name>')
     if (why.includes('unlisted')) out(`AirLock has no rule for this tool, so it cannot say what the tool does. ${risky ? 'By its name, it can delete, pay, publish, run code or change access. ' : ''}Its name comes from the server, which can call it anything.\n`)
     if (why.includes('destructive')) out('This command can change production or destroy work that is hard to get back. Check what it is aimed at.\n')
     if (why.includes('agent_settings')) out('This changes the agent\'s own settings. That can switch AirLock off, or make another program run at every step. Read it closely.\n')
@@ -167,7 +167,7 @@ export async function runWeb(args: readonly string[]): Promise<number> {
     const [verb, name = ''] = args
     const url = normal(name)
     const host = url && url.startsWith('https:') && new URL(url).pathname === '/' && !new URL(url).search && !new URL(url).username && /^(?:[a-z0-9-]+\.)+[a-z0-9-]+(?::\d+)?$/.test(new URL(url).host) ? new URL(url).host : undefined
-    if (!((verb === 'list' && args.length === 1) || ((verb === 'allow' || verb === 'remove') && args.length === 2 && host))) throw new GateError('usage', 'expected: airlock web (list | allow <host> | remove <host>), with a host such as docs.python.org')
+    if (!((verb === 'list' && args.length === 1) || ((verb === 'allow' || verb === 'remove') && args.length === 2 && host))) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp web (list | allow <host> | remove <host>), with a host such as docs.python.org')
     const hosts = readHosts()
     if (verb === 'list') {
       out(hosts.length ? `${hosts.join('\n')}\n` : 'No hosts are allowed.\n')

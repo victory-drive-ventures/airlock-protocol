@@ -75,7 +75,7 @@ export function backupAfterSeal(): void {
 export function setUpBackup(args: readonly string[]): number {
   rejectUnknown(args, ['--folder'], ['--off'])
   const given = option(args, '--folder')
-  if ((given !== undefined) === args.includes('--off')) throw new GateError('usage', 'expected: airlock receipt backup (--folder <path> | --off)')
+  if ((given !== undefined) === args.includes('--off')) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp receipt backup (--folder <path> | --off)')
   if (given === undefined) {
     dropBackup()
     out('Fingerprint backup is off. Fingerprints already saved were kept.\n')

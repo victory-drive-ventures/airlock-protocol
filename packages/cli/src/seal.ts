@@ -193,12 +193,12 @@ export async function runReceipt(args: readonly string[]): Promise<number> {
     if (verb === 'replay') return await runReplay(rest)
     if (verb === 'anchor' || (verb === 'backup' && !rest.includes('--off'))) {
       const s = await verifyLedger()
-      if (s.sealed !== s.count) throw new Error('some receipts are not sealed yet; run "airlock receipt seal --ledger opfs" first')
+      if (s.sealed !== s.count) throw new Error('some receipts are not sealed yet; run "npx @victorydriveventures/airlock-mcp receipt seal --ledger opfs" first')
       if (verb === 'anchor') return await runAnchor(rest, s.count)
     }
     if (verb === 'backup') return setUpBackup(rest)
     rejectUnknown(rest, ['--ledger', '--output'], ['--require-pq'])
-    if ((verb !== 'seal' && verb !== 'verify') || option(rest, '--ledger') !== 'opfs') throw new GateError('usage', 'expected: airlock receipt <seal|verify> --ledger opfs')
+    if ((verb !== 'seal' && verb !== 'verify') || option(rest, '--ledger') !== 'opfs') throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp receipt <seal|verify> --ledger opfs')
     const requirePq = rest.includes('--require-pq')
     if (requirePq && verb !== 'verify') throw new GateError('usage', '--require-pq belongs to airlock receipt verify')
     const output = option(rest, '--output')

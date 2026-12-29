@@ -143,7 +143,9 @@ describe('airlock trust', () => {
     expect((await bash()).text).toContain('if they trust app.example.com')
     state = process.env.AIRLOCK_STATE_DIR = tempDir()
     await call(`${chrome}browser_batch`, { actions: [{ name: 'read_page', input: {} }, { name: 'navigate', input: { url: 'https://app.example.com/' } }] }, [TABS('https://app.example.com/')])
-    expect((await bash()).text).not.toContain('airlock-mcp trust')
+    const { text } = await bash()
+    expect(text).not.toContain('airlock-mcp trust')
+    expect(text).toContain('put the step that reads last')
   }, 60_000)
 
   it('does not count a page from this computer, until it leads somewhere else', async () => {
@@ -179,6 +181,10 @@ describe('airlock trust', () => {
     const type = { name: 'computer', input: { action: 'type' } }
     for (const steps of [[click, look, read], [look, click, type, click, look], [click, { name: 'navigate', input: { url: 'https://a.com' } }, read, click]]) expect(from(...steps)).not.toContain('?')
     for (const steps of [[click, look, click], [type, { name: 'find', input: {} }, type], [{ name: 'javascript_tool', input: {} }, click]]) expect(from(...steps)).toContain('?')
+    // Setting a field of the page that was just read is no step to another page, but the click after it is.
+    const field = { name: 'form_input', input: {} }
+    for (const steps of [[click, type, read, field, look], [read, field, read]]) expect(from(...steps)).not.toContain('?')
+    for (const steps of [[click, read, field, click], [field, read, click]]) expect(from(...steps)).toContain('?')
     for (const last of [{ name: 'navigate', input: { url: 'https://a.com' } }, click, { name: 'tabs_close_mcp', input: {} }]) expect(from(click, read, last)).toContain('?')
   })
 

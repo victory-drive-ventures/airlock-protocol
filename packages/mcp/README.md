@@ -358,6 +358,9 @@ npx @victorydriveventures/airlock-mcp session reset 4f2a1c9e          # or, also
 The refusal also says when the session was locked, by which tool, and what that read (since 0.1.19). If the time is after your last unlock, the unlock worked and
 something new locked the session. `session reset` lists what it forgets, and leaves a receipt.
 
+In Claude Code, a session no longer stays locked by a command that never ran, for example because another hook refused it (since 0.1.20). AirLock takes
+this from Claude Code's own record of the session, and leaves a receipt. When that record doesn't say so, the session stays locked.
+
 It shows you the whole call first. The agent cannot run this itself, the session stays marked, and the receipt says that you approved it. Payments
 and customer records can't be approved this way. [What it covers](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/packages/cli/README.md#approve-and-web).
 

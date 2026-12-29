@@ -56,7 +56,7 @@ export async function runService(args: readonly string[]): Promise<number> {
   const [verb, name] = args
   const service = ALL.find((s) => s.id === name)
   if (!((verb === 'list' && args.length === 1) || ((verb === 'add' || verb === 'remove') && (args.length === 2 || (at === 2 && args.length === 4 && /^[\w-]{1,64}$/.test(as!)))))) {
-    err('airlock service: expected: airlock service (list | found | add --found | add <name> [--as <server>] | remove <name> [--as <server>] | rule <tool> (lookup | outside | change | none))\n')
+    err('airlock service: expected: npx @victorydriveventures/airlock-mcp service (list | found | add --found | add <name> [--as <server>] | remove <name> [--as <server>] | rule <tool> (lookup | outside | change | none))\n')
     return 2
   }
   try {
@@ -92,7 +92,7 @@ async function runRule(args: readonly string[]): Promise<number> {
   const [tool = '', kind = ''] = args
   const known = Object.hasOwn(KINDS, kind)
   if (args.length !== 2 || !/^mcp__[\w-]{1,120}$/.test(tool) || !(known || kind === 'none')) {
-    err('airlock service: expected: airlock service rule <tool> (lookup | outside | change | none), with the whole name, such as mcp__myserver__mytool\n')
+    err('airlock service: expected: npx @victorydriveventures/airlock-mcp service rule <tool> (lookup | outside | change | none), with the whole name, such as mcp__myserver__mytool\n')
     return 2
   }
   try {

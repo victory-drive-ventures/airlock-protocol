@@ -83,7 +83,8 @@ function passesThrough(tool: string, args: unknown): boolean {
   for (const step of steps as ({ name?: unknown; input?: { action?: unknown } } | null)[]) {
     const name = String(step?.name ?? '').replace(/^.*__/, ''), action = String(step?.input?.action)
     const stays = name === 'computer' ? LOOKS.test(action) : STAYS.has(name) && name !== 'tabs_close_mcp'
-    if (!stays && seen) return true
+    // Setting a field of the page that was just read is seldom a way to another page. One that wants to be gone by the end can also go by itself.
+    if (!stays && seen && name !== 'form_input') return true
     // The page that a navigation opens is named in the call.
     if (!stays) left = name !== 'navigate' && name !== 'tabs_close_mcp'
     if (left && !(name === 'computer' ? SILENT.test(action) : name === 'form_input')) seen = true
@@ -226,12 +227,13 @@ export function causeOf(tool: string, args: unknown): string {
 }
 /** When this session was locked, and by what: the oldest cause that still counts. A lock older than the last unlock would mean that the unlock did not work. */
 export function lockedBy(session: string, doubt: readonly string[]): string | undefined {
-  const [first] = readCauses(session).filter((c) => doubt.includes(c.source)).sort((a, b) => a.at - b.at)
+  const causes = readCauses(session).filter((c) => doubt.includes(c.source)).sort((a, b) => a.at - b.at), [first] = causes
   if (!first) return
   const at = new Date(first.at), two = (n: number): string => String(n).padStart(2, '0')
   const day = Date.now() - first.at > 12 * 3_600_000 ? `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` : ''
-  return `Locked at ${day}${two(at.getHours())}:${two(at.getMinutes())} by ${first.by}, which read ${first.source === UNKNOWN ? 'something whose source AirLock cannot name' : shown(first.source)}.`
+  return `Locked at ${day}${two(at.getHours())}:${two(at.getMinutes())} by ${first.by}, which read ${first.source === UNKNOWN ? 'something whose source AirLock cannot name' : shown(first.source)}.${causes.some((c) => c.source === UNKNOWN && c.by.endsWith('__browser_batch')) ? BATCH : ''}`
 }
+const BATCH = ' Several browser steps in one call can show a page that is gone by the end. To keep the page known, put the step that reads last, and click in the next call.'
 /** Told to the agent beside the approval of one call. */
 export const trustHint = (sources: readonly string[], id: string): string | undefined =>
   !sources.length || sources.includes(UNKNOWN) || sources.length > 8 ? undefined : `Or, if they trust ${sources.map(shown).join(', ')} for the rest of this session: npx @victorydriveventures/airlock-mcp trust ${id}`
@@ -241,7 +243,7 @@ export async function runTrust(args: readonly string[]): Promise<number> {
   if (['site', 'list', 'remove'].includes(args[0] ?? '')) return runSites(args)
   try {
     const [id = ''] = args
-    if (args.length !== 1 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: airlock trust <code>, with the code from a refusal')
+    if (args.length !== 1 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp trust <code>, with the code from a refusal')
     if (!terminal()) throw new Error('a person has to run this in a terminal')
     const ask = openAsk(id)
     const sources = await untrusted(ask.session)
@@ -262,9 +264,9 @@ export async function runTrust(args: readonly string[]): Promise<number> {
     writePending(receipt)
     writeTrust(ask.session, trust.id, { ...trust, ...(proof && { proof }) })
     answeredAsk(ask)
-    out('Trusted. Tell your agent to try again. To end it: airlock approve revoke\n')
+    out('Trusted. Tell your agent to try again. To end it: npx @victorydriveventures/airlock-mcp approve revoke\n')
     const own = sources.filter(mayTrust)
-    if (own.length) out(`\nIf you run one of these sites, or trust its owner, you can trust it in one project, with a passkey: airlock trust site <site>\n${own.map((s) => `  ${shown(s)}`).join('\n')}\n`)
+    if (own.length) out(`\nIf you run one of these sites, or trust its owner, you can trust it in one project, with a passkey${hasPasskeys() ? '' : `. You have none yet, so first run npx @victorydriveventures/airlock-mcp passkey add <name>, and then`}: npx @victorydriveventures/airlock-mcp trust site <site>\n${own.map((s) => `  ${shown(s)}`).join('\n')}\n`)
     return 0
   } catch (e) {
     err(`airlock trust: ${oneLine((e as Error).message)}\n`)

@@ -211,16 +211,16 @@ function handOver(): void {
 /** Asks the person to sign the list, then prints the command for the administrator. */
 async function lock(): Promise<void> {
   const keys = ownPasskeys()
-  if (!keys.length) throw new Error('you have no passkeys to lock. Add one first: airlock passkey add <name>')
+  if (!keys.length) throw new Error('you have no passkeys to lock. Add one first: npx @victorydriveventures/airlock-mcp passkey add <name>')
   const list = fingerprint(keys)
   const lines = await Promise.all(keys.map(async (k) => `${k.name}  ${(await jwkThumbprint(k.publicKeyJwk)).slice(0, 16)}  added ${k.added.slice(0, 10)}`))
   await confirmed({ v: 1, kind: 'passkey.lock', list }, 'Lock your list of passkeys?', `From then on, only these can approve:\n${lines.join('\n')}`)
-  if (fingerprint(ownPasskeys()) !== list) throw new Error('the list changed while you were confirming it. Look at it first: airlock passkey list')
+  if (fingerprint(ownPasskeys()) !== list) throw new Error('the list changed while you were confirming it. Look at it first: npx @victorydriveventures/airlock-mcp passkey list')
   out(`Confirmed. Now run the next line in ${ADMIN_WINDOW}:\n\n  ${adminCommand(list)}\n\n`)
 }
 
 const ACCOUNT = /^[\w.%~()'-]{1,200}$/
-const USAGE = 'expected: airlock passkey (list | add <name> | remove <name> | lock | unlock --account <account>), with a name of up to 40 letters, digits, dots, dashes and underscores'
+const USAGE = 'expected: npx @victorydriveventures/airlock-mcp passkey (list | add <name> | remove <name> | lock | unlock --account <account>), with a name of up to 40 letters, digits, dots, dashes and underscores'
 export async function runPasskey(args: readonly string[]): Promise<number> {
   try {
     const [verb, name = ''] = args

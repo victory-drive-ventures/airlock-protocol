@@ -141,7 +141,7 @@ async function connect(args: readonly string[]): Promise<number> {
   if (kty !== 'EC' || crv !== 'P-256' || typeof x !== 'string' || typeof y !== 'string') throw new Error('the collector\'s key must be a P-256 public key as a JWK')
   const key = { kty, crv, x, y }
   const s = await verifyLedger()
-  if (s.sealed !== s.count) throw new Error('some receipts are not sealed yet; run "airlock receipt seal --ledger opfs" first')
+  if (s.sealed !== s.count) throw new Error('some receipts are not sealed yet; run "npx @victorydriveventures/airlock-mcp receipt seal --ledger opfs" first')
   const old = readAudit()
   const kid = await jwkThumbprint(key)
   // The same collector goes on with the same record, unless that record was replaced: then this is a new one, and it keeps the old.
@@ -181,7 +181,7 @@ async function status(): Promise<number> {
   return c.problem ? 1 : 0
 }
 
-const USAGE = 'expected: airlock audit (connect <https address> --key <public key file> --token-file <file> [--device-key <SSH key file>] | status | send | off)'
+const USAGE = 'expected: npx @victorydriveventures/airlock-mcp audit (connect <https address> --key <public key file> --token-file <file> [--device-key <SSH key file>] | status | send | off)'
 export async function runAudit(args: readonly string[]): Promise<number> {
   try {
     const [verb, ...rest] = args

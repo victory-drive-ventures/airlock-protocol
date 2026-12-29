@@ -85,22 +85,22 @@ export async function runSites(args: readonly string[], folder = process.cwd()):
     }
     const given = option(rest, '--days')
     const days = given === undefined ? DAYS : Number(given)
-    if (verb !== 'site' || !name || !(rest.length === 0 || (rest.length === 2 && given !== undefined)) || !Number.isInteger(days) || days < 1 || days > MOST_DAYS) throw new GateError('usage', `expected: airlock trust (site <host> [--days 1 to ${MOST_DAYS}] | list | remove <host>)`)
+    if (verb !== 'site' || !name || !(rest.length === 0 || (rest.length === 2 && given !== undefined)) || !Number.isInteger(days) || days < 1 || days > MOST_DAYS) throw new GateError('usage', `expected: npx @victorydriveventures/airlock-mcp trust (site <host> [--days 1 to ${MOST_DAYS}] | list | remove <host>)`)
     const origin = originOf(name)
     if (!terminal()) throw new Error('a person has to run this in a terminal')
     const project = projectOf(folder)
     if (!project) throw new Error('run this in the folder of a project that uses Git')
-    if (!hasPasskeys()) throw new Error('trusting a site for a whole project takes a passkey: airlock passkey add <name>')
+    if (!hasPasskeys()) throw new Error('trusting a site for a whole project takes a passkey, and you have none yet. Add one, then run this again: npx @victorydriveventures/airlock-mcp passkey add <name>')
     const site: SiteTrust = { id: randomBytes(4).toString('hex'), origin, project, until: Date.now() + days * 86_400_000 }
     const text = `Site: ${origin}\nProject: ${project}\nFor: ${days} days\n\nSessions in this project may run commands and change files after reading this site.\nAnyone who can write there can then give your agent instructions that AirLock does not stop.\nOnly trust a site where strangers cannot post, also not in comments, reviews or a forum.`
     out(`${visible(text)}\n\nConfirm it with your passkey.\n`)
     const proof = await confirmed(signed(site), 'Trust this site in this project?', text)
     writePending(buildReceipt({ action: 'airlock.site.trust', taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: `A person trusted ${origin} in one project, for ${days} days.`, reason_code: 'airlock.site.trust', blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust:site#${site.id}`))
     writeSites([...readSites().filter((s) => running(s) && !(s.origin === origin && s.project === project)), { ...site, proof }])
-    out(`Trusted ${new URL(origin).host} in this project for ${days} days. To end it: airlock trust remove ${new URL(origin).host}\n`)
+    out(`Trusted ${new URL(origin).host} in this project for ${days} days. To end it: npx @victorydriveventures/airlock-mcp trust remove ${new URL(origin).host}\n`)
     return 0
   } catch (e) {
-    err(`airlock trust: ${oneLine((e as Error).message)}\n`)
+    err(`airlock trust: ${oneLine((e as Error).message)}\n${args[0] === 'site' ? 'Nothing was saved, so this site is not trusted.\n' : ''}`)
     return e instanceof GateError ? 2 : 1
   }
 }

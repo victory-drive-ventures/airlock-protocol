@@ -61,6 +61,8 @@ export interface CallFacts {
   readonly cwd?: unknown
   /** The key of `airlock observe`'s marks, when the app runs it. */
   readonly key?: string
+  /** Claude Code's own record of the session, which also names the calls that something else refused. */
+  readonly record?: unknown
 }
 
 /** `outcome` is filled in when the receipt is sealed, because the tool has not run yet. */

@@ -193,6 +193,6 @@ export async function runLease(args: readonly string[]): Promise<number> {
     err(`airlock lease: ${(e as Error).message}\n`)
     return 1
   }
-  err('airlock lease: expected: airlock lease (list | limit <helper type> --can read,web,change,agents | unlimit <helper type> | verify <hash>)\n')
+  err('airlock lease: expected: npx @victorydriveventures/airlock-mcp lease (list | limit <helper type> --can read,web,change,agents | unlimit <helper type> | verify <hash>)\n')
   return 2
 }
