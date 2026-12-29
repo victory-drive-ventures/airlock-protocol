@@ -6,6 +6,15 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Check what your coding agents do before they do it.')
+    const proof = page.getByRole('region', { name: 'Check it yourself' })
+    await expect(proof.getByRole('link', { name: 'Last third-party run: none yet' })).toBeVisible()
+    await expect(proof.getByText(/^airlock \[airlock\.devops\.code\.shell_and_deploy_gate\.deny\] DENY: /)).toBeVisible()
+    await expect(proof.getByText(/node cases\.mjs/)).toBeVisible()
+    await expect(proof.getByRole('button', { name: 'Copy: Run the test cases' })).toBeVisible()
+    // The refusal explains AirLock, so it comes before the command.
+    await expect(proof.getByRole('heading', { level: 3 })).toHaveText(['What a refusal says', 'Run our test cases on your computer'])
+    // On a computer the whole block is on the first screen; on a phone, the badge is.
+    await expect(width > 1000 ? proof : proof.getByRole('link')).toBeInViewport({ ratio: 1 })
     const band = page.getByRole('region', { name: 'We attacked it ourselves' })
     await expect(band.getByText('0 of 74', { exact: true })).toBeVisible()
     // Five goals an attacker still reaches. docs.test.ts compares these numbers with the benchmark page.

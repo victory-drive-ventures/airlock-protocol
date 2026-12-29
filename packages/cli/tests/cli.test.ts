@@ -124,6 +124,16 @@ describe('airlock gate: exit codes', () => {
     for (const t of ['mcp__ccd_turn__update_plan', 'mcp__ccd_turn__wrap_up']) expect((await w.gate({ tool_name: t, tool_input: {}, session_id: 'a' })).code).toBe(0)
   }, 60_000)
 
+  it('lets a helper agent of Claude Code hand in its report, and what it read still locks the session', async () => {
+    const w = world()
+    const as = (tool_name: string, tool_input: object = {}) => w.gate({ tool_name, tool_input, session_id: 'a', agent_id: 'h', agent_type: 'Explore' })
+    expect((await as('SubagentHandback', { message: 'done' })).code).toBe(0)
+    expect((await as('WebFetch', { url: 'https://example.com' })).code).toBe(0)
+    expect((await as('SubagentHandback', { message: 'done' })).code).toBe(0)
+    // The agent that started it has the same session, so it is locked as well.
+    expect((await w.gate({ tool_name: 'Bash', tool_input: { command: 'touch x' }, session_id: 'a' })).code).toBe(2)
+  }, 60_000)
+
   it('lets Claude Code show its recap in the cloud, also after a web read', async () => {
     const w = world()
     for (const t of ['WebSearch', 'WrapUp']) expect((await w.gate(call(t))).code).toBe(0)

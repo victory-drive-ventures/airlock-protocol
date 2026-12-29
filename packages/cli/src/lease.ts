@@ -10,7 +10,7 @@ import { decideLease, leaseHash, type CapabilityLease, type LeaseReason } from '
 import { sha256 } from './context'
 import { err, GateError, oneLine, out } from './io'
 import { keepCopies, publishKey, readCopy, readKey, readLease, readLimits, readStarters, recordStart, writeLease, writeLimits } from './state'
-import { AGENT, EXEC, knownActions, READ, WEB, type ToolMap } from './toolmap'
+import { AGENT, EXEC, knownActions, READ, REPORT, WEB, type ToolMap } from './toolmap'
 
 const HOURS_24 = 86_400
 const MAX_DEPTH = 8
@@ -96,7 +96,8 @@ async function load(session: string, holder: string): Promise<SignedLease | unde
 /** Undefined when no type of helper is limited: then nothing here has any effect. */
 export async function checkLease(session: string, helper: Helper | null | undefined, tool: string, args: unknown, action: string, map: ToolMap): Promise<LeaseCheck | undefined> {
   const limits = readLimits()
-  if (!limits || helper === undefined) return
+  // Reporting back is not a right that a limit can take away: without it, the helper's work is lost.
+  if (!limits || helper === undefined || tool === REPORT) return
   if (helper === null) throw new GateError('lease', 'this call does not say which helper agent it comes from')
   const rootLease = async (): Promise<SignedLease> => {
     const now = await load(session, 'main')

@@ -449,6 +449,7 @@ On a helper's first call AirLock signs it a lease, and checks each of its calls 
 agent that started it, so a helper started by a limited helper is limited too, and one that asks for more is refused. Each receipt
 names the lease; `lease verify <hash>` checks its signatures, and those of its parents, without a network.
 
+- A helper can always hand its report to the agent that started it, whatever its limit (since 0.1.21).
 - With no limits set, nothing changes. Claude Code only: the other agents do not tell AirLock enough about their helpers.
 - `change` includes running commands, and a command can also read, use the network or change these limits.
 - Claude Code does not tell the hook which agent started a helper. If more than one could have, the helper gets only what all of them have.

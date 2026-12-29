@@ -55,6 +55,14 @@ describe('leases for helper agents', () => {
     expect(await w.gate('Bash', helper('c', 'general-purpose'))).toBe(NOT)
   }, 60_000)
 
+  it('lets a limited helper report back, whatever its limit', async () => {
+    const w = world()
+    await w.limit('browser', 'web')
+    await w.start('browser', MAIN)
+    const b = helper('a', 'browser')
+    expect([await w.gate('Read', b), await w.gate('SubagentHandback', b, { message: 'done' })]).toEqual([NOT, 'ok'])
+  }, 60_000)
+
   it("runs the policy's escalation rule when a helper asks for more than it has", async () => {
     const w = world()
     await w.limit('reviewer', 'read,agents')

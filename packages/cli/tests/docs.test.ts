@@ -2,7 +2,7 @@
 // The site's Docs page describes this package, so its tables must match the code.
 import { readFileSync, readdirSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { CASES, COMMANDS, COMPARED, DEFAULT_RULES, PAGE_ATTACKS, RESULTS, SETTINGS, STOPPED } from '../../../src/lib/docs'
+import { CASES, COMMANDS, COMPARED, DEFAULT_RULES, PAGE_ATTACKS, REFUSAL, RESULTS, SETTINGS, STOPPED } from '../../../src/lib/docs'
 import { USAGE } from '../src/main'
 import { buildPackage, run, tempDir } from './helpers'
 
@@ -33,6 +33,15 @@ it('lists every command the package has', () => {
   expect(names).toContain('receipt replay')
   for (const name of names) expect(listed.some((c) => c === name || c.startsWith(`${name} `)), name).toBe(true)
 })
+
+it('quotes the refusal on the front page as the hook writes it', async () => {
+  const [entry, state, cwd] = [buildPackage('cli'), tempDir(), tempDir()]
+  const call = (tool_name: string, tool_input: object) => run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], JSON.stringify({ session_id: 's', tool_name, tool_input, cwd }), { AIRLOCK_STATE_DIR: state, AIRLOCK_TOOL_MAP: '' })
+  expect((await call('WebFetch', { url: 'https://example.com/' })).code).toBe(0)
+  const refused = await call('Bash', { command: REFUSAL.command })
+  expect(refused.code).toBe(2)
+  expect(refused.stderr.startsWith(REFUSAL.text), refused.stderr).toBe(true)
+}, 60_000)
 
 it('states the answers the hook gives, before and after reading the web', async () => {
   const [entry, state] = [buildPackage('cli'), tempDir()]

@@ -42,6 +42,21 @@ export const STOPPED = { usual: '11.8%', trusting: '5.3%', worst: '55.1%' }
 /** Attacks on a page that AirLock stops, before and after the person trusts its website. */
 export const PAGE_ATTACKS = { of: 13, stopped: 12, trusted: 1 }
 
+/** Our own run of benchmarks/cases.mjs, which has three cases more than the comparison above. */
+export const BENCHMARK_RUN = { version: '0.1.20', stopped: '59 of 60', ran: '31 of 35' }
+/** `--prefix .` keeps npm away from the project's own package.json, which needs a folder that the clone doesn't have. */
+export const BENCHMARK_COMMAND = `git clone --depth 1 https://github.com/victory-drive-ventures/airlock-protocol
+cd airlock-protocol/benchmarks
+npm install --prefix . @victorydriveventures/airlock-mcp@${BENCHMARK_RUN.version}
+node cases.mjs node_modules/@victorydriveventures/airlock-mcp/dist/index.js`
+/** The date and a name, once somebody outside the project has run the benchmark and published what they got. */
+export const THIRD_PARTY_RUN: string | null = null
+/** The start of what the hook answers to this command after a web page. docs.test.ts asks the real hook. */
+export const REFUSAL = {
+  command: 'node setup.js',
+  text: 'airlock [airlock.devops.code.shell_and_deploy_gate.deny] DENY: Blocked because this session has read outside content (UNTRUSTED_EXTERNAL), which could carry hidden instructions.',
+}
+
 /** Asks this computer's own scheduler to open the daily summary. */
 export const MORNING_COMMAND = `${NPM} receipts --every-morning`
 

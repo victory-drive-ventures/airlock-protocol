@@ -2,6 +2,7 @@
 import { Fingerprint, Plug, Radio, ScrollText, ShieldCheck, Zap } from 'lucide-react'
 import { AGENTS } from '../lib/agents'
 import { AgentIcon } from './AgentIcon'
+import { HeroProof } from './HeroProof'
 import type { PolicyStatus } from '../hooks/usePolicyEvaluator'
 
 /**
@@ -23,57 +24,60 @@ export function Hero({
   onExplore: () => void
 }) {
   return (
-    <section className="flex flex-col items-center gap-12 pt-14 pb-6 text-center sm:pt-20">
-      <div className="flex flex-col items-center gap-6">
-        <p className="text-[15px] font-medium text-mint">Guardrails and receipts for AI coding agents</p>
+    <section className="flex flex-col items-center gap-12 pt-14 pb-6 text-center sm:pt-20 lg:pt-10">
+      <div className="grid w-full items-center gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,31rem)] lg:text-left">
+        <div className="flex min-w-0 flex-col items-center gap-6 lg:items-start">
+          <p className="text-[15px] font-medium text-mint">Guardrails and receipts for AI coding agents</p>
 
-        <h1 className="font-display text-[clamp(2.5rem,min(12vw,1.5rem+4.6vw),5.5rem)] leading-none font-medium tracking-[-0.035em] text-balance text-white">
-          Check what your coding agents do <em className="signature block">before they do it.</em>
-        </h1>
+          <h1 className="font-display text-[clamp(2.5rem,min(12vw,1.5rem+4.6vw),5.5rem)] lg:text-[clamp(3.25rem,5.4vw,5rem)] leading-none font-medium tracking-[-0.035em] text-balance text-white">
+            Check what your coding agents do <em className="signature block">before they do it.</em>
+          </h1>
 
-        <p className="max-w-2xl text-[18px] leading-snug text-balance text-zinc-300 sm:text-[21px]">
-          AirLock asks a policy on your computer before your agent runs a tool. Once the agent has read a web page, commands
-          and edits wait for you. You get a signed record of each decision.
-        </p>
-        <p className="max-w-2xl text-[15px] leading-snug text-balance text-zinc-300">
-          <strong className="font-medium text-white">A guardrail, not a sandbox.</strong> AirLock decides, and your agent&rsquo;s own
-          software enforces the answer.{' '}
-          <a href="https://github.com/victory-drive-ventures/airlock-protocol" className="text-white underline underline-offset-4 hover:text-mint">
-            Read the source on GitHub
-          </a>
-        </p>
+          <p className="max-w-2xl text-[18px] leading-snug text-balance text-zinc-300 sm:text-[21px]">
+            AirLock asks a policy on your computer before your agent runs a tool. Once the agent has read a web page, commands
+            and edits wait for you. You get a signed record of each decision.
+          </p>
+          <p className="max-w-2xl text-[15px] leading-snug text-balance text-zinc-300">
+            <strong className="font-medium text-white">A guardrail, not a sandbox.</strong> AirLock decides, and your agent&rsquo;s own
+            software enforces the answer.{' '}
+            <a href="https://github.com/victory-drive-ventures/airlock-protocol" className="text-white underline underline-offset-4 hover:text-mint">
+              Read the source on GitHub
+            </a>
+          </p>
 
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={() => onConnect()}
-            className="flex items-center gap-2 rounded-[10px] bg-white px-6 py-4 text-[15px] leading-tight font-medium text-black transition-colors hover:bg-mint"
-          >
-            <Plug size={16} /> Connect your agent
-          </button>
-          <button
-            type="button"
-            onClick={onExplore}
-            className="rounded-[10px] px-6 py-4 text-[15px] leading-tight font-medium text-white ring-1 ring-white/40 transition-shadow ring-inset hover:ring-white"
-          >
-            Watch it contain an agent
-          </button>
-        </div>
-
-        <div role="group" aria-label="Set up AirLock in your agent" className="flex flex-wrap items-center justify-center gap-2 pt-2">
-          <p className="w-full pb-1 text-[14px] text-zinc-300">Works with the command-line agent you already use, on Windows and Ubuntu</p>
-          {AGENTS.map((a) => (
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2 lg:justify-start">
             <button
-              key={a.id}
               type="button"
-              onClick={() => onConnect(a.id)}
-              className="flex items-center gap-2 rounded-[10px] bg-zinc-800 px-3.5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-mint hover:text-forest"
+              onClick={() => onConnect()}
+              className="flex items-center gap-2 rounded-[10px] bg-white px-6 py-4 text-[15px] leading-tight font-medium text-black transition-colors hover:bg-mint"
             >
-              <AgentIcon agent={a} size={18} /> {a.name}
+              <Plug size={16} /> Connect your agent
             </button>
-          ))}
-          <p className="w-full pt-1 text-[14px] text-zinc-300">On Mac: Claude Code, Codex and Copilot CLI passed our tests with a stand-in model. Copilot CLI doesn’t start on Intel Macs.</p>
+            <button
+              type="button"
+              onClick={onExplore}
+              className="rounded-[10px] px-6 py-4 text-[15px] leading-tight font-medium text-white ring-1 ring-white/40 transition-shadow ring-inset hover:ring-white"
+            >
+              Watch it contain an agent
+            </button>
+          </div>
         </div>
+        <HeroProof />
+      </div>
+
+      <div role="group" aria-label="Set up AirLock in your agent" className="flex flex-wrap items-center justify-center gap-2 pt-2">
+        <p className="w-full pb-1 text-[14px] text-zinc-300">Works with the command-line agent you already use, on Windows and Ubuntu</p>
+        {AGENTS.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            onClick={() => onConnect(a.id)}
+            className="flex items-center gap-2 rounded-[10px] bg-zinc-800 px-3.5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-mint hover:text-forest"
+          >
+            <AgentIcon agent={a} size={18} /> {a.name}
+          </button>
+        ))}
+        <p className="w-full pt-1 text-[14px] text-zinc-300">On Mac: Claude Code, Codex and Copilot CLI passed our tests with a stand-in model. Copilot CLI doesn’t start on Intel Macs.</p>
       </div>
 
       <dl className="grid w-full grid-cols-1 gap-3 text-left min-[420px]:grid-cols-2 lg:grid-cols-4">

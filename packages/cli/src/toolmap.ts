@@ -55,6 +55,9 @@ function chromeRule(tool: string, args: unknown): Entry | undefined {
   return steps.length === 0 || steps.includes(undefined) ? undefined : [EXEC, WEB, READ].find((e) => steps.includes(e))
 }
 
+/** Claude Code: how a helper agent hands its report to the agent that started it. Both share one session, so what the helper has read locks both. */
+export const REPORT = 'SubagentHandback'
+
 /** Documented tool names: Claude Code, Codex, Copilot CLI, Devin CLI, Antigravity, Grok Build. */
 const DEFAULTS = table([
   [READ, 'Read Grep Glob LS NotebookRead TodoWrite AskUserQuestion Skill ToolSearch EnterPlanMode ExitPlanMode TaskCreate TaskGet TaskList TaskUpdate TaskOutput TaskStop'],
@@ -63,6 +66,7 @@ const DEFAULTS = table([
   [READ, 'view_file list_dir find_by_name grep_search command_status wait wait_5_seconds finish ask_permission ask_custom_permission list_permissions GetDynamicTools collaborationwait_agent collaborationlist_agents'],
   // Claude Code in the cloud: shows a recap at the end of a turn.
   [READ, 'WrapUp'],
+  [READ, REPORT],
   // Grok Build: finds MCP tools by name. Calling one goes through `use_tool`, which is not listed here, so it stays refused.
   [READ, 'search_tool'],
   // The Claude desktop app: the plan shown next to the conversation, and the recap at the end of a turn.
