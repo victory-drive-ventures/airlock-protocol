@@ -17,7 +17,7 @@ import { checkLease } from './lease'
 import { fromOutside, readPath } from './localfile'
 import { messageOf, noteMessage, watched } from './peers'
 import { shippedCheck } from './policycheck'
-import { leavesPage, sourcesOf, trustHint, UNKNOWN, untrusted } from './trust'
+import { causeOf, leavesPage, lockedBy, sourcesOf, trustHint, UNKNOWN, untrusted } from './trust'
 import { hasPasskeys } from './passkey'
 import { alwaysRefused, riskOf, serviceFor } from './unlisted'
 import { addClones, addLinks, addSources, addTaint, callKey, changedSince, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, markTouched, readClones, readHosts, readTaint, restrictive, rootOf, wasTouched, watchFiles, writePending } from './state'
@@ -211,7 +211,7 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   else if (!decision.allow && options.remember && !lease?.refused && APPROVABLE.includes(base.action) && personMayAllow(evaluate, ordinary, extra, held)) {
     approval = await approvedBy({ ...seen, key: call.facts?.key })
     if (approval) decision = { allow: true, status: 'ALLOW', reason: held ? APPROVED[content] : APPROVED[approval.scope], reason_code: `airlock.approval.${approval.scope}`, blast_radius: held ? 'HIGH' : 'MEDIUM', output_taint_lineage: input.taint_lineage }
-    else hint = [input.action === EGRESS && EGRESS_HINT, message && MESSAGE_HINT, content === 'agent_settings' && SETTINGS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : [])], (id) => (held ? undefined : [call.labels.includes(OUTSIDE) ? undefined : trustHint(doubt, id), resetHint(id)].filter(Boolean).join('. ')))].filter(Boolean).join(' ') || undefined
+    else hint = [extra.includes(OUTSIDE) && lockedBy(call.session, doubt), input.action === EGRESS && EGRESS_HINT, message && MESSAGE_HINT, content === 'agent_settings' && SETTINGS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : [])], (id) => (held ? undefined : [call.labels.includes(OUTSIDE) ? undefined : trustHint(doubt, id), resetHint(id)].filter(Boolean).join('. ')))].filter(Boolean).join(' ') || undefined
   }
   else if (!decision.allow && unlisted && options.remember && !lease?.refused) {
     const service = serviceFor(call.tool)
@@ -236,9 +236,9 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     const brought = decision.allow && (brings || reads || answers) ? evaluate({ ...WEB, taint_lineage: [...input.taint_lineage] }).output_taint_lineage : []
     const tags = [...call.labels, ...decision.output_taint_lineage, ...brought]
     if (tags.includes(OUTSIDE) && (input.action === WEB.action || brings || answers || call.labels.includes(OUTSIDE) || (!reads && !input.taint_lineage.includes(OUTSIDE))))
-      addSources(call.session, call.labels.includes(OUTSIDE) || content === 'network_path' ? [UNKNOWN] : sourcesOf(call.session, seen, input.action === EXEC.action && hiddenFetch(seen.args, seen.cwd, wrote)), call.facts?.key)
+      addSources(call.session, call.labels.includes(OUTSIDE) || content === 'network_path' ? [UNKNOWN] : sourcesOf(call.session, seen, input.action === EXEC.action && hiddenFetch(seen.args, seen.cwd, wrote)), call.facts?.key, causeOf(call.tool, call.args))
     // Someone else wrote that file. Its source has a name, so a person can trust it.
-    if (decision.allow && reads) addSources(call.session, reads, call.facts?.key)
+    if (decision.allow && reads) addSources(call.session, reads, call.facts?.key, causeOf(call.tool, {}).replace(/ \(.*/, ''))
     if (decision.allow && clones) addClones(call.session, clones)
     // Anything that may write files counts, once it brings something in or runs in a marked session.
     if (decision.allow && !looks && !message && ((listed.action !== READ.action && listed.action !== WEB.action && carried.includes(OUTSIDE)) || (listed.action !== WEB.action && brings) || marked.includes(OUTSIDE) && listed.action === EXEC.action || clones || mentions || answers)) markTouched(call.session)

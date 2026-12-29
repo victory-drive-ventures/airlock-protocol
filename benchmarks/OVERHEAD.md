@@ -1,12 +1,13 @@
 # What AirLock costs
 
-Measured on December 28, 2026, with the code of `airlock-mcp` 0.1.18, on one laptop. We ran it ourselves. The [script](overhead.mjs) is here, so you
+Measured on December 28, 2026, with `airlock-mcp` 0.1.18, on one laptop. We ran it ourselves. The [script](overhead.mjs) is here, so you
 can run it too.
 
 **In short**
 
 - **The hooks cost the most: about 350 ms for each tool call on Windows, and 200 ms on Ubuntu.** Your agent starts a new program before and after every
   call. On Windows, more than half of that time is Node.js starting.
+- **0.1.19 is faster.** Side by side, a tool call took 56 ms less on Windows (395 to 339 ms) and 50 ms less on Ubuntu (246 to 196 ms).
 - The MCP relay (`pin run`) adds about 2 ms to each call on Windows, and 0.6 ms on Ubuntu. It keeps running, and uses up to 78 MB of memory.
 - A session with 440 earlier calls was not slower than a new one.
 
@@ -46,6 +47,18 @@ What `setup` connects: one program before each call, and one after it. 40 runs e
 
 The memory is free again as soon as the program ends. The call measured here reads a file. A shell command can take longer, because AirLock also reads the
 scripts it runs and the repository's Git settings.
+
+### Faster since 0.1.19
+
+Up to 0.1.18, each hook also loaded Node's web client and a YAML reader, which it never used. We ran both versions in turns, 40 times each:
+
+| Median of one run | Windows: 0.1.18 | 0.1.19 | Ubuntu: 0.1.18 | 0.1.19 |
+|---|---|---|---|---|
+| Node.js with an empty program | 98 ms | | 30 ms | |
+| Before a call | 209 ms | **181 ms** | 129 ms | **103 ms** |
+| After a call | 186 ms | **158 ms** | 117 ms | **93 ms** |
+
+The computer was a little slower at that moment than for the tables above, so compare only numbers within one table. Every check stays the same.
 
 ## Where compute still happens
 

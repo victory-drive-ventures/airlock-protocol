@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The command contract. @victorydriveventures/airlock-mcp and the hooks inside the plugins dispatch here.
+import { randomBytes } from 'node:crypto'
 import { askOf, runApprove, runWeb } from './approve'
 import { runAudit } from './audit'
 import { runCommit } from './commit'
@@ -12,8 +13,9 @@ import { runPin } from './pin'
 import { runPolicy } from './policycheck'
 import { runReceipt } from './seal'
 import { runService } from './service'
-import { clearTaint, readTaint, rootOf } from './state'
-import { runTrust } from './trust'
+import { buildReceipt } from '../../../src/wire/index'
+import { clearTaint, readSources, readTaint, rootOf, writePending } from './state'
+import { runTrust, shown, UNKNOWN } from './trust'
 
 export const USAGE = `Usage:
   airlock gate --hook pre-tool-use --fail-closed [--output exit-code|agent-plugins|copilot] [--agent name] [--map tools.json] [--policy policy.wasm]
@@ -67,10 +69,18 @@ export async function dispatch(args: readonly string[]): Promise<number | null> 
       // Also after it was approved: the person may first allow one call and then unlock the session.
       const ask = code === undefined ? undefined : askOf(code)
       const key = ask ? ask.session : rootOf(await sessionKey(id))
-      const marked = readTaint(key).length > 0
-      if (hasPasskeys()) await confirmed({ v: 1, kind: 'session.reset', session: key }, 'Unlock this session?', `Session: ${id ?? (code ? `the one of the refused call ${code}` : 'calls without a session')}\nAirLock forgets that it has read outside content.`)
+      const tags = readTaint(key)
+      const marked = tags.length > 0
+      const sources = readSources(key)
+      const named = sources.filter((s) => s !== UNKNOWN).map(shown).sort()
+      // Someone who has read a hundred sites does not read a hundred names.
+      const list = [...named.slice(0, 8), ...(named.length > 8 ? [`${named.length - 8} more`] : []), ...(sources.includes(UNKNOWN) ? ['something whose source AirLock cannot name'] : [])].join(', ')
+      if (hasPasskeys()) await confirmed({ v: 1, kind: 'session.reset', session: key }, 'Unlock this session?', `Session: ${id ?? (code ? `the one of the refused call ${code}` : 'calls without a session')}\nAirLock forgets that it has read outside content${list && `: ${list}`}.`)
+      // Before the lock goes: an unlock that cannot be recorded does not happen.
+      if (marked) writePending(buildReceipt({ action: 'airlock.session.reset', taint_lineage: tags }, { allow: true, status: 'ALLOW', reason: `A person unlocked this session${list && `, which had read ${list}`}. Its earlier outside content no longer counts.`, reason_code: 'airlock.session.reset', blast_radius: 'HIGH', output_taint_lineage: [] }, 0, `cli-session:reset#${key.slice(0, 12)}-${randomBytes(4).toString('hex')}`))
       clearTaint(key)
-      out(marked ? 'Unlocked. AirLock forgot what this session has read, but your agent still has it in its conversation. Tell it to try again.\n' : 'Nothing to clear: this session was not marked. If your agent is still refused, use the code at the end of the refusal: airlock session reset <code>\n')
+      if (readTaint(key).length) throw new Error('the session is still locked, because something marked it again meanwhile. Wait until your agent has stopped, then run this again')
+      out(marked ? `Unlocked${list && `. It had read: ${list}`}.\nIt locks again when it reads something new from outside, and the refusal then says when and why.\nAirLock forgot what this session has read, but your agent still has it in its conversation. Tell it to try again.\n` : 'Nothing to clear: this session is not locked. If your agent is still refused, use the code at the end of the refusal: airlock session reset <code>\n')
       return 0
     } catch (e) {
       err(`airlock session: ${(e as Error).message}\n`)

@@ -142,6 +142,36 @@ describe('unlocking a session', () => {
     expect((await reset('00000000')).code).toBe(1)
     expect((await bash(`npx @victorydriveventures/airlock-mcp session reset ${code}`)).ok).toBe(false)
   }, 60_000)
+  it('says what locked the session and when, and not a word that came from the call', async () => {
+    const locked = /Locked at (\d\d:\d\d) by ([^,]+), which read ([^:]+?)\. (?:Or|A person)/
+    await page()
+    expect(locked.exec((await bash('echo x > y')).said)?.slice(2)).toEqual(['WebFetch', 'docs.example.com'])
+    const unlock = async () => run(entry, ['session', 'reset', '--session', 's'], '', env())
+    expect((await unlock()).stdout).toContain('It had read: docs.example.com')
+    // After an unlock, the next lock has its own cause.
+    expect((await bash('curl -s "$SECRET_HOST/token-123"')).ok).toBe(true)
+    const said = (await bash('echo x > y')).said
+    expect(locked.exec(said)?.slice(2)).toEqual(['Bash (curl)', 'something whose source AirLock cannot name'])
+    expect(said).not.toMatch(/SECRET_HOST|token-123/)
+    expect((await unlock()).stdout).toContain('something whose source AirLock cannot name')
+    expect((await unlock()).stdout).toContain('Nothing to clear')
+  }, 60_000)
+  it('leaves a receipt, once for each unlock', async () => {
+    await page()
+    for (let i = 0; i < 2; i++) await run(entry, ['session', 'reset', '--session', 's'], '', env())
+    expect((await run(entry, ['receipt', 'seal', '--ledger', 'opfs'], '', env())).code).toBe(0)
+    const ledgers = readdirSync(state, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ndjson')).map((f) => readFileSync(join(state, f), 'utf8')).join('')
+    expect(ledgers.match(/"airlock\.session\.reset"/g)?.length).toBeGreaterThan(0)
+    expect(ledgers.match(/A person unlocked this session, which had read docs\.example\.com/g)).toHaveLength(1)
+  }, 60_000)
+  it('still refuses when the note of the cause is damaged', async () => {
+    await page()
+    const notes = readdirSync(state, { recursive: true, encoding: 'utf8' }).filter((f) => /causes[\\/]\w/.test(f))
+    expect(notes).toHaveLength(1)
+    writeFileSync(join(state, notes[0]!), '{')
+    const r = await bash('echo x > y')
+    expect([r.ok, /session reset [0-9a-f]{8}/.test(r.said), r.said.includes('Locked at')]).toEqual([false, true, false])
+  }, 60_000)
   it('is not offered for a command that waits for a person anyway', async () => {
     await page()
     expect((await bash('kubectl delete namespace shop')).said).toMatch(/approve [0-9a-f]{8}(?![^]*session reset)/)

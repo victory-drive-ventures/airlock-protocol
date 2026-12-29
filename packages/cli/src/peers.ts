@@ -68,7 +68,7 @@ export function receive(session: string, prompt: string): string[] {
     if (from && senders.size === 1) writePeer([...senders][0]!, { address: from })
   }
   if (sources.size) tags.add(OUTSIDE)
-  if (tags.has(OUTSIDE)) addSources(session, [...sources])
+  if (tags.has(OUTSIDE)) addSources(session, [...sources], undefined, 'a message from another session')
   addTaint(session, [...tags])
   return [...sources]
 }

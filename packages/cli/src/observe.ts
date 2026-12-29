@@ -80,7 +80,7 @@ export async function runObserve(args: readonly string[]): Promise<number> {
       // A page that seems to talk to the agent. The session is locked already; now it cannot be trusted as a whole either.
       const signs = readTaint(session).includes('UNTRUSTED_EXTERNAL') ? signsOf((v as Record<string, unknown>).tool_response) : []
       if (signs.length) {
-        addSources(session, ['?'], `signs:${key}`)
+        addSources(session, ['?'], `signs:${key}`, 'text that looked like instructions to your agent')
         addTaint(session, ['UNTRUSTED_EXTERNAL'])
         out(JSON.stringify({ systemMessage: `AirLock: what ${oneLine(tool)} returned has ${signs.join(', and ')}. Look at it before you approve anything in this session. The session can no longer be trusted as a whole.` }) + '\n')
       }

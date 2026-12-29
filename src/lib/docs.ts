@@ -77,7 +77,7 @@ export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} trust <code>`, does: 'Lets one session go on after reading the sites and services it lists, for at most 12 hours. Whoever can write there can then instruct your agent. Reading anything else locks the session again, and web searches can’t be trusted.' },
   { command: `${NPM} trust (site <host> [--days <n>] | list | remove <host>)`, does: 'Trusts one website in the current project, for 30 days unless you say otherwise. Takes a passkey, and refuses sites where strangers are known to write.' },
   { command: `${NPM} web (list | allow <host> | remove <host>)`, does: 'Lets agents open any address on one host, also after they have read outside content. Runs only in a terminal.' },
-  { command: `${NPM} session reset <code>`, does: 'With the code from a refusal (since 0.1.18 also one you already used), or --session and the id. Clears what one session has read, so shell commands and file edits work again.' },
+  { command: `${NPM} session reset <code>`, does: 'With the code from a refusal (since 0.1.18 also one you already used), or --session and the id. Clears what one session has read, so shell commands and file edits work again. Since 0.1.19 it lists what it cleared, and leaves a receipt.' },
   { command: CLOUD_COMMAND, does: 'Optional, for Claude Code cloud sessions: adds AirLock to the current repository instead of this device.' },
   { command: `${MANAGED_COMMAND} [--services <name,name>] [--remove]`, does: 'For administrators: runs AirLock in Claude Code for everyone on this computer. A project’s or a person’s own settings cannot switch it off.' },
   { command: `${NPM} --stdio`, does: 'Starts the MCP server for a local client.' },

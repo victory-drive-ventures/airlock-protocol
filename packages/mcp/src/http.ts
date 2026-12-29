@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Optional Streamable HTTP transport (MCP 2026-07-28). Loopback only; every request needs the bearer token.
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { httpBinding } from '../../../src/wire/index'
 import { PROTOCOL, rpcError, type AirlockServer } from './server'
 
 const MAX_BODY = 1024 * 1024
 const digest = (s: string) => createHash('sha256').update(s).digest()
 
-export function startHttp(airlock: AirlockServer, port: number, token: string): Promise<Server> {
+export async function startHttp(airlock: AirlockServer, port: number, token: string): Promise<Server> {
   const expected = digest(`Bearer ${token}`)
+  const { createServer } = await import('node:http')
   const server = createServer((req, res) => {
     route(airlock, expected, req, res).catch(() => {
       if (!res.headersSent) json(res, 500, rpcError(null, -32603, 'Internal error'))

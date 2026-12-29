@@ -106,12 +106,26 @@ export function readSources(key: string): string[] {
     throw e
   }
 }
+/** What first brought in each source, and when, so that a refusal can say it. Names of tools and programs only: never an argument, and never text from outside. */
+export interface Cause { source: string; by: string; at: number }
+const causesDir = (key: string): string => join(sessionDir(key), 'causes')
+export function readCauses(key: string): Cause[] {
+  try {
+    // A source that was named after all, or is gone, has no cause any more.
+    return readdirSync(causesDir(key)).filter((f) => existsSync(join(sourcesDir(key), f))).map((f) => JSON.parse(readFileSync(join(causesDir(key), f), 'utf8')) as Cause)
+  } catch {
+    // It only explains. A refusal must not depend on it.
+    return []
+  }
+}
 /** Before the mark itself. A session marked by an older AirLock has read something that has no name here. */
-export function addSources(key: string, sources: readonly string[], call?: string): void {
+export function addSources(key: string, sources: readonly string[], call?: string, by?: string): void {
   const older = !existsSync(sourcesDir(key)) && existsSync(join(sessionDir(key), 'UNTRUSTED_EXTERNAL'))
   for (const s of new Set([...sources, ...(older || !sources.length ? ['?'] : [])])) {
     const name = s === '?' && call !== undefined && !older ? nameless(call) : createHash('sha256').update(s).digest('hex').slice(0, 32)
-    if (!existsSync(join(sourcesDir(key), name))) writeNew(sourcesDir(key), name, s)
+    if (existsSync(join(sourcesDir(key), name))) continue
+    if (by) try { writeNew(causesDir(key), name, JSON.stringify({ source: s, by, at: Date.now() } satisfies Cause)) } catch { /* It only explains. */ }
+    writeNew(sourcesDir(key), name, s)
   }
 }
 const nameless = (call: string): string => `call-${createHash('sha256').update(call).digest('hex').slice(0, 32)}`

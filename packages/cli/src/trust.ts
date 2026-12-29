@@ -12,7 +12,7 @@ import { addressesIn, chromeAddresses, fetches, isLocal, isPageScript, opensFirs
 import { err, GateError, oneLine, out } from './io'
 import { confirmed, hasPasskeys, signedBy } from './passkey'
 import { mayTrust, runSites, trustedSites } from './sites'
-import { answeredAsk, dropNameless, readPages, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
+import { answeredAsk, dropNameless, readCauses, readPages, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
 
 export const UNKNOWN = '?'
 const HOURS = 12
@@ -217,6 +217,21 @@ export async function untrusted(session: string, folder?: unknown): Promise<stri
 }
 
 export const shown = (s: string): string => s.replace(/^service /, 'the service ').replace(/^https:\/\//, '')
+/** What a call used to reach outside content, in names that nobody outside can choose: the tool, and for a shell the programs that download. */
+export function causeOf(tool: string, args: unknown): string {
+  const name = oneLine(tool).slice(0, 80)
+  if (!SHELLS.has(tool)) return name
+  const programs = [...new Set(fetches(args).map((f) => f.name))].filter((p) => /^[\w.-]{1,30}$/.test(p)).slice(0, 3)
+  return `${name} (${programs.length ? programs.join(', ') : 'a script it ran'})`
+}
+/** When this session was locked, and by what: the oldest cause that still counts. A lock older than the last unlock would mean that the unlock did not work. */
+export function lockedBy(session: string, doubt: readonly string[]): string | undefined {
+  const [first] = readCauses(session).filter((c) => doubt.includes(c.source)).sort((a, b) => a.at - b.at)
+  if (!first) return
+  const at = new Date(first.at), two = (n: number): string => String(n).padStart(2, '0')
+  const day = Date.now() - first.at > 12 * 3_600_000 ? `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` : ''
+  return `Locked at ${day}${two(at.getHours())}:${two(at.getMinutes())} by ${first.by}, which read ${first.source === UNKNOWN ? 'something whose source AirLock cannot name' : shown(first.source)}.`
+}
 /** Told to the agent beside the approval of one call. */
 export const trustHint = (sources: readonly string[], id: string): string | undefined =>
   !sources.length || sources.includes(UNKNOWN) || sources.length > 8 ? undefined : `Or, if they trust ${sources.map(shown).join(', ')} for the rest of this session: npx @victorydriveventures/airlock-mcp trust ${id}`

@@ -34,6 +34,15 @@ function world(extra: Record<string, string> = {}) {
 const call = (tool_name: string, more: object = { session_id: 's1' }) => ({ tool_name, tool_input: {}, ...more })
 const tainted = { _meta: { airlock: { taint_lineage: ['UNTRUSTED_EXTERNAL'] } } }
 
+// It starts twice for every tool call. Node's web client alone takes 30 ms to load, and one innocent import is enough to load it.
+it('a hook does not load what it does not need', async () => {
+  const dir = tempDir(), list = join(dir, 'loaded.cjs')
+  writeFileSync(list, "process.on('exit', () => console.log(process.moduleLoadList.filter((m) => /undici|NativeModule _?http/.test(m)).join()))")
+  const hook = (args: string[], more = {}) => run(entry, args, JSON.stringify({ ...call('Read'), tool_use_id: 't', ...more }), { AIRLOCK_STATE_DIR: dir, NODE_OPTIONS: `--require "${list.replace(/\\/g, '/')}"` })
+  expect(await hook([...GATE, '--agent', 'claude-code'])).toEqual({ code: 0, stdout: '\n', stderr: '' })
+  expect(await hook(['observe', '--hook', 'post-tool-use', '--agent', 'claude-code'], { tool_response: {} })).toEqual({ code: 0, stdout: '\n', stderr: '' })
+})
+
 describe('airlock gate: exit codes', () => {
   it('exits 0 and prints nothing on ALLOW, for session_id and for requestState', async () => {
     const w = world()

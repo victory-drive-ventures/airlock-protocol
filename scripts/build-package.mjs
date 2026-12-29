@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { writePluginFiles } from './plugin-files.mjs'
@@ -24,6 +24,27 @@ const { version } = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8'))
 
 mkdirSync(outdir, { recursive: true })
 const rules = policyRules(readFileSync(join(root, 'policies/airlock.rego'), 'utf8'))
+// The hooks start this file twice for every tool call, so what it does not need yet must cost nothing.
+const quickStart = {
+  name: 'quick-start',
+  setup(b) {
+    // An ESM import of a Node module reads every export at once. For some that loads much more: node:http then starts Node's whole web
+    // client. A require() does not.
+    b.onResolve({ filter: /^node:/ }, ({ path, kind, namespace }) => (kind === 'import-statement' && namespace !== 'node-builtin' ? { path, namespace: 'node-builtin' } : undefined))
+    b.onLoad({ filter: /.*/, namespace: 'node-builtin' }, ({ path }) => ({ contents: `module.exports = require(${JSON.stringify(path)})`, loader: 'js' }))
+    // Two lines of opa-wasm. Only a policy that reads YAML needs the YAML library, and AirLock's own does not. And asking whether
+    // something is a `Response` loads the web client too, so bytes, which is all that AirLock passes, are recognised first.
+    const lines = {
+      'yaml.js': ['const yaml = require("yaml");', 'const yaml = { get parse() { return require("yaml").parse }, get stringify() { return require("yaml").stringify } };'],
+      'opa.js': ['policyWasm instanceof Response ||', '!(policyWasm instanceof ArrayBuffer) && policyWasm instanceof Response ||'],
+    }
+    b.onLoad({ filter: /opa-wasm[\\/]src[\\/](builtins[\\/]yaml|opa)\.js$/ }, ({ path }) => {
+      const text = readFileSync(path, 'utf8'), [from, to] = lines[basename(path)]
+      if (text.split(from).length !== 2) throw new Error(`opa-wasm has changed: ${basename(path)} has no single "${from}"`)
+      return { contents: text.replace(from, to), loader: 'js' }
+    })
+  },
+}
 /** `check` is the policy check's own result, which only a finished bundle can compute. */
 const bundle = (check) => build({
   absWorkingDir: root,
@@ -38,6 +59,7 @@ const bundle = (check) => build({
   banner: { js: `#!/usr/bin/env node\n// SPDX-License-Identifier: Apache-2.0\nimport { createRequire as __createRequire } from 'node:module'\nconst require = __createRequire(import.meta.url)` },
   define: { __AIRLOCK_VERSION__: JSON.stringify(version), __AIRLOCK_POLICY_RULES__: JSON.stringify(rules), __AIRLOCK_POLICY_CHECK__: JSON.stringify(check) },
   metafile: true,
+  plugins: [quickStart],
   logLevel: 'warning',
 })
 copyFileSync(join(root, 'public/policy.wasm'), join(outdir, 'policy.wasm'))
@@ -69,7 +91,7 @@ if (dir) rmSync(notices, { recursive: true, force: true })
 const allowed = /^(packages\/(cli|mcp)\/src\/|src\/(lib|wire)\/|spec\/|node_modules\/(@open-policy-agent\/opa-wasm|sprintf-js|yaml)\/|(\.\.\/tarmac-core|node_modules\/@airlock\/tarmac)\/)/
 // esbuild lists the values defined above as inputs too.
 const defined = ['<define:__AIRLOCK_POLICY_CHECK__>', '<define:__AIRLOCK_POLICY_RULES__>']
-const stray = Object.keys(result.metafile.inputs).map((i) => i.replace(/\\/g, '/')).filter((i) => !allowed.test(i) && !defined.includes(i))
+const stray = Object.keys(result.metafile.inputs).filter((i) => !i.startsWith('node-builtin:')).map((i) => i.replace(/\\/g, '/')).filter((i) => !allowed.test(i) && !defined.includes(i))
 if (stray.length) throw new Error(`bundled files from outside the open layers: ${stray.join(', ')}`)
 // Nothing that ships may name the computer it was built on.
 const home = homedir().replace(/\\/g, '/').toLowerCase()

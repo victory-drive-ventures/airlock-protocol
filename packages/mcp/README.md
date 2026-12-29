@@ -355,6 +355,9 @@ npx @victorydriveventures/airlock-mcp trust 4f2a1c9e                  # or trust
 npx @victorydriveventures/airlock-mcp session reset 4f2a1c9e          # or, also with a code you used, forget everything this session has read (since 0.1.17; before: --session <id>)
 ```
 
+The refusal also says when the session was locked, by which tool, and what that read (since 0.1.19). If the time is after your last unlock, the unlock worked and
+something new locked the session. `session reset` lists what it forgets, and leaves a receipt.
+
 It shows you the whole call first. The agent cannot run this itself, the session stays marked, and the receipt says that you approved it. Payments
 and customer records can't be approved this way. [What it covers](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/packages/cli/README.md#approve-and-web).
 

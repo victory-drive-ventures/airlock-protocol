@@ -6,7 +6,7 @@
 // unless an administrator locked it (passkeylock.ts): see SECURITY.md.
 import { spawn } from 'node:child_process'
 import { createPublicKey, randomBytes, createHash } from 'node:crypto'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createStepUpChallenge, jwkThumbprint, verifyCounterSignature, verifyStepUp, type StepUpChallenge, type StepUpCounterSignature, type WebAuthnAssertion } from '@airlock/tarmac'
 import { err, GateError, oneLine, out } from './io'
 import { visible } from './pin'
@@ -72,8 +72,10 @@ interface Answer {
   next?: object
 }
 /** Shows one page, once, to this computer only. `answer` gets what the page sends, and settles the promise when it is over. */
-function serve<T>(data: object, answer: (body: Record<string, unknown>, end: (result: T | Error) => void) => Promise<Answer>): Promise<T> {
+async function serve<T>(data: object, answer: (body: Record<string, unknown>, end: (result: T | Error) => void) => Promise<Answer>): Promise<T> {
   const [path, nonce, here] = [`/${randomBytes(24).toString('hex')}`, randomBytes(16).toString('base64'), origin()]
+  // Loaded here, because the hooks run this file for every tool call and never open a page.
+  const { createServer } = await import('node:http')
   return new Promise<T>((resolve, reject) => {
     const servers: Server[] = []
     let over = false
