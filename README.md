@@ -15,6 +15,7 @@ Patent pending. The specification and reference SDK are licensed under Apache-2.
 | | |
 |---|---|
 | Use it with your agent | [`@victorydriveventures/airlock-mcp`](https://www.npmjs.com/package/@victorydriveventures/airlock-mcp) on npm, source in [`packages/mcp`](packages/mcp) |
+| **Answer your agent from your phone, available now** | [`npx -y @victorydriveventures/airlock-mcp@latest phone`](packages/mcp/README.md#answer-from-your-phone) |
 | Check our records and claims yourself, in five minutes | [verification](verification/README.md) |
 | Check that npm matches this source | [RELEASES.md](RELEASES.md) |
 | **What is free, and what needs a paid product** | **[LICENSING.md](LICENSING.md): everything here is free, with no hidden gate** |

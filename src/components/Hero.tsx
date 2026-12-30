@@ -16,12 +16,14 @@ export function Hero({
   sealed,
   onConnect,
   onExplore,
+  onPhone,
 }: {
   status: PolicyStatus
   actionCount: number
   sealed: number
   onConnect: (tool?: string) => void
   onExplore: () => void
+  onPhone: () => void
 }) {
   return (
     <section className="flex flex-col items-center gap-12 pt-14 pb-6 text-center sm:pt-20 lg:pt-10">
@@ -61,6 +63,9 @@ export function Hero({
               Watch it contain an agent
             </button>
           </div>
+          <button type="button" onClick={onPhone} className="text-[15px] leading-snug text-white underline underline-offset-4 hover:text-mint">
+            New: answer your agent from your phone
+          </button>
         </div>
         <HeroProof />
       </div>

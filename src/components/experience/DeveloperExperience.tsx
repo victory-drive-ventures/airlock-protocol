@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Loader2 } from 'lucide-react'
+import { NPM } from '../../lib/agents'
 import { DEVELOPER_SCENARIOS, type DecisionStatus, type ScenarioSpec } from '../../lib/airlock'
 import type { ScenarioRunsApi } from '../../hooks/useScenarioRuns'
 import { StatusBar } from './ConsumerExperience'
@@ -15,7 +16,8 @@ const [PAGE, INSTALL, SCALE] = DEVELOPER_SCENARIOS as [ScenarioSpec, ScenarioSpe
 const COMMAND = { [PAGE.id]: 'fetch https://docs.example.com/setup', [INSTALL.id]: 'npm install chart-kit', [SCALE.id]: 'kubectl scale deploy/api --replicas=0' }
 
 /** DEVELOPER lens: three calls of a coding agent, before and after it reads a web page. The passkey step is a real one. */
-export function DeveloperExperience({ api, onConnect }: { api: ScenarioRunsApi; onConnect: () => void }) {
+export function DeveloperExperience({ api, onConnect, toPhone, onPhone }: { api: ScenarioRunsApi; onConnect: () => void; toPhone: boolean; onPhone: () => void }) {
+  const phoneRef = useRef<HTMLDivElement | null>(null)
   const [read, setRead] = useState(false)
   const [refused, setRefused] = useState(false)
   const [proofFor, setProofFor] = useState<ScenarioSpec | null>(null)
@@ -26,6 +28,12 @@ export function DeveloperExperience({ api, onConnect }: { api: ScenarioRunsApi; 
     if (read) void run(PAGE)
     for (const spec of [INSTALL, SCALE]) void run(spec, read ? { ...spec.input, taint_lineage: ['UNTRUSTED_EXTERNAL'] } : spec.input)
   }, [ready, read, run])
+
+  useEffect(() => {
+    if (!toPhone) return
+    phoneRef.current?.scrollIntoView({ block: 'start' })
+    onPhone()
+  }, [toPhone, onPhone])
 
   const scale = api.runs[SCALE.id]
   const asks = scale?.phase === 'done' && scale.decision.status === 'CHALLENGE_REQUIRED'
@@ -71,9 +79,19 @@ export function DeveloperExperience({ api, onConnect }: { api: ScenarioRunsApi; 
         </ol>
       </section>
 
-      <div className="flex flex-col items-start gap-4 rounded-[10px] bg-butter p-5 text-bark sm:p-8 lg:flex-1">
+      <div ref={phoneRef} className="flex scroll-mt-32 flex-col items-start gap-4 rounded-[10px] bg-butter p-5 text-bark sm:p-8 lg:flex-1">
         <p className="max-w-3xl text-[15px] leading-snug">
-          <strong className="font-medium">Answer your agents from your phone.</strong> This is how the phone app looks. It comes with version 0.1.21, which isn’t out yet. Until then, you approve in the terminal on your computer. The passkey you use here is real, but no command runs. The first time, your browser saves a passkey for this site, which you can delete in your passkey settings.
+          <strong className="font-medium">Answer your agents from your phone. It’s available now.</strong> There is nothing to get from an app store: your own computer serves the page. Connect your agent first, or again if you did that before 0.1.21. Then run this in a terminal:
+        </p>
+        <code className="max-w-full rounded-[6px] bg-forest px-3 py-2 font-mono text-[14px] break-words text-mint">{NPM}@latest phone</code>
+        <ol aria-label="Set up your phone" className="flex max-w-3xl list-decimal flex-col gap-1 pl-5 text-[15px] leading-snug">
+          <li>Save a passkey on your computer.</li>
+          <li>Connect your computer and your phone to your own Tailscale network, a separate product that is free for personal use.</li>
+          <li>Scan the QR code with your phone, and save a passkey there.</li>
+          <li>On the page, turn on alerts. On an iPhone, add it to the Home Screen first.</li>
+        </ol>
+        <p className="max-w-3xl text-[14px] leading-snug">
+          It’s early: tried on one iPhone, with Claude Code. Your computer has to stay awake with that command running. The phone here is a demo: its passkey is real, but no command runs. The first time, your browser saves a passkey for this site, which you can delete in your passkey settings.
         </p>
         <button type="button" onClick={onConnect} className="mt-auto flex shrink-0 items-center gap-2 rounded-[10px] bg-forest px-5 py-3.5 text-[15px] font-medium text-white hover:bg-black">
           Connect your agent <ArrowRight size={16} aria-hidden />
@@ -118,7 +136,7 @@ function DevPhone({ state, problem, canSign, onApprove, onRefuse, onAgain }: { s
   const locked = state === 'locked'
   return (
     <section aria-label="AirLock on your phone" className="flex min-w-0 flex-col items-center overflow-hidden rounded-[10px] bg-haze px-4 py-6">
-      <p className="mb-5 rounded-[6px] bg-navy px-3 py-1.5 text-[14px] font-medium text-white">Coming in 0.1.21</p>
+      <p className="mb-5 rounded-[6px] bg-navy px-3 py-1.5 text-[14px] font-medium text-white">Available now</p>
       <div className="h-[600px] w-[290px] max-w-full shrink-0 rounded-[48px] bg-gradient-to-b from-zinc-700 via-zinc-900 to-zinc-800 p-[3px]">
         <div className="h-full rounded-[45px] bg-black p-[9px]">
           <div className="relative flex h-full flex-col overflow-hidden rounded-[37px] bg-black text-white">

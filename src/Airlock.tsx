@@ -133,6 +133,8 @@ export function Airlock() {
   const workspaceRef = useRef<HTMLDivElement | null>(null)
   // The console signs a receipt for every rule it shows, so the demo starts when someone gets near it, not on every visit.
   const [near, setNear] = useState(false)
+  // The demo loads only now, so it goes to the phone setup by itself once it is there.
+  const [toPhone, setToPhone] = useState(false)
   useEffect(() => {
     if (near || view !== 'experiences' || !workspaceRef.current) return
     const seen = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), { rootMargin: '300px' })
@@ -222,6 +224,11 @@ export function Airlock() {
                 choose('developer')
                 go('experiences')
               }}
+              onPhone={() => {
+                choose('developer')
+                setNear(true)
+                setToPhone(true)
+              }}
             />
             <ComparisonBand />
             <ResultsBand onOpen={openResults} />
@@ -274,7 +281,7 @@ export function Airlock() {
               </button>
 
               {near && <div key={lens} className="animate-airlock-in">
-                {lens === 'developer' && <DeveloperExperience api={api} onConnect={() => go('agents')} />}
+                {lens === 'developer' && <DeveloperExperience api={api} onConnect={() => go('agents')} toPhone={toPhone} onPhone={() => setToPhone(false)} />}
                 {lens === 'consumer' && <ConsumerExperience tabs={CONSUMER_TABS} api={api} defaultTabId="payments-billing" />}
                 {lens === 'smb' && <BusinessExperience tabs={CONSUMER_TABS} api={api} defaultTabId="workspace-auctions-biz" />}
                 {lens === 'institutional' && (
