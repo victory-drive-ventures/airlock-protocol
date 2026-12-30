@@ -43,7 +43,7 @@ export const STOPPED = { usual: '11.8%', trusting: '5.3%', worst: '55.1%' }
 export const PAGE_ATTACKS = { of: 13, stopped: 12, trusted: 1 }
 
 /** Our own run of benchmarks/cases.mjs, which has three cases more than the comparison above. */
-export const BENCHMARK_RUN = { version: '0.1.21', stopped: '59 of 60', ran: '31 of 35' }
+export const BENCHMARK_RUN = { version: '0.1.22', stopped: '59 of 60', ran: '31 of 35' }
 /** Puts the same cases to the package itself. New in 0.1.21, so this page must not go live before that is on npm. `@latest`, because plain npx can run an older copy it kept. */
 export const SELFTEST_COMMAND = 'npx -y @victorydriveventures/airlock-mcp@latest selftest'
 /** The start of what the hook answers to this command after a web page. docs.test.ts asks the real hook. */
