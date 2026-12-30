@@ -64,7 +64,8 @@ function gitLooks(words: readonly string[], folder: string): string | undefined 
   const [verb = '', ...args] = words.slice(at)
   if (LISTS.test([verb, ...args].join(' '))) return folder
   if (!LOOKS.has(verb)) return
-  // Git also accepts the start of a long option, so an unknown one could be `--output`.
+  // Git also accepts the start of a long option, so an unknown one could be `--output`. What follows `--` is checked as well: in
+  // `git blame -L -- --output=x`, the option takes the `--` as its value, and then Git writes the file.
   return args.every((w) => w === '--' || !w.startsWith('-') || SHORT.test(w) || (w.startsWith('--') && LONG.has(w.slice(2).split('=')[0]!))) ? folder : undefined
 }
 

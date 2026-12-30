@@ -29,7 +29,7 @@ describe('commands that only read', () => {
   it.each([
     // Writes, or starts something, through an option.
     'git diff --output=x', 'git diff --outpu=x', 'git log --output x', 'git -c diff.external=x diff', 'git --exec-path=. status', 'git -p log', 'git diff --ext-diff', 'git log --textconv', 'git grep -Ovi x', 'git branch new', 'git branch -D old', 'git branch --list -D old', 'git remote add x y',
-    'git remote show origin', 'git stash', 'git stash pop', 'git tag v1', 'git fetch', 'git pull', 'git checkout .', 'git ls-remote', 'git config core.pager x', 'git log --show-signature', 'git status --help',
+    'git remote show origin', 'git stash', 'git stash pop', 'git tag v1', 'git fetch', 'git pull', 'git checkout .', 'git ls-remote', 'git config core.pager x', 'git log --show-signature', 'git status --help', 'git blame -L -- --output=x src/a.txt', 'git shortlog --author -- --output=x HEAD', 'git log -- --output=x',
     // Something a shell replaces, or that shells read differently.
     'git log $(id)', 'git log `id`', 'git log "$(id)"', 'git log $X', 'git log > x', 'git log >> x', 'git log 2>x', 'git diff <(id)', 'git log & id', 'git log\nid', 'git log *', 'git log src/?.txt', 'git log {a,--output=x}', 'git log HEAD,--output=x', 'git log ~/x', 'git log =id', 'git log @x',
     'git log --% x', 'git log "a"--output=x', 'git log "a\\" --output=x "b"', "git log 'a\" --output=x \"b'", "git log 'a & id'", 'git log \u201ca\u201d', 'git log # x', 'git log !!', 'A=1 git log', '"git" log', './git log', 'sudo git log', 'env git log', '(git log)', 'git log |', '| git log', '',
