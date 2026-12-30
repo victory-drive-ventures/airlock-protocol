@@ -114,9 +114,11 @@ test('a question looks like no request: choices and a send button, and nothing t
   expect(await fits(page)).toBe(true)
   await send.click()
   await expect.poll(() => posts).toEqual([['/pick', { id: 'q1', picks: [1] }]])
+  // The tabs wait until the answer is through.
+  await expect(page.getByRole('heading', { name: 'Answered. Back to work.' })).toBeVisible()
   await expect(page.locator('#moment')).toBeHidden()
   await tab(page, /^Live/).click()
-  await expect(page.getByText('Has a question')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Claude Code in web-shop', exact: true }).getByText('Has a question')).toBeVisible()
   await page.getByRole('button', { name: 'See its question' }).click()
   // Answered at the computer.
   asks = []
