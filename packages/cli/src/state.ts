@@ -464,6 +464,8 @@ export interface Phone {
   token: string
   /** Where this browser gets its alerts, once the person has turned them on. */
   push?: string
+  /** Whether it also wants to know when an agent has finished. */
+  done?: true
 }
 const pushKeyFile = (): string => join(stateDir(), 'push-key.json')
 export const readPushKey = (): JsonWebKey | undefined => (existsSync(pushKeyFile()) ? (JSON.parse(readFileSync(pushKeyFile(), 'utf8')) as JsonWebKey) : undefined)

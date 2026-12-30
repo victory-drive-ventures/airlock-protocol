@@ -21,6 +21,12 @@ for (const width of [1440, 390])
     await expect(page.getByText('airlock-mcp@latest phone')).toBeVisible()
     await expect(page.getByRole('list', { name: 'Set up your phone' }).getByRole('listitem')).toHaveCount(4)
     await phone.screenshot({ path: info.outputPath(`phone-asking-${width}.png`) })
+    for (const [tab, title] of [['Live', '2 agents on your computer.'], ['Away', 'While you were away.']] as const) {
+      await phone.getByRole('button', { name: tab }).click()
+      await expect(phone.getByRole('heading', { name: title })).toBeVisible()
+      await phone.screenshot({ path: info.outputPath(`phone-${tab}-${width}.png`) })
+    }
+    await phone.getByRole('button', { name: 'Needs you' }).click()
     await phone.getByRole('button', { name: 'Deny' }).click()
     await expect(phone.getByRole('heading', { name: 'Denied. Not today.' })).toBeVisible()
     await expect(terminal.getByText('You refused it')).toBeVisible()

@@ -10,7 +10,7 @@ import { headers, push, pushAddress } from '../src/alert'
 import { outcome, runApprove } from '../src/approve'
 import { browser, runPasskey } from '../src/passkey'
 import { dispatch } from '../src/main'
-import { net, runPhone } from '../src/phone'
+import { net, pace, runPhone } from '../src/phone'
 import { icon } from '../src/phonepage'
 import { world } from '../src/setup'
 import { buildPackage, run, tempDir } from './helpers'
@@ -161,6 +161,8 @@ const reset = (code: string): Promise<number | null> => person(async () => (awai
 let n = 0
 const hook = (tool_name: string, tool_input: object, cwd = work, session_id = 's') => run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], JSON.stringify({ session_id, tool_name, tool_input, tool_use_id: `p${++n}`, cwd }), {})
 const gate = (command: string) => hook('Bash', { command })
+/** The hook at the end of a turn. */
+const end = (session_id: string) => run(entry, ['receipt', 'seal', '--ledger', 'opfs'], JSON.stringify({ session_id, hook_event_name: 'Stop' }), {})
 const allow = async (c: Call, k = phone, more: [host?: string, origin?: string, flags?: number] = [], trust?: string[], unlock?: unknown) => {
   const ch = await json(post('/ask', { id: c.id, mac: c.mac, trust, unlock }))
   if (!ch.challenge) return ch
@@ -178,7 +180,7 @@ describe('approvals from a phone', () => {
     expect([c!.what, c!.app, c!.folder, c!.parts, c!.kind, c!.why, c!.can, c!.trust]).toEqual(['Run a command', 'Claude Code', work, [{ name: 'Command', kind: 'run', text: RISKY }], 'danger', [expect.stringContaining('destroy work')], true, undefined])
     const waiting = outcome(c!.id, 20_000)
     expect((await allow(c!)).say).toBe('Allowed once.')
-    expect([await waiting, await json(get('/calls'))]).toEqual(['approved', { calls: [], past: [{ say: 'Allowed', yes: true, what: 'Run a command', at: expect.any(Number) }] }])
+    expect([await waiting, await json(get('/calls'))]).toEqual(['approved', { calls: [], asks: [], past: [{ say: 'Allowed', yes: true, what: 'Run a command', at: expect.any(Number) }] }])
     const [changed, same, again] = [await gate(`${RISKY} -auto-approve`), await gate(RISKY), await gate(RISKY)]
     expect([changed.code, same.code, again.code]).toEqual([2, 0, 2])
     // It answers Claude Code's own question for this one call too, and for no other.
@@ -569,6 +571,28 @@ describe('approvals from a phone', () => {
       expect([sent.length, (await data()).alerts, readFileSync(join(dir, 'phones.json'), 'utf8')]).toEqual([3, false, expect.not.stringContaining('apple')])
     })
 
+    it('tells a phone that asks for it when an agent has finished, and says nothing in the alert', async () => {
+      const news = async () => (await json(get('/news'))).news
+      await pair()
+      await serve()
+      await turnOn()
+      await gate('git status')
+      await end('s')
+      await pause(4500)
+      expect([sent.length, (await data()).done]).toEqual([1, false])
+      expect([(await json(post('/push', { finished: true }))).say, (await data()).done]).toEqual([expect.stringContaining('when an agent finishes'), true])
+      await gate('git status')
+      await end('s')
+      await until(/Told phone that an agent has finished/)
+      await pause(2500)
+      expect([sent.length, await news()]).toEqual([2, 'finished'])
+      await gate(RISKY)
+      await until(/Sent an alert to phone/)
+      expect([sent.length, await news()]).toEqual([3, 'asks'])
+      cookie = ''
+      expect((await get('/news')).status).toBe(404)
+    })
+
     it('says when one could not be sent, and stops when the phone has ended them', async () => {
       await pair()
       await serve()
@@ -771,6 +795,201 @@ describe('approvals from a phone', () => {
     expect(await reset(b!.id)).toBe(0)
     expect(said.text).toContain('Unlocked')
     expect((await gate('git status')).code).toBe(0)
+  })
+
+  it('shows every agent and what happened, and stops one that asked for nothing', async () => {
+    const live = async () => json(get('/live'))
+    await pair()
+    await gate('git log')
+    expect(existsSync(join(dir, 'live'))).toBe(false)
+    await serve()
+    expect((await live()).agents).toEqual([])
+    await gate('git status')
+    await hook('Bash', { command: 'DB_PASSWORD=hunter2 npm test' }, work, 'other')
+    await gate(RISKY)
+    const seen = await live()
+    expect(JSON.stringify(seen)).not.toContain('hunter2')
+    expect(seen).toMatchObject({ stopped: 1, answered: 0, agents: [{ state: 'waiting', refused: 1, app: 'claude-code' }, { state: 'working', steps: [{ what: 'Run a command', text: 'DB_PASSWORD=[hidden] npm test' }] }] })
+    // Receipts hold no command, now as before.
+    expect((await end('other')).code).toBe(0)
+    expect(readFileSync(join(dir, 'ledger/airlock-ledger.ndjson'), 'utf8')).not.toContain('git status')
+    const other = (await live()).agents.find((a: { state: string }) => a.state === 'finished')
+    const mine = cookie
+    cookie = ''
+    expect([(await get('/live')).status, (await post('/halt', { id: other.id })).status]).toEqual([404, 404])
+    cookie = mine
+    for (const id of ['x', undefined, 'f'.repeat(16)]) expect((await json(post('/halt', { id }))).say).toContain('Refused')
+    expect((await json(post('/halt', { id: other.id }))).done).toBe(true)
+    expect((await json(post('/halt', { id: other.id }))).say).toContain('stopped already')
+    const code = /Stopped from your phone: Claude Code in .*session reset ([0-9a-f]{8})/.exec(said.text)![1]!
+    const r = await hook('Bash', { command: 'git status' }, work, 'other')
+    expect([r.code, r.stderr]).toEqual([2, expect.stringContaining(`session reset ${code}`)])
+    // Only that one.
+    expect((await gate('git status')).code).toBe(0)
+    expect(await live()).toMatchObject({ answered: 1, answers: [{ say: 'Stopped', yes: false }] })
+    // `reset` clears what the page has said so far.
+    expect(await reset(code)).toBe(0)
+    expect((await hook('Bash', { command: 'git status' }, work, 'other')).code).toBe(0)
+    // Back at the computer: the same in the terminal, and nothing stays.
+    stop!.abort()
+    expect(await serving).toBe(0)
+    expect(said.text).toMatch(/While you were away, since .*: \d+ steps? ran, AirLock stopped 2, you gave 1 answer\.\n {2}Claude Code/)
+    expect(existsSync(join(dir, 'live'))).toBe(false)
+  })
+
+  describe('questions', () => {
+    const COLOR = { questions: [{ question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue\u202e', description: 'Cold' }] }] }
+    interface Q { id: string; app: string; project: string; outside: boolean; asked?: { question: string; options: { label: string; about?: string }[] }[] }
+    const asks = async (): Promise<Q[]> => (await json(get('/calls'))).asks
+    const waits = (tool_input: object, tool_name = 'AskUserQuestion', session_id = 's') => run(entry, ['question', '--hook', 'permission-request', '--agent', 'claude-code'], JSON.stringify({ session_id, hook_event_name: 'PermissionRequest', tool_name, tool_input, cwd: work }), {})
+    /** Both hooks, as Claude Code runs them. */
+    const ask = async (input: object = COLOR) => {
+      expect((await hook('AskUserQuestion', input)).code).toBe(0)
+      const [id, answer] = [`p${n}`, waits(input)]
+      for (let i = 0; i < 200 && !(await asks())[0]?.asked; i++) await new Promise((ok) => setTimeout(ok, 25))
+      return { answer, atComputer: () => run(entry, ['observe', '--hook', 'post-tool-use', '--agent', 'claude-code'], JSON.stringify({ session_id: 's', hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_input: input, tool_use_id: id, tool_response: {}, cwd: work }), {}) }
+    }
+    const reply = async (id: string, picks: unknown, k = phone) => {
+      const ch = await json(post('/pick', { id, picks }))
+      return ch.challenge ? json(post('/answer', { id, signed: signed(k, ch.challenge) })) : ch
+    }
+
+    it('takes one signed choice, once, and it allows nothing else', async () => {
+      await pair()
+      await serve()
+      const { answer } = await ask()
+      const [q] = await asks()
+      expect(q).toMatchObject({ app: 'Claude Code', outside: false, asked: [{ question: 'Which color?', options: [{ label: 'Red', about: 'Warm' }, { label: 'Blue<U+202E>' }] }] })
+      expect((await json(get('/live'))).agents[0]).toMatchObject({ state: 'asking' })
+      // Only the choices that are there, for a question that waits, by the paired phone.
+      for (const picks of [undefined, [], [2], [-1], ['0'], [0, 0], [0.5]]) expect((await json(post('/pick', { id: q!.id, picks }))).say, String(picks)).toContain('pick one answer')
+      expect((await reply('f'.repeat(32), [0])).say).toContain('has been answered')
+      expect((await reply(q!.id, [0], newKey())).say).toContain('Refused')
+      const mine = cookie
+      cookie = ''
+      expect([(await post('/pick', { id: q!.id, picks: [0] })).status, (await post('/answer', { id: q!.id })).status]).toEqual([404, 404])
+      cookie = mine
+      const ch = await json(post('/pick', { id: q!.id, picks: [1] }))
+      const yes = { id: q!.id, signed: signed(phone, ch.challenge) }
+      expect(await json(post('/answer', yes))).toMatchObject({ say: 'Answered.', done: true })
+      const r = await answer
+      expect(JSON.parse(r.stdout)).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { ...COLOR, answers: { 'Which color?': 'Blue\u202e' } } } } })
+      // Once.
+      expect((await json(post('/answer', yes))).say).toContain('Refused')
+      expect((await gate(RISKY)).code).toBe(2)
+      await end('s')
+      const ledger = readFileSync(join(dir, 'ledger/airlock-ledger.ndjson'), 'utf8')
+      expect([ledger.includes('airlock.question.answered'), ledger.includes('Which color'), ledger.includes('Red')]).toEqual([true, false, false])
+    })
+
+    it('ignores an answer that nobody signed for exactly this', async () => {
+      await pair()
+      await serve()
+      const first = await ask()
+      const [q] = await asks()
+      const folder = join(dir, 'live', readdirSync(join(dir, 'live')).find((f) => /^[0-9a-f]{64}$/.test(f))!)
+      const wait = () => new Promise((ok) => setTimeout(ok, 1500))
+      const file = join(folder, `${q!.id}.answer`)
+      // What the phone signed, caught before the hook takes it.
+      const { giveAnswer } = await import('../src/live')
+      const { signedAnswer } = await import('../src/question')
+      const { challengeAt, check, phoneKeys } = await import('../src/passkey')
+      const { siteOf } = await import('../src/phone')
+      const id = readdirSync(folder).find((f) => f.endsWith('.question'))!.split('.')[0]!
+      const session = folder.slice(-64)
+      const proofOf = async (action: object) => {
+        const c = await challengeAt(siteOf(ADDRESS), action)
+        return check(c, signed(phone, c.challenge), phoneKeys())
+      }
+      const until = Date.now() + 60_000
+      const right = await proofOf(signedAnswer(session, q!.id, id, [0], until))
+      const approval = await proofOf({ v: 1, kind: 'approve.call', session, mac: id, id: '0123abcd', until })
+      const earlier = await proofOf(signedAnswer(session, 'e'.repeat(32), id, [0], until))
+      const late = Date.now() - 1
+      for (const given of [{ picks: [1], until, proof: right }, { picks: [0], until: until + 1, proof: right }, { picks: [0], until, proof: approval }, { picks: [0], until, proof: earlier }, { picks: [0], until, proof: undefined }, { picks: [0], until: late, proof: await proofOf(signedAnswer(session, q!.id, id, [0], late)) }]) {
+        giveAnswer(session, q!.id, given as Parameters<typeof giveAnswer>[2])
+        await wait()
+        expect([existsSync(file), (await asks()).length]).toEqual([false, 1])
+      }
+      giveAnswer(session, q!.id, { picks: [0], until, proof: right })
+      expect(JSON.parse((await first.answer).stdout).hookSpecificOutput.decision.updatedInput.answers).toEqual({ 'Which color?': 'Red' })
+    })
+
+    it('goes from the phone when the person answers at the computer, writes on, or stops the agent', async () => {
+      await pair()
+      await serve()
+      const one = await ask()
+      const [q] = await asks()
+      const ch = await json(post('/pick', { id: q!.id, picks: [0] }))
+      await one.atComputer()
+      expect([(await one.answer).stdout, await asks()]).toEqual(['', []])
+      expect((await json(post('/answer', { id: q!.id, signed: signed(phone, ch.challenge) }))).say).toContain('has been answered')
+      // The same question again is another one.
+      const two = await ask()
+      expect((await asks())[0]!.id).not.toBe(q!.id)
+      await run(entry, ['observe', '--hook', 'user-prompt-submit', '--agent', 'claude-code'], JSON.stringify({ session_id: 's', hook_event_name: 'UserPromptSubmit', prompt: 'never mind', cwd: work }), {})
+      expect(await asks()).toEqual([])
+      await two.atComputer()
+      await two.answer
+      const three = await ask()
+      const { agents } = await json(get('/live'))
+      expect((await json(post('/halt', { id: agents[0].id }))).done).toBe(true)
+      expect([(await three.answer).stdout, await asks()]).toEqual(['', []])
+    })
+
+    it('waits for nothing but a question with fixed choices, and only while the page runs', async () => {
+      const quiet = async (...a: Parameters<typeof waits>) => {
+        const r = await waits(...a)
+        expect([r.code, r.stdout], JSON.stringify(a)).toEqual([0, ''])
+      }
+      await pair()
+      await hook('AskUserQuestion', COLOR)
+      await quiet(COLOR)
+      await serve()
+      await quiet({ command: RISKY }, 'Bash')
+      await quiet(COLOR, 'mcp__x__AskUserQuestion')
+      // Nobody asked this here.
+      await quiet(COLOR)
+      const [one] = COLOR.questions
+      const many = { questions: [{ ...one, multiSelect: true }] }
+      await hook('AskUserQuestion', many)
+      await quiet(many)
+      // The person still hears of it, without its text.
+      expect(await asks()).toEqual([expect.not.objectContaining({ asked: expect.anything() })])
+      for (const bad of [{ questions: [{ ...one, options: [one!.options[0], one!.options[0]] }] }, { questions: [one, one] }, { questions: [{ ...one, options: [{ label: ' ' }, { label: 'b' }] }] }, { questions: [] }]) {
+        await hook('AskUserQuestion', bad)
+        await quiet(bad)
+      }
+    })
+
+    it('says when the session has read outside content, and alerts once, after a while, without a word about it', async () => {
+      const [sent, was] = [[] as string[], pace.question]
+      vi.spyOn(push, 'send').mockImplementation(async (address) => (sent.push(address), 201))
+      try {
+        await pair()
+        await serve()
+        await post('/push', { address: 'https://web.push.apple.com/abc' })
+        pace.question = 6000
+        await hook('WebFetch', { url: 'https://x.example/a', prompt: 'p' })
+        const q = await ask()
+        expect((await asks())[0]!.outside).toBe(true)
+        // The page was open until now. Someone who is quick at the computer gets no alert at all.
+        await q.atComputer()
+        await new Promise((ok) => setTimeout(ok, 9500))
+        expect(sent).toHaveLength(1)
+        // Here nobody looks at the page or at the computer.
+        await hook('AskUserQuestion', COLOR)
+        await until(/Sent an alert to phone/)
+        await new Promise((ok) => setTimeout(ok, 4500))
+        expect([sent.length, await json(get('/news'))]).toEqual([2, { news: 'question', project: work.split(/[\\/]/).at(-1) }])
+        // A request is more urgent.
+        await gate(RISKY)
+        for (let i = 0; i < 200 && sent.length < 3; i++) await new Promise((ok) => setTimeout(ok, 50))
+        expect([sent.length, await json(get('/news'))]).toEqual([3, { news: 'asks' }])
+      } finally {
+        pace.question = was
+      }
+    })
   })
 
   it('leaves out a request whose text was changed afterwards', async () => {

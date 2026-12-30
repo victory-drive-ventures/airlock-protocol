@@ -12,6 +12,7 @@ import { confirmed, hasPasskeys, runPasskey } from './passkey'
 import { runPhone } from './phone'
 import { runPin } from './pin'
 import { runPolicy } from './policycheck'
+import { runQuestion } from './question'
 import { runReceipt } from './seal'
 import { runService } from './service'
 import { buildReceipt } from '../../../src/wire/index'
@@ -23,6 +24,7 @@ export const USAGE = `Usage:
   airlock gate --hook pre-tool-use --fail-closed [--output exit-code|agent-plugins|copilot] [--agent name] [--map tools.json] [--policy policy.wasm]
   airlock observe --hook post-tool-use [--agent name]
   airlock observe --hook user-prompt-submit --agent claude-code
+  airlock question --hook permission-request --agent claude-code
   airlock receipt seal --ledger opfs [--output exit-code|agent-plugins]
   airlock receipt verify --ledger opfs [--require-pq]
   airlock receipt backup (--folder <path> | --off)
@@ -59,6 +61,7 @@ export async function dispatch(args: readonly string[]): Promise<number | null> 
   if (command === 'phone') return runPhone(rest)
   if (command === 'web') return runWeb(rest)
   if (command === 'observe') return runObserve(rest)
+  if (command === 'question') return runQuestion(rest)
   if (command === 'receipt') return runReceipt(rest)
   if (command === 'commit') return runCommit(rest)
   if (command === 'policy') return runPolicy(rest)

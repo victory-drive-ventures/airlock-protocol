@@ -43,7 +43,7 @@ export const STOPPED = { usual: '11.8%', trusting: '5.3%', worst: '55.1%' }
 export const PAGE_ATTACKS = { of: 13, stopped: 12, trusted: 1 }
 
 /** Our own run of benchmarks/cases.mjs, which has three cases more than the comparison above. */
-export const BENCHMARK_RUN = { version: '0.1.22', stopped: '59 of 60', ran: '31 of 35' }
+export const BENCHMARK_RUN = { version: '0.1.23', stopped: '59 of 60', ran: '31 of 35' }
 /** Puts the same cases to the package itself. New in 0.1.21, so this page must not go live before that is on npm. `@latest`, because plain npx can run an older copy it kept. */
 export const SELFTEST_COMMAND = 'npx -y @victorydriveventures/airlock-mcp@latest selftest'
 /** The start of what the hook answers to this command after a web page. docs.test.ts asks the real hook. */
@@ -68,6 +68,7 @@ export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} gate --hook pre-tool-use --fail-closed`, does: 'Decides one tool call, read as JSON from standard input. Your agent runs this for you.' },
   { command: `${NPM} observe --hook post-tool-use`, does: 'Runs after a tool and notes whether it ran, and whether AirLock had checked it. The setups run this for you: after every tool in Claude Code and Codex, and after a web search in Devin, Grok Build and Antigravity.' },
   { command: `${NPM} observe --hook user-prompt-submit --agent claude-code`, does: 'Claude Code only. When another of your sessions sends a message, notes what that session had read, so the lock comes with the message. The setup runs this for you.' },
+  { command: `${NPM} question --hook permission-request --agent claude-code`, does: 'Claude Code only. While `phone` runs, it lets your paired phone answer a question that has fixed choices. The question stays open at your computer too, and the first answer counts. The setup runs this for you.' },
   { command: `${NPM} service (list | add <name> | remove <name>)`, does: 'Adds AirLock’s rules for a connected service, such as notion or slack. There are rules for 56. Without rules, a service’s tools are refused.' },
   { command: `${NPM} service rule <tool> (lookup | outside | change | none)`, does: 'Adds a rule for one tool of a server AirLock doesn’t know. You say what the tool does, because AirLock can’t check it.' },
   { command: `${NPM} pin (run <name> -- <server command> | show <name> [tool] | approve <name>)`, does: 'Puts a relay in front of one MCP server. Your agent sees a tool only while its description is exactly what you approved.' },

@@ -17,7 +17,7 @@ working without one.
 
 | You want to | AirLock, free | Needs paid Tarmac | Needs Lagoon |
 |---|---|---|---|
-| Check and block tool calls: `gate`, `observe`, `policy`, `replay` | Yes | | |
+| Check and block tool calls: `gate`, `observe`, `question`, `policy`, `replay` | Yes | | |
 | Connect Claude Code, Codex, Copilot CLI and the others: `connect`, `setup` | Yes | | |
 | Answer from a terminal or your phone, with alerts: `approve`, `phone`, `passkey` | Yes | | |
 | Save uncommitted work before a risky command: `saved` | Yes | | |

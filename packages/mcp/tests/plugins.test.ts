@@ -104,7 +104,7 @@ describe('build-plugins', () => {
       const m = /^node (?:"([^"]+)"|(\S+)) (.*)$/.exec(line(c).replace(/\$\{(CLAUDE_)?PLUGIN_ROOT\}/, join(out, c.plugin)))!
       expect(resolve(out, c.plugin, m[1] ?? m[2]!)).toBe(resolve(out, c.plugin, 'scripts/airlock.mjs'))
       const guard = GUARD[c.plugin] ?? ''
-      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}${guard}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins${guard}`, `${HOOK} --agent copilot --output copilot`, SEAL, `${SEAL} --output agent-plugins`, ...(OBSERVE[c.plugin] ? [OBSERVE[c.plugin]] : []), ...(c.plugin === 'claude' ? [PROMPT] : [])]).toContain(m[3])
+      expect(['--stdio', `${HOOK} --agent ${AGENT[c.plugin]}${guard}`, `${HOOK} --agent ${AGENT[c.plugin]} --output agent-plugins${guard}`, `${HOOK} --agent copilot --output copilot`, SEAL, `${SEAL} --output agent-plugins`, ...(OBSERVE[c.plugin] ? [OBSERVE[c.plugin]] : []), ...(c.plugin === 'claude' ? [PROMPT, 'question --hook permission-request --agent claude-code'] : [])]).toContain(m[3])
     }
     for (const n of NAMES) for (const f of ['airlock.mjs', 'policy.wasm']) expect(existsSync(join(out, n, 'scripts', f))).toBe(true)
   })

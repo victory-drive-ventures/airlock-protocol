@@ -81,7 +81,7 @@ export function DeveloperExperience({ api, onConnect, toPhone, onPhone }: { api:
 
       <div ref={phoneRef} className="flex scroll-mt-32 flex-col items-start gap-4 rounded-[10px] bg-butter p-5 text-bark sm:p-8 lg:flex-1">
         <p className="max-w-3xl text-[15px] leading-snug">
-          <strong className="font-medium">Answer your agents from your phone. It’s available now.</strong> There is nothing to get from an app store: your own computer serves the page. Connect your agent first, or again if you did that before 0.1.21. Then run this in a terminal:
+          <strong className="font-medium">Answer your agents from your phone. It’s available now.</strong> See what each agent is doing, answer what needs you, and stop any of them. There is nothing to get from an app store: your own computer serves the page. Connect your agent first, or again if you did that before 0.1.21. Then run this in a terminal:
         </p>
         <code className="max-w-full rounded-[6px] bg-forest px-3 py-2 font-mono text-[14px] break-words text-mint">{NPM}@latest phone</code>
         <ol aria-label="Set up your phone" className="flex max-w-3xl list-decimal flex-col gap-1 pl-5 text-[15px] leading-snug">
@@ -114,6 +114,7 @@ export function DeveloperExperience({ api, onConnect, toPhone, onPhone }: { api:
   )
 }
 
+const TABS = ['Needs you', 'Live', 'Away'] as const
 type PhoneState = 'asking' | 'signing' | 'approved' | 'refused' | 'locked'
 
 /** AirLock's mark, as the phone app draws it. The doors open for a yes and close for a no. */
@@ -134,6 +135,8 @@ function Doors({ state, className }: { state?: PhoneState; className: string }) 
 function DevPhone({ state, problem, canSign, onApprove, onRefuse, onAgain }: { state: PhoneState; problem: string; canSign: boolean; onApprove: () => void; onRefuse: () => void; onAgain: () => void }) {
   const answered = state === 'approved' || state === 'refused'
   const locked = state === 'locked'
+  const [tab, setTab] = useState<(typeof TABS)[number]>('Needs you')
+  const shop = state === 'asking' || state === 'signing' ? 'Needs you' : state === 'refused' ? 'Quiet' : 'Working'
   return (
     <section aria-label="AirLock on your phone" className="flex min-w-0 flex-col items-center overflow-hidden rounded-[10px] bg-haze px-4 py-6">
       <p className="mb-5 rounded-[6px] bg-navy px-3 py-1.5 text-[14px] font-medium text-white">Available now</p>
@@ -145,7 +148,43 @@ function DevPhone({ state, problem, canSign, onApprove, onRefuse, onAgain }: { s
               <Doors className="size-6" /> AirLock
               <span className="ml-auto flex items-center gap-1.5 text-[12px] text-zinc-300"><span className="size-2 rounded-full bg-mint" aria-hidden />Connected</span>
             </p>
-            {answered ? (
+            {tab === 'Live' ? (
+              <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-3 pt-6">
+                <h3 className="px-1 text-[24px] leading-[1.05] font-medium tracking-[-0.03em]">2 agents <em className="signature">on your computer.</em></h3>
+                {[
+                  { app: 'Claude Code', project: 'web-shop', is: shop, what: COMMAND[SCALE.id], now: 'Run a command' },
+                  { app: 'Codex', project: 'billing-api', is: 'Working', what: 'cargo test refunds', now: 'Run a command' },
+                ].map((a) => (
+                  <div key={a.project} className="rounded-[18px] bg-[#0b1512] p-3.5">
+                    <p className="flex items-center gap-1.5 text-[12px] font-medium"><span className={`size-2 rounded-full ${a.is === 'Needs you' ? 'bg-red-300' : a.is === 'Quiet' ? 'bg-zinc-400' : 'bg-mint'}`} aria-hidden />{a.is}<span className="ml-auto font-normal text-zinc-300">just now</span></p>
+                    <p className="mt-1.5 text-[18px] leading-tight font-medium tracking-[-0.02em]">{a.project}</p>
+                    <p className="text-[12.5px] text-zinc-300">{a.app}</p>
+                    <p className="mt-2 border-t border-white/15 pt-2 text-[12.5px]">{a.now}</p>
+                    <code className="block font-mono text-[12px] leading-snug break-words text-mint">{a.what}</code>
+                  </div>
+                ))}
+              </div>
+            ) : tab === 'Away' ? (
+              <div className="flex min-h-0 flex-1 flex-col px-4 pt-6">
+                <h3 className="text-[26px] leading-[1.05] font-medium tracking-[-0.03em]">While you <em className="signature">were away.</em></h3>
+                <p className="mt-2 text-[13px] text-zinc-300">Since 9:05, when you started this.</p>
+                <dl className="mt-5 grid grid-cols-3 gap-2">
+                  {([['steps ran', 61], ['stopped by AirLock', 1], ['answers from you', answered ? 1 : 0]] as const).map(([name, n]) => (
+                    <div key={name} className="flex flex-col-reverse justify-end">
+                      <dt className="text-[12px] leading-tight text-zinc-300">{name}</dt>
+                      <dd className="text-[32px] leading-none font-medium tracking-[-0.04em]">{n}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <div className="mt-5 rounded-[18px] bg-[#0b1512] p-3.5 text-[13px]">
+                  <p className="font-medium">What AirLock stopped</p>
+                  <p className="mt-2 border-t border-white/15 pt-2">Run a command in web-shop</p>
+                  <code className="block font-mono text-[12px] leading-snug break-words text-red-300">{COMMAND[SCALE.id]}</code>
+                  <p className="mt-1 leading-snug text-zinc-300">This can change production or destroy work that is hard to get back.</p>
+                </div>
+                <p className="mt-4 text-[13px] leading-snug text-zinc-300">Only your computer and your phone see this.</p>
+              </div>
+            ) : answered ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-5 px-4 pb-6 text-center">
                 <Doors state={state} className="w-[150px]" />
                 <div role="status">
@@ -173,6 +212,11 @@ function DevPhone({ state, problem, canSign, onApprove, onRefuse, onAgain }: { s
                 </div>
               </div>
             )}
+            <nav aria-label="Phone app" className="mt-auto grid shrink-0 grid-cols-3 gap-1 border-t border-white/15 px-3 pt-2 pb-5">
+              {TABS.map((name) => (
+                <button key={name} type="button" onClick={() => setTab(name)} aria-current={tab === name ? 'page' : undefined} className={`rounded-[12px] py-2.5 text-[13px] font-medium ${tab === name ? 'bg-[#0b1512] text-white ring-1 ring-white/15 ring-inset' : 'text-zinc-300'}`}>{name}</button>
+              ))}
+            </nav>
           </div>
         </div>
       </div>

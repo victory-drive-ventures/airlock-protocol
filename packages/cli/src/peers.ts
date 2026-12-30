@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { buildReceipt } from '../../../src/wire/index'
 import { sessionKey } from './gate'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
+import { noteTurn } from './live'
 import { addSources, addTaint, dropOldMessages, markTouched, readMessages, readPeers, readSources, readTaint, restrictive, rootOf, wasTouched, writeMessage, writePeer, writePending } from './state'
 import { APP_MESSAGE } from './toolmap'
 import { moved, shown, UNKNOWN, untrusted } from './trust'
@@ -98,6 +99,7 @@ export async function runReceive(args: readonly string[]): Promise<number> {
     if (typeof v.session_id !== 'string' || v.session_id === '' || typeof v.prompt !== 'string') throw new GateError('invalid_input', 'session_id or prompt is missing')
     const session = rootOf(await sessionKey(v.session_id))
     writePeer(session, { ...(typeof v.session_title === 'string' && v.session_title !== '' && { name: v.session_title.trim() }) })
+    noteTurn(session, false)
     if (!FIRST.test(v.prompt)) return 0
     const before = readTaint(session).includes(OUTSIDE) ? await untrusted(session, v.cwd) : []
     const from = receive(session, v.prompt)

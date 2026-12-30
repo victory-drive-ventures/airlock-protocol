@@ -14,6 +14,7 @@ import { changedFiles, CONTROL, EGRESS, hiddenFetch, inspect, normal, realPath }
 import { planCommand } from './commandfiles'
 import { planEdits } from './coverage'
 import { checkLease } from './lease'
+import { noteStep } from './live'
 import { fromOutside, readPath } from './localfile'
 import { liftIfNeverRan, oneConnection } from './neverran'
 import { messageOf, noteMessage, watched } from './peers'
@@ -274,6 +275,7 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     planCommand(call.facts.key, seen)
   }
   keepCopies([[evaluate.sha256, evaluate.bytes], [map.hashes!.builtin_sha256, BUILTIN], ...(map.bytes ? [[map.hashes!.operator_sha256!, map.bytes] as const] : [])])
+  if (options.remember && call.facts) noteStep({ ...seen, key: call.facts.key }, decision.allow, decision.reason, randomBytes(8).toString('hex'))
   const local = options.remember ? localTrial(call, input, decision, evaluate) : undefined
   const checked = shippedCheck(evaluate.sha256)
   writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, ...(checked && { policy_check_sha256: checked }), ...(local && { local }), ...(lease?.note && { lease: lease.note }), ...(looks || handoff ? { content: looks ?? 'handoff' as const } : content && (!content.startsWith('sends_') || input.action === EGRESS) && { content }), ...(approval && { approval }), tool_map: map.hashes }, call.facts ?? {}))

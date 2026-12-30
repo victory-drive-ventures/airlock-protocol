@@ -112,6 +112,13 @@ These are documented, and not vulnerabilities by themselves. A new way to make o
   not on the list the person saw locks it again. AirLock doesn't offer this when something looked like instructions to the agent, but that check misses most careful attacks.
 - Since 0.1.22 `airlock trust` lets one passkey signature cover several sites and projects for up to 90 days. Whoever can write on those sites, or gets into the account of
   a GitHub owner you ticked, can then give your agent instructions that the lock doesn't hold back.
+- Since 0.1.23, while `airlock phone` runs, AirLock notes each agent's steps in its own folder for the phone's page: commands, file names and web addresses without their query, but no file contents. They are
+  not encrypted, and a program running as you can read them. AirLock takes out what looks like a password or a key, but can miss one. The notes are deleted when `phone` stops, or within a day if it
+  ended without a word and your agent still runs. Whoever has the phone's cookie can read them, and can stop any agent on the page, but not start one again.
+- Since 0.1.23, a paired phone can answer a question that Claude Code asks with fixed choices. Its passkey signs this one asking of the question, all of its text and the chosen answer, for two minutes. AirLock's hook
+  checks that signature again, and the number it covers exists only while the question waits, so an answer cannot be used twice. It is another kind of signature than an approval, and neither passes for the other. The receipt says
+  that a person answered from their phone, not what was asked or chosen. Your agent wrote the question, so a page it has read may have shaped the wording, and your answer can steer what it does next. While it waits, the question is in the
+  notes above as your agent wrote it, with nothing hidden, because you sign exactly what you see. A program running as you could answer Claude Code in other ways; this does not protect against that.
 - Since 0.1.22 AirLock keeps copies of uncommitted files in its own folder before a risky command that you approved, for up to 30 days. They are not encrypted. It leaves out files
   whose names say that they hold a secret, but a secret in any other file is copied with it. A copy can be incomplete, and is no backup.
 - The stdio proxy judges by the tool's name only, and remembers nothing from one call to the next.

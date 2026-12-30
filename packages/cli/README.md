@@ -11,6 +11,7 @@ Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydrivev
 airlock gate --hook pre-tool-use --fail-closed    # hook payload on stdin
 airlock observe --hook post-tool-use              # after a tool: was it checked?
 airlock observe --hook user-prompt-submit         # Claude Code: did another session send this?
+airlock question --hook permission-request        # Claude Code: may a paired phone answer this question?
 airlock receipt seal --ledger opfs                # prints the ledger hash
 airlock receipt verify --ledger opfs [--require-pq]
 airlock receipt backup (--folder <path> | --off)

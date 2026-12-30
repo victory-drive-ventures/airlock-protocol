@@ -4,21 +4,24 @@
 // server of AirLock's is involved. A phone can look with its cookie, but only its passkey allows a call, and the gate checks that
 // signature again. With the same signature it can trust the named sites that a session read, for a few hours, or unlock a session for a few
 // minutes, for what it has read until then. It can stop a session, and never starts a stopped one again or allows a change to an agent's
-// own settings.
+// own settings. While it runs, the phone also sees what each agent does and what happened meanwhile (see live.ts), and can stop any of
+// them. All of that goes from this computer to the paired phone only, and is deleted when the page stops.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { StepUpChallenge } from '@airlock/tarmac'
 import { MANIFEST, publicKey, push, pushAddress, WORKER } from './alert'
 import { ASK_MINUTES, callParts, GRANT_MINUTES, signedCall, terminal, unchanged } from './approve'
 import { err, GateError, oneLine, out } from './io'
+import { endLive, giveAnswer, keepLive, reader, startLive, waitingQuestion, type Live } from './live'
 import { visible } from './pin'
 import { challengeAt, check, confirmed, handOver, localKeys, made, phoneKeys, runPasskey, type Site } from './passkey'
 import { readPasskeys, writePasskeys } from './passkeylock'
 import { icon, PAGE } from './phonepage'
+import { signedAnswer } from './question'
 import { drawn } from './qr'
 import { privateAddress, TICK } from './setup'
 import { keepTrust, nameable, shown, unlockable } from './trust'
-import { answeredAsk, readAsk, readAsks, readPhones, stopSession, writeGrant, writePhones, type Ask, type Phone } from './state'
+import { answeredAsk, readAsk, readAsks, readPhones, readTaint, stoppedBy, stopSession, writeAsk, writeGrant, writePhones, type Ask, type Phone } from './state'
 
 const MINUTE = 60_000
 const PAIR_MINUTES = 5
@@ -29,9 +32,14 @@ const COOKIE_DAYS = 30
 const BROWSERS = 5
 const MOST_CHALLENGES = 50
 const MOST_PAST = 5
+const MOST_ANSWERS = 100
 /** Shorter than at the computer, where the person sees more of what the agent does. */
 const TRUST_HOURS = 4
 const UNLOCK_MINUTES = 15
+/** How long a signed answer to a question counts. The agent's hook takes it within a second. */
+const ANSWER_MINUTES = 2
+/** Whoever is at the computer answers a question there first. An object, so that a test need not wait a minute. */
+export const pace = { question: 60_000 }
 
 function port(): number {
   const n = Number(process.env.AIRLOCK_PHONE_PORT?.trim() || 47616)
@@ -171,7 +179,9 @@ function browserOf(cookie: string | undefined, site: Site): Phone | undefined {
 }
 const phoneOf = (cookie: string | undefined, site: Site): string | undefined => browserOf(cookie, site)?.id
 /** Where one browser gets its alerts from now on. Without an address, nowhere. */
-const setPush = (token: string, address?: string): void => writePhones(readPhones().map(({ push: had, ...p }) => (p.token === token ? { ...p, ...(address && { push: address }) } : { ...p, ...(had && had !== address && { push: had }) })))
+const setPush = (token: string, address?: string): void => writePhones(readPhones().map(({ push: had, done, ...p }) => (p.token === token ? { ...p, ...(address && { push: address, ...(done && { done }) }) } : { ...p, ...(had && had !== address && { push: had, ...(done && { done }) }) })))
+/** Whether this browser also wants an alert when an agent has finished. */
+const setDone = (token: string, on: boolean): void => writePhones(readPhones().map(({ done, ...p }) => ({ ...p, ...((p.token === token ? on : done) && { done: true as const }) })))
 
 const WHY: Record<string, string> = {
   outside: 'This session has read outside content, which can carry hidden instructions.',
@@ -184,14 +194,45 @@ const onPhone = (a: Ask): boolean => !(a.why ?? ['outside']).includes('agent_set
 /** The refused calls that are still open. One whose text was changed afterwards is left out. */
 const waiting = (): Ask[] => readAsks().filter((a) => !a.used && Date.now() - a.at <= ASK_MINUTES * MINUTE && unchanged(a)).sort((a, b) => b.at - a.at)
 
+/** The project is told to the phone by this computer, and never to the push service. */
+type News = { news: 'asks' | 'finished' } | { news: 'question'; project: string }
+/** What the page keeps for as long as it runs. */
+export interface Away {
+  readonly since: number
+  /** The person's answers. Kinds of call only, never what was in them. */
+  readonly answers: { say: string; yes: boolean; what: string; at: number }[]
+  /** What the last alert to each browser was about. The alert itself has no content, so the phone asks for this. */
+  readonly news: Map<string, News>
+  readonly live: ReturnType<typeof reader>
+}
+export const newAway = (): Away => ({ since: Date.now(), answers: [], news: new Map(), live: reader() })
+const readLive = (away: Away): Promise<Live> => {
+  const open = new Set(waiting().map((a) => a.session))
+  return away.live.read((session) => open.has(session))
+}
+
+/** The questions that wait for the person now, with their text and choices when the phone can answer them. */
+async function questions(away: Away): Promise<{ session: string; id: string; at: number; app?: string; project: string; folder?: string; outside: boolean; waiting: ReturnType<typeof waitingQuestion> }[]> {
+  return (await readLive(away)).agents.flatMap(({ id: agent, asks, app, project, folder }) => {
+    const session = asks && away.live.find(agent)
+    return session ? [{ session, id: asks.id, at: asks.at, project, outside: readTaint(session).includes('UNTRUSTED_EXTERNAL'), waiting: waitingQuestion(session, asks.id), ...(app && { app }), ...(folder && { folder }) }] : []
+  })
+}
+
 /** The page of a paired phone. */
-export function approvals(site: Site, looked = new Map<string, number>()): Route {
+export function approvals(site: Site, looked = new Map<string, number>(), away = newAway()): Route {
   const open = new Map<string, { challenge: StepUpChallenge; until: number; trust?: { sources: string[]; until: number; marks?: string[] } }>()
-  /** The person's last answers, for as long as this page runs. Kinds of call only, never what was in them. */
-  const past: { say: string; yes: boolean; what: string; at: number }[] = []
-  const answered = (ask: Ask, say: string, yes = false): void => {
-    past.unshift({ say, yes, what: callParts(ask).what, at: Date.now() })
-    past.length = Math.min(past.length, MOST_PAST)
+  const picked = new Map<string, { challenge: StepUpChallenge; until: number; session: string; id: string; picks: number[]; project: string }>()
+  const past = away.answers
+  const answer = (what: string, say: string, yes = false): void => {
+    past.unshift({ say, yes, what, at: Date.now() })
+    past.length = Math.min(past.length, MOST_ANSWERS)
+  }
+  const answered = (ask: Ask, say: string, yes = false): void => answer(callParts(ask).what, say, yes)
+  /** Nothing runs in this session until the person unlocks it at the computer. Its open requests are answered with this. */
+  const halt = (session: string, code: string): void => {
+    stopSession(session, code)
+    for (const a of waiting()) if (a.session === session) answeredAsk(a, true)
   }
   /** What a person could trust, when outside content is all that stands in the way and AirLock can name every source of it. */
   const trustable = async (a: Ask): Promise<string[]> => ((a.why ?? ['outside']).join() === 'outside' ? nameable(a.session, a.cwd) : [])
@@ -206,21 +247,35 @@ export function approvals(site: Site, looked = new Map<string, number>()): Route
     if (!ask || ask.mac !== mac || !waiting().some((a) => a.id === id)) throw new Error('this request has been answered or is too old')
     return ask
   }
+  /** By the number of this one asking, which only its own hook and this page know. */
+  const findQuestion = async (nonce: unknown) => {
+    const q = (await questions(away)).find((x) => x.waiting !== undefined && x.waiting.nonce === nonce)
+    if (!q) throw new Error('this question has been answered, or nobody waits for it any more')
+    return { ...q, waiting: q.waiting! }
+  }
   return {
     page: (cookie) => {
       const me = browserOf(cookie, site)
-      return me ? { key: publicKey(), alerts: Boolean(me.push) } : phoneKeys(site).length ? { signin: true } : undefined
+      return me ? { key: publicKey(), alerts: Boolean(me.push), done: Boolean(me.done) } : phoneKeys(site).length ? { signin: true } : undefined
     },
     get: (path, cookie) => {
-      const me = path === '/calls' ? browserOf(cookie, site) : undefined
+      const me = path === '/calls' || path === '/live' || path === '/news' ? browserOf(cookie, site) : undefined
       if (!me) return
+      // The phone's own worker asks this, with the page closed.
+      if (path === '/news') return Promise.resolve({ ...(away.news.get(me.token) ?? { news: 'asks' }) })
+      if (path === '/live') return readLive(away).then((live) => ({ since: away.since, ...live, answers: past.slice(0, 30), answered: past.length }))
       looked.set(me.token, Date.now())
       const card = async (a: Ask): Promise<object> => {
         const [why, trust, free] = [a.why ?? ['outside'], await trustable(a), await unlock(a)]
         const kind = why.includes('agent_settings') ? 'settings' : why.includes('destructive') ? 'danger' : why.includes('unlisted') ? 'unknown' : ''
         return { id: a.id, mac: a.mac, at: a.at, app: a.app && (APPS[a.app] ?? visible(a.app)), kind, ...callParts(a), why: why.map((w) => WHY[w]), can: onPhone(a), ...(trust.length && { trust: trust.map(shown), hours: TRUST_HOURS }), ...(free && { unlock: { seal: free.seal, minutes: UNLOCK_MINUTES, read: free.sources.map(shown), by: free.by.map(visible) } }) }
       }
-      return Promise.all(waiting().map(card)).then((calls) => ({ calls, past }))
+      const asked = async (): Promise<object[]> => (await questions(away)).map((q) => ({
+        id: q.waiting?.nonce ?? q.id, at: q.at, app: q.app && (APPS[q.app] ?? visible(q.app)), project: q.project, folder: q.folder, outside: q.outside,
+        // Without this, the phone says that there is a question, and the person answers at the computer.
+        ...(q.waiting && { asked: q.waiting.asked.map((x) => ({ question: visible(x.question), options: x.options.map((o) => ({ label: visible(o.label), ...(o.about && { about: visible(o.about) }) })) })) }),
+      }))
+      return Promise.all([Promise.all(waiting().map(card)), asked()]).then(([calls, asks]) => ({ calls, asks, past: past.slice(0, MOST_PAST) }))
     },
     post: async (path, b, cookie) => {
       if (path === '/signin') {
@@ -246,6 +301,10 @@ export function approvals(site: Site, looked = new Map<string, number>()): Route
         if (b.off === true) {
           setPush(token)
           return { reply: { say: 'Alerts are off.', done: true } }
+        }
+        if (typeof b.finished === 'boolean') {
+          setDone(token, b.finished)
+          return { reply: { say: b.finished ? 'You also get an alert when an agent finishes.' : 'You get an alert only when an agent needs you.', done: true } }
         }
         const address = pushAddress(b.address)
         // Prove it now, while the person is looking.
@@ -286,6 +345,28 @@ export function approvals(site: Site, looked = new Map<string, number>()): Route
         out(`Allowed from your phone: ${ask.id} (${oneLine(ask.tool)})${unlocked ? `. That session is unlocked for ${UNLOCK_MINUTES} minutes. To end it now: npx @victorydriveventures/airlock-mcp approve revoke` : trust ? `. Trusted in that session for up to ${TRUST_HOURS} hours: ${trust.sources.map(shown).join(', ')}` : ''}\n`)
         return { reply: { say: unlocked ? `Allowed, and unlocked for ${UNLOCK_MINUTES} minutes.` : trust ? 'Allowed, and trusted in this session.' : 'Allowed once.', done: true } }
       }
+      // An answer to a question. It is signed like an approval, but as another kind, so neither can ever pass for the other.
+      if (path === '/pick') {
+        const q = await findQuestion(b.id)
+        const picks = Array.isArray(b.picks) ? (b.picks as unknown[]) : []
+        if (picks.length !== q.waiting.asked.length || !picks.every((p, i) => Number.isInteger(p) && q.waiting.asked[i]!.options[p as number])) throw new Error('pick one answer for each question')
+        const until = Date.now() + ANSWER_MINUTES * MINUTE
+        const challenge = await challengeAt(site, signedAnswer(q.session, q.waiting.nonce, q.id, picks as number[], until))
+        picked.set(q.waiting.nonce, { challenge, until, session: q.session, id: q.id, picks: picks as number[], project: q.project })
+        return { reply: { challenge: challenge.challenge, ids: [phone] } }
+      }
+      if (path === '/answer') {
+        const given = picked.get(String(b.id))
+        picked.delete(String(b.id))
+        if (!given) throw new Error('this question has been answered, or nobody waits for it any more')
+        const proof = await check(given.challenge, b.signed, phoneKeys(site).filter((k) => k.id === phone))
+        // Someone may have answered at the computer meanwhile.
+        await findQuestion(b.id)
+        giveAnswer(given.session, String(b.id), { picks: given.picks, until: given.until, proof })
+        answer(`A question in ${given.project}`, 'Answered', true)
+        out(`Answered from your phone: a question in ${oneLine(given.project)}\n`)
+        return { reply: { say: 'Answered.', done: true } }
+      }
       if (path === '/deny') {
         const ask = find(b.id, b.mac)
         answered(ask, 'Denied')
@@ -295,11 +376,24 @@ export function approvals(site: Site, looked = new Map<string, number>()): Route
       }
       if (path === '/stop') {
         const ask = find(b.id, b.mac)
-        stopSession(ask.session, ask.id)
+        halt(ask.session, ask.id)
         answered(ask, 'Stopped')
-        // Its other requests are answered with this.
-        for (const a of waiting()) if (a.session === ask.session) answeredAsk(a, true)
         out(`Stopped from your phone: the agent that asked for ${ask.id} (${oneLine(ask.tool)}). To let it go on: npx @victorydriveventures/airlock-mcp session reset ${ask.id}\n`)
+        return { reply: { say: 'Stopped. Unlock it at your computer when you are back.', done: true } }
+      }
+      // An agent that asked for nothing. Its page names it by the start of its session's hash.
+      if (path === '/halt') {
+        const session = away.live.find(b.id)
+        if (!session) throw new Error('this agent is not on the page any more')
+        if (stoppedBy(session) !== undefined) throw new Error('this agent is stopped already')
+        const code = randomBytes(4).toString('hex')
+        // So that `session reset <code>` finds the session, also before the agent tries anything.
+        writeAsk({ id: code, session, mac: '', tool: 'stopped', text: '', at: Date.now(), used: true, denied: true })
+        halt(session, code)
+        const agent = (await readLive(away)).agents.find((a) => a.id === b.id)
+        const name = `${APPS[agent?.app ?? ''] ?? 'An agent'} in ${agent?.project ?? 'a project'}`
+        answer(name, 'Stopped')
+        out(`Stopped from your phone: ${oneLine(name)}. To let it go on: npx @victorydriveventures/airlock-mcp session reset ${code}\n`)
         return { reply: { say: 'Stopped. Unlock it at your computer when you are back.', done: true } }
       }
       return
@@ -312,14 +406,22 @@ const EVERY_MS = 2000
 const LOOKING_MS = 7000
 const ATTEMPTS = 3
 /** Sends an alert for each new request to every browser that wants them, except one that has the page open. */
-async function alertPhones(site: Site, server: Server, looked: ReadonlyMap<string, number>): Promise<void> {
+async function alertPhones(site: Site, server: Server, looked: ReadonlyMap<string, number>, away: Away): Promise<void> {
   // What waited before the person started this is on the page, but no news.
   const before = new Set(waiting().map((a) => a.id))
   const told = new Map<string, Set<string>>()
   const failed = new Map<string, number>()
+  /** The last finished turn of each session that this loop has seen. */
+  let ends = new Map<string, number>()
   while (server.listening) {
     try {
-      const open = waiting().map((a) => a.id)
+      keepLive()
+      const now = away.live.finished()
+      const finished = [...now].some(([s, at]) => ends.get(s) !== at)
+      ends = now
+      const calls = waiting().map((a) => a.id)
+      const asked = (await questions(away)).filter((q) => Date.now() - q.at >= pace.question).map((q) => ({ id: `${q.session}:${q.at}`, project: q.project }))
+      const open = [...calls, ...asked.map((q) => q.id)]
       for (const id of before) if (!open.includes(id)) before.delete(id)
       for (const p of readPhones()) {
         const key = phoneKeys(site).find((k) => k.id === p.id)
@@ -328,7 +430,17 @@ async function alertPhones(site: Site, server: Server, looked: ReadonlyMap<strin
         const known = new Set([...(told.get(p.token) ?? [])].filter((id) => open.includes(id)))
         told.set(p.token, known)
         const news = open.filter((id) => !before.has(id) && !known.has(id))
-        if (!news.length || Date.now() - (looked.get(p.token) ?? 0) < LOOKING_MS) continue
+        if (Date.now() - (looked.get(p.token) ?? 0) < LOOKING_MS) continue
+        if (!news.length) {
+          // Nobody has to act on this one, so it is sent once and never tried again.
+          if (!finished || !p.done) continue
+          away.news.set(p.token, { news: 'finished' })
+          const sent = await push.send(p.push)
+          if (sent >= 200 && sent <= 299) out(`Told ${key.name} that an agent has finished.\n`)
+          continue
+        }
+        const question = asked.find((q) => news.includes(q.id))
+        away.news.set(p.token, question && !news.some((id) => calls.includes(id)) ? { news: 'question', project: question.project } : { news: 'asks' })
         const status = await push.send(p.push)
         const gone = status === 404 || status === 410
         const tries = (failed.get(p.token) ?? 0) + 1
@@ -402,17 +514,41 @@ async function add(name: string, site: Site, guided = false, sure = false): Prom
   handOver()
 }
 
+const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+/** The same as the phone's page, for the person who is back at the computer. */
+async function summary(away: Away): Promise<string> {
+  const { agents, ran, stopped } = await readLive(away)
+  if (!agents.length && !away.answers.length) return ''
+  const many = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+  const says: Record<string, string> = { stopped: 'you stopped it', waiting: 'needs you', asking: 'has a question', finished: 'finished', working: 'was working', long: 'was on one long step', quiet: 'went quiet' }
+  return `\nWhile you were away, since ${clock(away.since)}: ${many(ran, 'step')} ran, AirLock stopped ${stopped}, you gave ${many(away.answers.length, 'answer')}.\n${agents.map((a) => `  ${(APPS[a.app ?? ''] ?? 'Agent').padEnd(12)} ${a.project}: ${says[a.state]}, ${many(a.ran, 'step')}${a.locked ? ', locked' : ''}\n`).join('')}`
+}
+
 async function serve(signal?: AbortSignal, guided = false): Promise<void> {
   const addresses = [...new Set(phoneKeys().map((k) => k.address!))]
   if (!addresses.length) throw new Error('no phone is paired. First: npx @victorydriveventures/airlock-mcp phone')
   if (addresses.length > 1) throw new Error(`your phones use different addresses, and one page has one address: ${addresses.join(', ')}`)
   const site = siteOf(addresses[0]!)
-  const looked = new Map<string, number>()
-  const server = await listen(site, approvals(site, looked))
-  void alertPhones(site, server, looked)
+  const [looked, away] = [new Map<string, number>(), newAway()]
+  const server = await listen(site, approvals(site, looked, away))
+  // Only once the port is ours: another page may still run.
+  startLive()
+  void alertPhones(site, server, looked, away)
   out(`${guided ? '' : tunnel()}\nOpen ${site.origin} on your phone. This computer has to stay awake. Ctrl+C stops it.\n`)
-  await new Promise<void>((ok) => (signal?.addEventListener('abort', () => ok()), server.once('close', () => ok())))
-  await close(server)
+  let end = (): void => undefined
+  try {
+    await new Promise<void>((ok) => {
+      end = () => ok()
+      process.once('SIGINT', end).once('SIGTERM', end)
+      signal?.addEventListener('abort', end)
+      server.once('close', end)
+    })
+    await close(server)
+    out(await summary(away))
+  } finally {
+    process.off('SIGINT', end).off('SIGTERM', end)
+    endLive()
+  }
 }
 
 /** Everything a person needs once, in order. What is there already is left alone, so it can be run again. */

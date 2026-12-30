@@ -11,10 +11,12 @@ import { auditAfterSeal } from './audit'
 import { backupAfterSeal, setUpBackup } from './backup'
 import { parseContext } from './context'
 import { savedEdits } from './coverage'
-import { err, GateError, option, out, rejectUnknown } from './io'
+import { err, GateError, option, out, readStdin, rejectUnknown } from './io'
 import { checkSeal, signSeal, strongPq } from './pq'
+import { dropOldLive, noteTurn, recording } from './live'
 import { runReplay } from './replay'
-import { callOutcome, dropOldCalls, dropOldAsks, dropOldLeases, dropPending, installOpfs, markCall, publishKey, readKey, readLines, readPending, withLock } from './state'
+import { sessionKey } from './gate'
+import { callOutcome, rootOf, dropOldCalls, dropOldAsks, dropOldLeases, dropPending, installOpfs, markCall, publishKey, readKey, readLines, readPending, withLock } from './state'
 
 export const LEDGER = 'airlock-ledger.ndjson'
 export const SEALS = 'airlock-seals.ndjson'
@@ -168,6 +170,7 @@ export function seal(): Promise<LedgerState> {
     for (const p of pending) dropPending(p.file)
     dropOldCalls()
     dropOldLeases()
+    dropOldLive()
     dropOldAsks(ASK_MINUTES)
     return { ...before, count, head, sealed: count }
   })
@@ -184,6 +187,26 @@ function reportPq({ seals, signed, unchecked, newest, alg }: LedgerState['pq'], 
   else if (weak) err(`airlock: warning: the newest seal has ${alg}, and AIRLOCK_PQ asks for ML-DSA-87\n`)
   else if (unchecked) err(`airlock: ${missing}. The ES256 signatures were checked\n`)
   else err(`airlock: the newest seal's post-quantum signature (${alg}) covers every receipt; ${signed} of ${seals} seals have one\n`)
+}
+
+/** The hook at the end of a turn says which session it was. Only the phone's page wants to know, so nobody waits for it otherwise. */
+async function turnEnded(): Promise<void> {
+  if (!recording() || process.stdin.isTTY) return
+  const { stdin } = process
+  let timer: NodeJS.Timeout | undefined
+  try {
+    const text = await Promise.race([readStdin(), new Promise<string>((ok) => (timer = setTimeout(() => ok(''), 1000)))])
+    if (!text.trim()) return
+    const v = JSON.parse(text) as Record<string, unknown> | null
+    const id = v?.session_id ?? v?.rootConversationId ?? v?.conversationId
+    if (typeof id === 'string' && id) noteTurn(rootOf(await sessionKey(id)), true)
+  } catch {
+    /* The page shows the session as quiet instead. */
+  } finally {
+    clearTimeout(timer)
+    // A caller that never closes its end must not keep this open.
+    stdin.destroy()
+  }
 }
 
 /** Exit 1, not 2, on failure: a Stop hook that exits 2 tells several clients to keep the agent running. */
@@ -203,6 +226,7 @@ export async function runReceipt(args: readonly string[]): Promise<number> {
     if (requirePq && verb !== 'verify') throw new GateError('usage', '--require-pq belongs to airlock receipt verify')
     const output = option(rest, '--output')
     if (output !== undefined && output !== 'agent-plugins' && output !== 'exit-code') throw new GateError('usage', '--output must be exit-code or agent-plugins')
+    if (verb === 'seal') await turnEnded()
     const s = verb === 'seal' ? await seal() : await verifyLedger()
     if (verb === 'seal') {
       backupAfterSeal()

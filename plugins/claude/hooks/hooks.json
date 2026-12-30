@@ -22,6 +22,26 @@
         ]
       }
     ],
+    "PermissionRequest": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/airlock.mjs",
+              "question",
+              "--hook",
+              "permission-request",
+              "--agent",
+              "claude-code"
+            ],
+            "timeout": 3660
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

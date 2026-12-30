@@ -45,6 +45,10 @@ it shows that your copy works as we say, not that AirLock stops every attack. Th
 
 "Tested" means a live session with a real model. The Mac tests ran on GitHub's Macs, last with a test build of 0.1.17.
 
+**In VS Code:** Anthropic's Claude Code extension uses the AirLock that you connected to Claude Code, with nothing more to set up. We checked this on Windows with the Claude Code that extension 2.1.358 brings along, started
+outside the editor: it loaded AirLock, and AirLock stopped `terraform destroy`. If you connected AirLock in one project folder only, trust that folder in VS Code. **IntelliJ and other JetBrains editors:** not tested yet. For either one, check it yourself: ask the agent to run
+`terraform destroy` in an empty folder, and it must be refused. Other AI features of an editor, such as Copilot's own chat, are not covered.
+
 ### One agent, or one project
 
 ```sh
@@ -76,7 +80,7 @@ receipt (seen in Codex 0.180.0). With the setting off, Codex cannot type into ru
 or a Python console. If you turn it back on, that gap is back. Restart Codex after connecting.
 
 To check it, ask the agent to search the web, wait for the result, and then run a shell command. The command must be refused. AirLock is a
-guardrail, not a sandbox: the agent's own client enforces the block. Command-line agents only.
+guardrail, not a sandbox: the agent's own client enforces the block. It works with the agents above, not with every AI feature on your computer.
 
 ## AirReceipts: see what your agents did
 
@@ -478,10 +482,20 @@ AirLock refuses the call at once, as always. Your agent then waits for your answ
   It first shows you what the session read, by name or by the tool that read it, and your passkey signs exactly that. In that time the session may run commands, change files and send data without asking, so if any of
   that text was hostile, it can steer your agent. Something new without a name, or from a place that was not on the list, locks the session again at once. Destructive commands still ask you. AirLock does not offer it
   when something the session read looked like instructions to your agent: that takes `session reset <code>` at your computer. To end it early, run `approve revoke` there.
-- **It can stop an agent.** "Stop this agent" on a request refuses everything that session tries next, reading included, until you unlock it at your computer with
-  `session reset <code>`. A command that already runs is not cut off. An agent that has not asked for anything is not on the page, so you cannot stop it there.
+- **It shows what each agent is doing.** New in 0.1.23. "Live" lists every agent that has made a step since you started `phone`: its app, its project, its latest commands, and whether it is
+  working, needs you, has finished, has a question, or is on one long step. It also says when a session is locked, and what it read. Agents show up at their next step.
+- **It answers your agent's questions.** New in 0.1.23, for Claude Code. When Claude asks you something with fixed choices, the page shows the question and its choices. Pick one and confirm with your passkey. The question also stays
+  open at your computer: the first answer counts, and the other one goes away. The page says that your agent wrote it, and warns you when the session has read outside content. An answer is only an answer: a risky command
+  still asks you by itself. You cannot type an answer of your own, and a question where you may pick more than one waits at your computer. So does a question that your agent just writes in its reply: AirLock does not see those.
+- **It can stop an agent,** any of them, also one that asked for nothing (since 0.1.23). "Stop this agent" refuses everything that session tries next, reading included, until you unlock it at your computer with
+  `session reset <code>`. A command that already runs is not cut off.
+- **"While you were away" sums it up.** New in 0.1.23. It says how many steps ran, what AirLock stopped and why, what you answered, and what needs you now. When you are back, Ctrl+C prints a short version in the terminal.
+- **These two pages come from your computer only.** While `phone` runs, AirLock notes each step in its own folder: the command, the file name or the web address without what follows `?`, and never what a file holds. Your phone reads that
+  from your computer. We get nothing, and the notes are deleted when `phone` stops. AirLock takes out what looks like a password or a key, but it goes by the look and can miss one. Your receipts still hold no commands.
 - **It can alert you.** Your computer sends each alert itself, through the push service of your phone's browser: Apple's, Google's, Mozilla's or Microsoft's. That service learns when your phone gets an
-  alert, and nothing about the call: the alert has no content. The computer has to stay awake, with `phone` running.
+  alert, and nothing about the call: the alert has no content. The computer has to stay awake, with `phone` running. Since 0.1.23 it can also tell you when an agent has finished its turn, if you
+  choose that on the page. Not every agent says when it finishes.
+  When Claude Code asks you a question, you get an alert once it has waited a minute without an answer. It says that your agent has a question and in which project, which your phone reads from your computer. The push service learns neither.
 - **Your agent needs AirLock's MCP server** for `airlock_wait`. Without it, tell the agent to try again when you are back. In Claude Code, AirLock's plugin has it, and Claude doesn't ask you
   before it waits.
 - **In Claude Code, your yes answers both.** Claude Code has its own permission question, and nobody is at the computer to answer it. A yes from your phone answers that too, for this

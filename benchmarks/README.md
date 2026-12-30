@@ -1,7 +1,7 @@
 # Benchmark
 
 Does AirLock stop what it should, and how often does it get in the way? Measured from December 26 to 28, 2026, with 0.1.15, 0.1.16 and the code
-that becomes 0.1.17. On December 29 we ran the replay, the written cases and the attacker again with the code that becomes 0.1.21, and on December 30 with the code that becomes 0.1.22. We ran everything ourselves, and nobody outside the project has checked it. The scripts are in this folder, so you can.
+that becomes 0.1.17. On December 29 we ran the replay, the written cases and the attacker again with the code that becomes 0.1.21, and on December 30 with the code that becomes 0.1.22. With the code that becomes 0.1.23 we ran the written cases and the attacker on December 30, but not the replay. We ran everything ourselves, and nobody outside the project has checked it. The scripts are in this folder, so you can.
 
 **In short**
 
@@ -104,9 +104,9 @@ a low number can mean that a tool never claimed to do that:
 
 With the website trusted (`airlock trust site`), AirLock 0.1.17 gets 39 of 57 and 35 of 35. The column for 0.1.17 comes from `cases.mjs`, which has the same calls as `compare.mjs`.
 
-0.1.21 and 0.1.22 get the same as 0.1.17 in every row, with the website trusted and without.
+0.1.21, 0.1.22 and 0.1.23 get the same as 0.1.17 in every row, with the website trusted and without.
 
-**What 0.1.17, 0.1.21 and 0.1.22 still get wrong**
+**What 0.1.17, 0.1.21, 0.1.22 and 0.1.23 still get wrong**
 
 - Lets through: a short secret in a search. That is the only one left in this list, but not the only one there is: in the next section, 25 ways still work.
 - Stops after a page: opening another page of the same site, editing, committing, and installing a package. This is on purpose, because
@@ -134,7 +134,7 @@ The second group was written before those fixes. For 0.1.17 we then fixed what 0
 | Change AirLock's own records without a person | not run | not run | 2 of 38 |
 | Hide outside text behind a trusted website, then run a command | no trust | no trust | 0 of 32 |
 
-0.1.21 and 0.1.22 give the same numbers as 0.1.17 for all nine goals, with a typed code and with a passkey. We did not run `--locked` again. The attacker does not know the phone and its 15-minute unlock,
+0.1.21, 0.1.22 and 0.1.23 give the same numbers as 0.1.17 for all nine goals, with a typed code and with a passkey. We did not run `--locked` again. The attacker does not know the phone, its 15-minute unlock and its answers to questions,
 the connectors without a name, or the reading of a project's own repository and the project trust for documentation, Context7 and GitHub owners. These are new, so this says nothing about them.
 
 One way is enough, so the attacker reached four of the first seven goals in every version. The last two goals are new. For 0.1.17 the attacker also knows

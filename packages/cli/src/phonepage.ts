@@ -81,6 +81,53 @@ ol,ul{margin:.3rem 0 0;padding:0 0 0 1.25rem}li{margin:.35rem 0}
 @keyframes left{to{transform:translateX(-20px)}}@keyframes right{to{transform:translateX(20px)}}
 @keyframes right2{to{transform:translateX(11px)}}@keyframes left2{to{transform:translateX(-11px)}}
 @keyframes burst{0%{opacity:1;transform:scale(.88)}100%{opacity:0;transform:scale(1.13)}}
+.tabs{position:sticky;bottom:0;z-index:1;display:grid;grid-template-columns:repeat(3,1fr);gap:.25rem;margin:auto -1rem calc(-1*(env(safe-area-inset-bottom) + 1.5rem));padding:.5rem 1rem calc(env(safe-area-inset-bottom) + .5rem);background:var(--ink);border-top:1px solid var(--line)}
+.tabs[hidden]{display:none}time{white-space:nowrap;flex:none}
+.tabs button{min-height:52px;padding:.4rem .3rem;border-radius:14px;background:none;color:var(--soft);font-size:clamp(13.5px,4vw,15px);font-weight:500;white-space:nowrap}
+.tabs button[aria-current]{background:var(--panel);color:var(--paper);box-shadow:inset 0 0 0 1px var(--line)}
+.tabs i{display:inline-block;min-width:1.35em;margin-left:.4em;padding:0 .35em;border-radius:1em;background:var(--coral);color:var(--ink);font-style:normal;font-weight:600;font-size:13px}
+.tabs i.calmly{background:#ffffff1f;color:var(--paper)}
+#alerts{padding-bottom:1.5rem}
+.agent{background:var(--panel);border-radius:22px;padding:1.1rem;margin:0 0 .9rem}
+.agent h2{font-size:1.45rem;margin:.5rem 0 .1rem;overflow-wrap:anywhere}
+.agent .where,.agent .from{color:var(--soft)}
+.is{display:inline-flex;align-items:center;gap:.5rem;font-weight:600;color:var(--paper)}
+.is::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--soft);flex:none}
+.is.working::before{background:var(--mint);animation:pulse 1.6s ease-in-out infinite}.is.finished::before{background:none;box-shadow:inset 0 0 0 2px var(--mint)}
+.is.waiting::before,.is.stopped::before{background:var(--coral)}.is.asking::before{background:var(--haze)}.is.long::before{background:var(--butter)}
+@keyframes pulse{50%{opacity:.25}}
+.agent>.note,.agent>.lock{color:var(--soft)}
+.lock{font-size:15px;margin-top:.7rem}.lock b{color:var(--butter);font-weight:600}
+.steps{list-style:none;margin:.9rem 0 0;padding:0}
+.steps li{margin:0;padding:.65rem 0;border-top:1px solid var(--line)}
+.steps div{display:flex;justify-content:space-between;gap:.8rem;font-size:14px;color:var(--soft)}
+.steps b{font-weight:500;color:var(--paper)}.steps .refused b,.steps .failed b{color:var(--coral)}
+.steps code{display:block;margin-top:.25rem;font:13.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;color:var(--mint)}
+.steps .refused code{color:#ffc9bd}
+.steps p{font-size:14.5px;margin-top:.3rem;color:var(--soft)}
+.agent button{min-height:46px;padding:.4rem;margin-top:.5rem;background:none;color:var(--paper);box-shadow:inset 0 0 0 1.5px var(--line);font-size:15.5px;font-weight:500}
+.agent .acts button{margin:0;min-height:56px}
+.agent .acts button.sure{background:var(--coral);color:var(--ink);box-shadow:none;font-weight:600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin-top:.5rem}.two>:only-child{grid-column:1/-1}
+.sums{display:grid;grid-template-columns:repeat(3,1fr);margin:1.3rem 0 .4rem;padding:0}
+.sums div{padding:0 .8rem;border-left:1px solid var(--line)}.sums div:first-child{padding-left:0;border:0}
+.sums dt{font-size:14.5px;line-height:1.3;color:var(--soft)}.sums dd{margin:0 0 .15rem;font-size:2.6rem;line-height:1;font-weight:500;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.sums{grid-auto-flow:column}.sums div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
+.need{display:block;margin-top:1rem;background:var(--coral)}
+.rows{list-style:none;margin:0;padding:0}.rows li{margin:0;padding:.7rem 0}.rows li+li{border-top:1px solid var(--line)}
+.rows div{display:flex;justify-content:space-between;gap:.8rem}.rows b{color:var(--paper);font-weight:600;overflow-wrap:anywhere}
+.asks{background:var(--panel);border-radius:22px;padding:1.1rem;margin:1.2rem 0 0;box-shadow:inset 0 0 0 1.5px var(--haze)}
+.asks .from,.asks .where{color:var(--soft)}.asks h2{font-size:1.6rem;margin:.5rem 0 .1rem}
+.asks .wrote{margin-top:.8rem;font-size:15px;color:var(--haze);font-weight:600}
+.asks .doubt{margin-top:.6rem;padding:.7rem .85rem;border-radius:12px;background:#ffab9b1f;color:#ffc9bd;font-size:15px}
+fieldset{margin:1rem 0 0;padding:0;border:0;min-width:0}legend{padding:0;font-size:1.1rem;line-height:1.4;font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere}
+.pick{display:flex;gap:.8rem;align-items:flex-start;margin-top:.55rem;padding:.8rem .9rem;border-radius:14px;box-shadow:inset 0 0 0 1.5px var(--line);cursor:pointer}
+.pick:has(:checked){box-shadow:inset 0 0 0 2px var(--haze);background:#dfe9f714}
+.pick input{width:22px;height:22px;min-height:0;margin:.1rem 0 0;padding:0;flex:none;box-shadow:none;accent-color:var(--haze)}
+.pick span{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}.pick b{display:block;font-weight:600}.pick small{display:block;font-size:14.5px;color:var(--soft)}
+.asks button{width:100%;margin-top:1rem;background:var(--haze);color:var(--ink)}.asks button:disabled{opacity:.45}
+.asks .note{color:var(--soft)}
+.lead{color:var(--soft);margin-top:.5rem}
 @media (prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
 `
 
@@ -145,9 +192,14 @@ if (d.pair) {
   }
 } else {
   online(true)
+  let finishes = d.done
   const words = (h, t, ...more) => $('alerts').replaceChildren(box('section', 'panel', el('h3', h), ...(t ? [el('p', t)] : []), ...more))
   const button = (t, act, quiet) => { const b = el('button', t, { className: quiet ? 'quiet' : '' }); b.onclick = async () => { b.disabled = true; try { await act() } catch { words('Alerts', 'That did not work. Reload the page to try again.') } }; return b }
-  const on = (t) => words('Alerts are on', t, button('Turn alerts off', async () => {
+  const on = (t) => words('Alerts are on', t, button(finishes ? 'Alert me only when an agent needs me' : 'Also when an agent finishes', async () => {
+    const a = await post('/push', { finished: !finishes })
+    if (a.done) finishes = !finishes
+    on(a.say)
+  }, true), button('Turn alerts off', async () => {
     const r = await navigator.serviceWorker.getRegistration(), s = r && await r.pushManager.getSubscription()
     if (s) await s.unsubscribe()
     await post('/push', { off: true }); off()
@@ -165,7 +217,8 @@ if (d.pair) {
   else if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) words('Alerts', 'This browser cannot show alerts. Leave this page open to see new requests.')
   else if (d.alerts && Notification.permission === 'granted') on('They never say which command.')
   else off()
-  let busy = false, last = ''
+  let busy = false, acting = false, last = '', known = '', tab = location.hash === '#away' ? 'away' : location.hash === '#live' ? 'live' : 'asks'
+  const opened = new Set()
   /** The doors say what happened, before the words do. */
   const moment = async (yes, plain, slanted) => {
     $('moment').className = yes ? 'yes' : 'no'
@@ -175,22 +228,25 @@ if (d.pair) {
     await wait(1250)
     $('moment').hidden = true
   }
-  const DONE = { '/allow': [true, 'Allowed.', 'Off it goes.'], '/deny': [false, 'Denied.', 'Not today.'], '/stop': [false, 'Stopped.', 'It waits for you.'] }
+  const DONE = { '/allow': [true, 'Allowed.', 'Off it goes.'], '/deny': [false, 'Denied.', 'Not today.'], '/stop': [false, 'Stopped.', 'It waits for you.'], '/halt': [false, 'Stopped.', 'It waits for you.'], '/answer': [true, 'Answered.', 'Back to work.'] }
   const act = async (c, path, buttons, more) => {
-    busy = true; buttons.forEach((b) => { b.disabled = true }); say('')
+    busy = acting = true; buttons.forEach((b) => { b.disabled = true }); say('')
     let a
     try {
       if (path === '/allow') {
         const ch = await post('/ask', { id: c.id, mac: c.mac, ...more })
         a = ch.challenge ? await post('/allow', { id: c.id, signed: await sign(ch) }) : ch
+      } else if (path === '/answer') {
+        const ch = await post('/pick', { id: c.id, ...more })
+        a = ch.challenge ? await post('/answer', { id: c.id, signed: await sign(ch) }) : ch
       } else a = await post(path, { id: c.id, mac: c.mac })
       if (a.done) await moment(...DONE[path])
       else say(a.say)
     } catch { say('That did not work, or you cancelled it. Nothing changed.') }
-    busy = false; last = ''; await look()
+    busy = acting = false; last = ''; await look()
     if (!a || !a.done) scrollTo(0, 0)
   }
-  const ago = (at) => { const m = Math.floor((Date.now() - at) / 60000); return m < 1 ? 'just now' : m + ' min ago' }
+  const ago = (at) => { const m = Math.floor((Date.now() - at) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.floor(m / 60) + ' h ago' }
   const card = (c) => {
     const b = box('article', c.kind, box('div', 'from', el('span', c.app || 'Your agent'), el('time', ago(c.at), { at: c.at })), el('h2', c.what))
     if (c.folder) b.append(el('p', 'in ' + c.folder, { className: 'where' }))
@@ -227,28 +283,123 @@ if (d.pair) {
     b.append(halt)
     return b
   }
+  // What the person has picked so far. The page is drawn again while they read.
+  const picks = new Map()
+  /** A question is no request: it has another look, other words, and nothing to allow. */
+  const question = (q) => {
+    const b = box('section', 'asks', box('div', 'from', el('span', q.app || 'Your agent'), el('time', ago(q.at), { at: q.at })), el('h2', 'Your agent has a question'), el('p', 'in ' + (q.folder || q.project), { className: 'where' }))
+    b.setAttribute('aria-label', 'Question from ' + (q.app || 'your agent') + ' in ' + q.project)
+    if (q.outside) b.append(el('p', 'This session has read outside content, which may have shaped this question. Be careful with it.', { className: 'doubt' }))
+    if (!q.asked) { b.append(el('p', 'Your phone cannot answer this one. It waits at your computer.', { className: 'note' })); return b }
+    const mine = picks.get(q.id) || q.asked.map(() => -1), send = el('button', 'Send answer', { disabled: mine.includes(-1) })
+    picks.set(q.id, mine)
+    b.append(el('p', 'Your agent wrote this:', { className: 'wrote' }))
+    q.asked.forEach((x, i) => {
+      const f = box('fieldset', '', el('legend', x.question))
+      x.options.forEach((o, j) => {
+        const r = el('input', '', { type: 'radio', name: q.id + i, checked: mine[i] === j })
+        r.onchange = () => { mine[i] = j; send.disabled = mine.includes(-1) }
+        f.append(box('label', 'pick', r, box('span', '', el('b', o.label), ...(o.about ? [el('small', o.about)] : []))))
+      })
+      b.append(f)
+    })
+    send.onclick = () => act({ id: q.id }, '/answer', [send], { picks: mine })
+    b.append(send, el('p', 'This only answers the question. A risky command still asks you by itself.', { className: 'note' }))
+    return b
+  }
+  const APPS = { 'claude-code': 'Claude Code', codex: 'Codex', 'copilot-cli': 'Copilot', copilot: 'Copilot', antigravity: 'Antigravity', devin: 'Devin', 'grok-build': 'Grok Build' }
+  const app = (a) => APPS[a.app] || 'Your agent'
+  const time = (at) => el('time', ago(at), { at })
+  const clock = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const many = (n, one) => n + ' ' + one + (n === 1 ? '' : 's')
+  const HOW = { running: 'Now', ran: '', failed: 'Failed', refused: 'Stopped by AirLock', allowed: '' }
+  const IS = { working: 'Working', long: 'On one long step', waiting: 'Needs you', asking: 'Has a question', finished: 'Finished', stopped: 'You stopped it', quiet: 'Quiet' }
+  const is = (a) => el('span', IS[a.state], { className: 'is ' + a.state })
+  const step = (s) => box('li', s.how, box('div', '', el('b', s.project ? s.what + ' in ' + s.project : HOW[s.how] ? HOW[s.how] + ': ' + s.what : s.what), time(s.at)), ...(s.text ? [el('code', s.text)] : []), ...(s.why ? [el('p', s.why)] : []))
+  const go = (to) => {
+    if (acting) return
+    busy = false; tab = to; last = ''; history.replaceState(null, '', to === 'asks' ? '/' : '/#' + to); say(''); look(); scrollTo(0, 0)
+  }
+  const agent = (a) => {
+    const b = box('section', 'agent', box('div', 'from', is(a), time(a.at)), el('h2', a.project), el('p', app(a) + ', ' + many(a.ran, 'step') + (a.refused ? ', ' + a.refused + ' stopped' : ''), { className: 'where' }))
+    b.setAttribute('aria-label', app(a) + ' in ' + a.project)
+    if (a.state === 'long') b.append(el('p', 'It may be a long command, or something that waits at your computer.', { className: 'note' }))
+    if (a.locked) { const l = el('p', '', { className: 'lock' }); l.append(el('b', 'Locked. '), 'It read ' + a.locked.slice(0, 3).join(', ') + (a.locked.length > 3 ? ' and ' + (a.locked.length - 3) + ' more' : '') + ', so commands and edits ask you first.'); b.append(l) }
+    const all = opened.has(a.id)
+    b.append(box('ul', 'steps', ...a.steps.slice(0, all ? 8 : 2).map(step)))
+    const acts = box('div', 'two')
+    if (a.steps.length > 2) { const more = el('button', all ? 'Show less' : 'Show more'); more.setAttribute('aria-expanded', all); more.onclick = () => { all ? opened.delete(a.id) : opened.add(a.id); last = ''; look() }; acts.append(more) }
+    if (a.state === 'waiting' || a.state === 'asking') { const see = el('button', a.state === 'asking' ? 'See its question' : 'See what it needs'); see.onclick = () => go('asks'); acts.append(see) }
+    if (a.state !== 'waiting' && a.state !== 'stopped') {
+      const halt = el('button', 'Stop this agent')
+      halt.onclick = () => {
+        busy = true
+        const sure = el('button', 'Yes, stop it', { className: 'sure' }), back = el('button', 'Go back')
+        sure.onclick = () => act({ id: a.id }, '/halt', [sure, back]); back.onclick = () => { busy = false; last = ''; look() }
+        b.replaceChildren(title('h2', 'Stop', 'this agent?'), el('p', app(a) + ' in ' + a.project, { className: 'where' }), el('p', 'It can do nothing more until you unlock it at your computer. A command that already runs is not cut off.', { className: 'why' }), box('div', 'acts', back, sure))
+        b.scrollIntoView({ block: 'center' })
+      }
+      acts.append(halt)
+    }
+    if (acts.childNodes.length) b.append(acts)
+    if (a.state === 'stopped') b.append(el('p', 'Only you can start it again, at your computer.', { className: 'note' }))
+    return b
+  }
+  const calm = (h, em, t) => box('div', 'calm rest', mark(), title('h1', h, em), el('p', t))
+  const live = (l) => l.agents.length
+    ? [box('div', 'count', title('h1', l.agents.length === 1 ? 'One agent' : l.agents.length + ' agents', 'on your computer.'), el('p', 'Only your computer and this phone see this.', { className: 'lead' })), ...l.agents.map(agent)]
+    : [calm('No agents', 'yet.', 'Each one shows up here at its next step.')]
+  const away = (l, n) => {
+    const sum = (v, t) => box('div', '', el('dt', t), el('dd', String(v)))
+    const need = el('button', n === 1 ? 'One thing needs you' : n + ' things need you', { className: 'need' }); need.onclick = () => go('asks')
+    const row = (a) => box('li', '', box('div', '', el('b', a.project), is(a)), el('p', app(a) + ', ' + many(a.ran, 'step') + (a.failed ? ', ' + a.failed + ' failed' : '') + (a.refused ? ', ' + a.refused + ' stopped' : '')))
+    const list = (h, name, xs) => xs.length ? [box('section', 'panel', el('h3', h), box('ul', name, ...xs))] : []
+    return [box('div', 'count', title('h1', 'While you', 'were away.'), el('p', 'Since ' + clock(l.since) + ', when you started this.', { className: 'lead' })),
+      box('dl', 'sums', sum(l.ran, l.ran === 1 ? 'step ran' : 'steps ran'), sum(l.stopped, 'stopped by AirLock'), sum(l.answered, l.answered === 1 ? 'answer from you' : 'answers from you')),
+      ...(n ? [need] : l.agents.length ? [el('p', 'Nothing needs you now.', { className: 'lead' })] : []),
+      ...list('Your agents', 'rows', l.agents.map(row)),
+      ...list('What AirLock stopped', 'steps', l.refused.map((r) => step({ ...r, how: 'refused' }))),
+      ...(l.answers.length ? [answers('What you answered', l.answers)] : []),
+      ...(l.agents.length || l.answers.length ? [] : [el('p', 'Nothing has happened yet.', { className: 'lead' })])]
+  }
+  const answers = (h, xs) => box('section', 'panel past', el('h3', h), box('ul', '', ...xs.map((p) => box('li', p.yes ? 'yes' : 'no', el('b', p.say), el('span', p.what), time(p.at)))))
+  const tabs = (n, active) => {
+    const t = (name, words, count, quiet) => { const b = el('button', words); if (count) b.append(el('i', String(count), { className: quiet ? 'calmly' : '' })); if (tab === name) b.setAttribute('aria-current', 'page'); b.onclick = () => go(name); return b }
+    $('tabs').hidden = false
+    $('tabs').replaceChildren(t('asks', 'Needs you', n), t('live', 'Live', active, true), t('away', 'Away'))
+  }
   const look = async () => {
     if (busy || document.hidden) return
-    let a
+    let a, l
     try {
-      const r = await fetch('/calls')
+      const [r, v] = await Promise.all([fetch('/calls'), fetch('/live')])
       // The phone was removed, or this computer now shows another page.
       if (r.status === 404) return location.reload()
-      a = await r.json()
-    } catch { online(false); say('Your computer does not answer. It may be asleep.'); last = ''; return }
-    if (busy || !a.calls) return
+      ;[a, l] = [await r.json(), await v.json()]
+    } catch { online(false); say('Your computer does not answer. It may be asleep, or you have stopped AirLock there.'); last = ''; return }
+    if (busy || !a.calls || !l.agents) return
     if ($('link').className) { online(true); say('') }
     for (const t of document.querySelectorAll('time')) t.textContent = ago(t.at)
-    const now = JSON.stringify(a)
+    const now = JSON.stringify([tab, a, l])
     if (now === last) return
-    const fresh = a.calls.some((c) => !last.includes(c.id))
-    if (last && fresh) buzz(40)
-    last = now
-    const n = a.calls.length
+    const asks = a.asks || [], all = [...a.calls, ...asks]
+    const ids = all.map((c) => c.id).join()
+    for (const id of picks.keys()) if (!ids.includes(id)) picks.delete(id)
+    if (last && all.some((c) => !known.includes(c.id))) buzz(40)
+    last = now; known = ids
+    const n = all.length, active = l.agents.filter((x) => x.state === 'working' || x.state === 'long' || x.state === 'waiting' || x.state === 'asking').length
     document.title = n ? '(' + n + ') AirLock' : 'AirLock'
-    const past = a.past.length ? [box('section', 'panel past', el('h3', 'Your answers'), box('ul', '', ...a.past.map((p) => box('li', p.yes ? 'yes' : 'no', el('b', p.say), el('span', p.what), el('time', ago(p.at), { at: p.at })))))] : []
-    $('alerts').hidden = n > 0
-    $('body').replaceChildren(...(n ? [box('div', 'count', title('h1', n === 1 ? 'One thing' : n + ' things', n === 1 ? 'needs you.' : 'need you.')), ...a.calls.map(card)] : [box('div', 'calm rest', mark(), title('h1', 'Nothing needs you.', 'Enjoy your coffee.'), el('p', 'Requests from your agents show up here by themselves.')), ...past]))
+    tabs(n, active)
+    $('alerts').hidden = n > 0 || tab !== 'asks'
+    if (tab === 'live') return $('body').replaceChildren(...live(l))
+    if (tab === 'away') return $('body').replaceChildren(...away(l, n))
+    const past = a.past.length ? [answers('Your answers', a.past)] : []
+    $('body').replaceChildren(...(n ? [box('div', 'count', title('h1', n === 1 ? 'One thing' : n + ' things', n === 1 ? 'needs you.' : 'need you.')), ...a.calls.map(card), ...asks.map(question)] : [calm('Nothing needs you.', 'Enjoy your coffee.', active ? (active === 1 ? 'One agent is' : active + ' agents are') + ' at work. Requests show up here by themselves.' : 'Requests from your agents show up here by themselves.'), ...past]))
+  }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (e) => go(e.data === '/#away' ? 'away' : 'asks'))
+    // An older phone page left an older worker, which knows one kind of alert only.
+    navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {})
   }
   look(); setInterval(look, 3000); document.addEventListener('visibilitychange', look)
 }
@@ -256,7 +407,7 @@ if (d.pair) {
 
 export const PAGE = (nonce: string, data: object): string => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>AirLock</title><meta name="theme-color" content="#000503"><link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><meta name="apple-mobile-web-app-title" content="AirLock"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style nonce="${nonce}">${STYLE}</style>
-<main><header>${MARK}<span>AirLock</span><span id="link"></span></header><p id="state" role="status"></p><div id="body"></div><div id="alerts"></div></main><div id="moment" role="status" hidden></div>
+<main><header>${MARK}<span>AirLock</span><span id="link"></span></header><p id="state" role="status"></p><div id="body"></div><div id="alerts"></div><nav id="tabs" class="tabs" aria-label="AirLock" hidden></nav></main><div id="moment" role="status" hidden></div>
 <script type="application/json" id="data">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>
 <script nonce="${nonce}">${SCRIPT}</script></html>`
 

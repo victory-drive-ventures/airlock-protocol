@@ -38,6 +38,26 @@
         ]
       }
     ],
+    "PermissionRequest": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "{{AIRLOCK_ENTRY}}",
+              "question",
+              "--hook",
+              "permission-request",
+              "--agent",
+              "claude-code"
+            ],
+            "timeout": 3660
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

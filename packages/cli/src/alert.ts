@@ -49,10 +49,17 @@ export const push = {
 /** Runs in the phone's browser, also when the page is closed. */
 export const WORKER = `self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
-self.addEventListener('push', (e) => e.waitUntil(self.registration.showNotification('AirLock needs your answer', { body: 'Open this to see what your agent wants to do.', tag: 'airlock', renotify: true, icon: '/icon.png' })))
+// The alert has no content. What it was about comes from the person's own computer, and without an answer from there it says the more urgent thing.
+const about = async () => { try { return await (await fetch('/news', { signal: AbortSignal.timeout(4000) })).json() } catch { return { news: 'asks' } } }
+self.addEventListener('push', (e) => e.waitUntil(about().then(({ news, project }) => news === 'finished'
+  ? self.registration.showNotification('An agent has finished', { body: 'Open this to see what happened.', tag: 'airlock-done', icon: '/icon.png', data: '/#away' })
+  : news === 'question'
+  ? self.registration.showNotification('Your agent has a question', { body: project ? 'In ' + project + '. Open this to read it.' : 'Open this to read it.', tag: 'airlock-question', renotify: true, icon: '/icon.png', data: '/#asks' })
+  : self.registration.showNotification('AirLock needs your answer', { body: 'Open this to see what your agent wants to do.', tag: 'airlock', renotify: true, icon: '/icon.png', data: '/#asks' }))))
 self.addEventListener('notificationclick', (e) => {
   e.notification.close()
-  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((w) => (w.length ? w[0].focus() : self.clients.openWindow('/'))))
+  const to = e.notification.data || '/'
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((w) => (w.length ? (w[0].postMessage(to), w[0].focus()) : self.clients.openWindow(to))))
 })
 `
 export const MANIFEST = JSON.stringify({ name: 'AirLock', short_name: 'AirLock', start_url: '/', scope: '/', display: 'standalone', background_color: '#000503', theme_color: '#000503', icons: [{ src: '/icon.png', sizes: '512x512', type: 'image/png', purpose: 'any' }, { src: '/icon.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }] })

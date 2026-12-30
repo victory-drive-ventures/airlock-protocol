@@ -179,8 +179,8 @@ export async function signedBy(action: object, proof: StepUpCounterSignature | u
   if (!key || proof.userVerified !== true) return
   const site = key.address === undefined ? here() : { rpId: new URL(key.address).hostname, origin: key.address }
   if (proof.rpId !== site.rpId || proof.origin !== site.origin) return
-  // A phone allows single calls and nothing else.
-  if (key.address !== undefined && (action as { kind?: unknown }).kind !== 'approve.call') return
+  // A phone allows single calls and answers questions, and nothing else.
+  if (key.address !== undefined && !['approve.call', 'answer.question'].includes(String((action as { kind?: unknown }).kind))) return
   return (await verifyCounterSignature(proof, key.publicKeyJwk, action)) ? proof.kid : undefined
 }
 
