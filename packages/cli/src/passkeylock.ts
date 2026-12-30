@@ -39,7 +39,7 @@ function parse(file: string): Passkey[] {
   } catch {
     d = undefined
   }
-  const good = (k: Partial<Passkey> | null): boolean => typeof k?.id === 'string' && typeof k.name === 'string' && typeof k.publicKeyJwk?.x === 'string' && typeof k.publicKeyJwk.y === 'string' && k.publicKeyJwk.crv === 'P-256' && Number.isInteger(k.signCount) && typeof k.synced === 'boolean' && typeof k.added === 'string'
+  const good = (k: Partial<Passkey> | null): boolean => typeof k?.id === 'string' && typeof k.name === 'string' && typeof k.publicKeyJwk?.x === 'string' && typeof k.publicKeyJwk.y === 'string' && k.publicKeyJwk.crv === 'P-256' && Number.isInteger(k.signCount) && typeof k.synced === 'boolean' && typeof k.added === 'string' && (k.address === undefined || (typeof k.address === 'string' && k.address.startsWith('https://')))
   if (!Array.isArray(d) || !d.every(good)) throw new GateError('config', `the list of your passkeys is damaged: ${file}`)
   return d as Passkey[]
 }
@@ -69,7 +69,7 @@ export function writeCount(id: string, signCount: number): void {
 }
 
 /** Names an exact list. The counters are left out, because they change with every use. */
-export const fingerprint = (keys: readonly Passkey[]): string => createHash('sha256').update(JSON.stringify(keys.map((k) => [k.id, k.name, k.publicKeyJwk.x, k.publicKeyJwk.y, k.synced, k.added]))).digest('hex')
+export const fingerprint = (keys: readonly Passkey[]): string => createHash('sha256').update(JSON.stringify(keys.map((k) => [k.id, k.name, k.publicKeyJwk.x, k.publicKeyJwk.y, k.synced, k.added, ...(k.address === undefined ? [] : [k.address])]))).digest('hex')
 
 declare const __AIRLOCK_VERSION__: string
 export const ADMIN_WINDOW = process.platform === 'win32' ? 'a terminal opened with "Run as administrator"' : 'a terminal'

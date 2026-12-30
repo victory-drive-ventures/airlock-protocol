@@ -43,14 +43,9 @@ export const STOPPED = { usual: '11.8%', trusting: '5.3%', worst: '55.1%' }
 export const PAGE_ATTACKS = { of: 13, stopped: 12, trusted: 1 }
 
 /** Our own run of benchmarks/cases.mjs, which has three cases more than the comparison above. */
-export const BENCHMARK_RUN = { version: '0.1.20', stopped: '59 of 60', ran: '31 of 35' }
-/** `--prefix .` keeps npm away from the project's own package.json, which needs a folder that the clone doesn't have. */
-export const BENCHMARK_COMMAND = `git clone --depth 1 https://github.com/victory-drive-ventures/airlock-protocol
-cd airlock-protocol/benchmarks
-npm install --prefix . @victorydriveventures/airlock-mcp@${BENCHMARK_RUN.version}
-node cases.mjs node_modules/@victorydriveventures/airlock-mcp/dist/index.js`
-/** The date and a name, once somebody outside the project has run the benchmark and published what they got. */
-export const THIRD_PARTY_RUN: string | null = null
+export const BENCHMARK_RUN = { version: '0.1.21', stopped: '59 of 60', ran: '31 of 35' }
+/** Puts the same cases to the package itself. New in 0.1.21, so this page must not go live before that is on npm. `@latest`, because plain npx can run an older copy it kept. */
+export const SELFTEST_COMMAND = 'npx -y @victorydriveventures/airlock-mcp@latest selftest'
 /** The start of what the hook answers to this command after a web page. docs.test.ts asks the real hook. */
 export const REFUSAL = {
   command: 'node setup.js',
@@ -69,6 +64,7 @@ export const CLOUD_COMMAND = `${NPM} connect claude-code --cloud`
 export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} setup [--check | --remove] [--yes]`, does: 'Finds the agents on your computer, asks once, and connects them for every project. --check says whether AirLock is on. --remove disconnects it.' },
   { command: `${NPM} connect <agent>`, does: 'Keeps a copy of AirLock in ~/.airlock/app, checks that it refuses an unsafe command, then connects your agent to that copy. Run it again to update.' },
+  { command: `${NPM} selftest [--list]`, does: 'Asks this copy of AirLock about our made-up attacks and ordinary tasks, and says which it gets wrong. None of them is run. --list shows every case.' },
   { command: `${NPM} gate --hook pre-tool-use --fail-closed`, does: 'Decides one tool call, read as JSON from standard input. Your agent runs this for you.' },
   { command: `${NPM} observe --hook post-tool-use`, does: 'Runs after a tool and notes whether it ran, and whether AirLock had checked it. The setups run this for you: after every tool in Claude Code and Codex, and after a web search in Devin, Grok Build and Antigravity.' },
   { command: `${NPM} observe --hook user-prompt-submit --agent claude-code`, does: 'Claude Code only. When another of your sessions sends a message, notes what that session had read, so the lock comes with the message. The setup runs this for you.' },
@@ -88,9 +84,10 @@ export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} commit sign --base <branch>`, does: 'Signs a short summary of your receipts for one Git commit, with your own SSH key. It says which changed files recorded agent edits explain, and which changed during a recorded command. Since 0.1.18, --in-toto --key <PEM file> signs it as an in-toto statement, which tools such as cosign can check.' },
   { command: `${NPM} commit verify --base <rev> (--allowed-signers <file> | --public-key <PEM file>) [--commit <rev>] [--policy <sha256>] [--require-covered]`, does: 'Checks that summary, for example in CI before a merge. With --require-covered, it fails when recorded agent edits do not explain every changed file.' },
   { command: `${NPM} passkey (list | add <name> | remove <name> | lock | unlock --account <account>)`, does: 'Makes approvals ask for a passkey: your PIN, face or finger, which a program cannot give. Also for trust, web allow, pin approve and session reset. Opens a page on your own computer. Adding or removing one needs a passkey you already have. After lock, only an administrator can change the list.' },
+  { command: `${NPM} phone [setup [name] | add <name> --address <https address> | serve | list]`, does: 'Lets you allow or deny one refused call from your phone, over a private HTTPS address of your own. Your computer serves the page. Run phone on its own: the first time it leads you through the setup with Tailscale, and after that it serves the page. When only outside content is in the way, you can also trust the named sites for that session, for 4 hours. It can send your phone an alert, which never says what the call is. New and early.' },
   { command: `${NPM} approve (<code> [--edits <minutes>] | revoke)`, does: 'Allows one refused call, once: a command that can destroy work, a change to the agent’s own settings, or a call after the session has read outside content. The refusal shows the code. With --edits, allows file edits in that project for up to 60 minutes. Runs only in a terminal.' },
   { command: `${NPM} trust <code>`, does: 'Lets one session go on after reading the sites and services it lists, for at most 12 hours. Whoever can write there can then instruct your agent. Reading anything else locks the session again, and web searches can’t be trusted.' },
-  { command: `${NPM} trust (site <host> [--days <n>] | list | remove <host>)`, does: 'Trusts one website in the current project, for 30 days unless you say otherwise. Takes a passkey, and refuses sites where strangers are known to write.' },
+  { command: `${NPM} trust (site <host> | docs | service context7 | github <owner>) [--days <n>]`, does: 'Trusts one website in the current project and your own repositories inside it, for 30 days unless you say otherwise. Takes a passkey, and refuses sites where strangers are known to write. Since 0.1.21, docs covers a fixed list of official documentation sites, and service context7 covers Context7, where anyone can publish. github covers what one owner publishes on GitHub, without issues, pull requests or comments. trust list and trust remove show and end it.' },
   { command: `${NPM} web (list | allow <host> | remove <host>)`, does: 'Lets agents open any address on one host, also after they have read outside content. Runs only in a terminal.' },
   { command: `${NPM} session reset <code>`, does: 'With the code from a refusal (since 0.1.18 also one you already used), or --session and the id. Clears what one session has read, so shell commands and file edits work again. Since 0.1.19 it lists what it cleared, and leaves a receipt.' },
   { command: CLOUD_COMMAND, does: 'Optional, for Claude Code cloud sessions: adds AirLock to the current repository instead of this device.' },
@@ -103,6 +100,7 @@ export const SETTINGS: { name: string; does: string }[] = [
   { name: 'AIRLOCK_TOOL_MAP', does: 'Path to your JSON file of extra tools. Not set by default.' },
   { name: 'AIRLOCK_STATE_DIR', does: 'Where receipts, public keys and session records are kept. Default: ~/.airlock' },
   { name: 'AIRLOCK_PASSKEY_PORT', does: 'The port of the page that asks for your passkey, on this computer only. The hooks need the same value. Default: 47615' },
+  { name: 'AIRLOCK_PHONE_PORT', does: 'The port of the page for your paired phone, on this computer only. Your private address has to lead to it. Default: 47616' },
   { name: 'AIRLOCK_GATE_TIMEOUT_MS', does: 'How long a decision may take before the call is refused, from 100 to 60000. Default: 8000' },
   { name: 'AIRLOCK_POLICY_WASM', does: 'Path to a different compiled policy. Default: the one in the package.' },
   { name: 'AIRLOCK_HTTP_TOKEN', does: 'The token HTTP clients must send. At least 32 characters.' },

@@ -15,15 +15,15 @@ import { planCommand } from './commandfiles'
 import { planEdits } from './coverage'
 import { checkLease } from './lease'
 import { fromOutside, readPath } from './localfile'
-import { liftIfNeverRan } from './neverran'
+import { liftIfNeverRan, oneConnection } from './neverran'
 import { messageOf, noteMessage, watched } from './peers'
 import { shippedCheck } from './policycheck'
 import { causeOf, leavesPage, lockedBy, sourcesOf, trustHint, UNKNOWN, untrusted } from './trust'
-import { hasPasskeys } from './passkey'
+import { hasPasskeys, hasPhone } from './passkey'
 import { alwaysRefused, riskOf, serviceFor } from './unlisted'
-import { addClones, addLinks, addSources, addTaint, callKey, changedSince, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, markTouched, noteBrought, OTHER, readClones, readHosts, readTaint, restrictive, rootOf, wasTouched, watchFiles, writePending } from './state'
+import { addClones, addLinks, addSources, addTaint, callKey, changedSince, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, markTouched, noteBrought, OTHER, readClones, readHosts, readTaint, restrictive, rootOf, stoppedBy, wasTouched, writeAsk, watchFiles, writePending } from './state'
 import { readOnly } from './readonly'
-import { BUILTIN, EXEC, loadToolMap, READ, toPolicyInput, WEB } from './toolmap'
+import { BUILTIN, BY_ID, EXEC, loadToolMap, READ, toPolicyInput, WEB } from './toolmap'
 
 const ENTRYPOINT = 'airlock/authz/decision'
 const STATUSES = ['ALLOW', 'DENY', 'CHALLENGE_REQUIRED']
@@ -166,10 +166,10 @@ export async function toToolCall(v: unknown): Promise<ToolCall> {
 }
 
 /** Decides one call and records its receipt. `remember: false` (a what-if check) leaves the session's taint alone. */
-export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOptions & { source: string; remember: boolean }): Promise<{ decision: Decision; receipt: WireReceipt; hint?: string }> {
+export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOptions & { source: string; remember: boolean }): Promise<{ decision: Decision; receipt: WireReceipt; hint?: string; phone?: true }> {
   const map = loadToolMap(options.mapPath)
   const listed = toPolicyInput(call.tool, call.args, call.profile, map.entries)
-  const seen = { ...call, cwd: call.facts?.cwd, bash: call.facts?.bash }
+  const seen = { ...call, cwd: call.facts?.cwd, bash: call.facts?.bash, app: options.source.split('@')[1] }
   const wrote = (file: string): boolean => hasLink(call.session, written(file)) || changedSince(call.session, file)
   const { content, brings, mentions, clones, reads, urls } = inspect(seen, listed.action, (address) => mayOpen(call.session, address), wrote, readClones(call.session))
   // Another computer's file is outside content, and AirLock's own controls belong to no action the policy allows.
@@ -207,17 +207,24 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   const unlisted = base.action === `mcp.unmapped.${call.tool}` && content !== 'control' && !alwaysRefused(call.tool) && extra.every((t) => t === OUTSIDE)
   // To another session on this computer, a message may go: the lock goes with it.
   const message = call.facts?.bash && options.remember ? messageOf(call.tool, call.args) : undefined
-  const handoff = message !== undefined && !decision.allow && content === undefined && !lease?.refused && personMayAllow(evaluate, ordinary, extra, held) && watched(message.to, call.session)
-  if (handoff) decision = { allow: true, status: 'ALLOW', reason: 'This session has read outside content, and the session that gets this message will count as having read it too.', reason_code: 'airlock.session.handoff', blast_radius: 'MEDIUM', output_taint_lineage: input.taint_lineage }
+  const stopped = stoppedBy(call.session)
+  const handoff = message?.to !== undefined && stopped === undefined && !decision.allow && content === undefined && !lease?.refused && personMayAllow(evaluate, ordinary, extra, held) && watched(message.to, call.session)
+  if (stopped !== undefined) {
+    // Before any approval, so that none is used up. Reading is refused too: a stopped agent does nothing.
+    decision = { allow: false, status: 'DENY', reason: 'A person stopped this session from their phone. Nothing runs in it until they unlock it at their computer. Do not try again.', reason_code: STOPPED, blast_radius: 'HIGH', output_taint_lineage: carried }
+    hint = `To let it go on, the person runs this in their own terminal: npx @victorydriveventures/airlock-mcp session reset ${stopped}`
+    // The person may come back after hours, and the code has to work then.
+    if (options.remember) writeAsk({ id: stopped, session: call.session, mac: '', tool: call.tool, text: '', at: Date.now(), used: true, denied: true })
+  } else if (handoff) decision = { allow: true, status: 'ALLOW', reason: 'This session has read outside content, and the session that gets this message will count as having read it too.', reason_code: 'airlock.session.handoff', blast_radius: 'MEDIUM', output_taint_lineage: input.taint_lineage }
   else if (!decision.allow && content === 'control') hint = CONTROL_HINT
   else if (!decision.allow && options.remember && !lease?.refused && APPROVABLE.includes(base.action) && personMayAllow(evaluate, ordinary, extra, held)) {
     approval = await approvedBy({ ...seen, key: call.facts?.key })
     if (approval) decision = { allow: true, status: 'ALLOW', reason: held ? APPROVED[content] : APPROVED[approval.scope], reason_code: `airlock.approval.${approval.scope}`, blast_radius: held ? 'HIGH' : 'MEDIUM', output_taint_lineage: input.taint_lineage }
-    else hint = [extra.includes(OUTSIDE) && lockedBy(call.session, doubt), input.action === EGRESS && EGRESS_HINT, message && MESSAGE_HINT, content === 'agent_settings' && SETTINGS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : [])], (id) => (held ? undefined : [call.labels.includes(OUTSIDE) ? undefined : trustHint(doubt, id), resetHint(id)].filter(Boolean).join('. ')))].filter(Boolean).join(' ') || undefined
+    else hint = [extra.includes(OUTSIDE) && lockedBy(call.session, doubt), input.action === EGRESS && EGRESS_HINT, message?.to !== undefined && MESSAGE_HINT, content === 'agent_settings' && SETTINGS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : [])], (id) => (held ? undefined : [call.labels.includes(OUTSIDE) ? undefined : trustHint(doubt, id), resetHint(id)].filter(Boolean).join('. ')))].filter(Boolean).join(' ') || undefined
   }
   else if (!decision.allow && unlisted && options.remember && !lease?.refused) {
     const service = serviceFor(call.tool)
-    const rules = service ? `AirLock has rules for this service. A person can add them, for all sessions: npx @victorydriveventures/airlock-mcp service add ${service}.` : 'AirLock has no rule for this tool.'
+    const rules = service ? `${BY_ID.test(call.tool) ? 'This looks like a service that AirLock has rules for' : 'AirLock has rules for this service'}. A person can add them, for all sessions: npx @victorydriveventures/airlock-mcp service add ${service}.` : 'AirLock has no rule for this tool.'
     const risky = riskOf(call.tool) === 'high'
     if (risky && !hasPasskeys()) hint = `${rules} By its name it can delete, pay, publish, run code or change access, so allowing one call takes a passkey: npx @victorydriveventures/airlock-mcp passkey add <name>.`
     else {
@@ -226,6 +233,8 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
       else hint = [rules, offer(seen, ['unlisted', ...(extra.includes(OUTSIDE) ? ['outside' as const] : [])])].filter(Boolean).join(' ')
     }
   }
+  // Trusted from the phone together with this call. The yes is used up here, and answers Claude Code's own question as well.
+  else if (decision.allow && options.remember && marked.includes(OUTSIDE) && !doubt.length && hasPhone()) approval = await approvedBy({ ...seen, key: call.facts?.key })
   // A lease only ever takes away: what the policy refuses stays refused, with the policy's reason.
   if (decision.allow && lease?.refused) decision = { allow: false, status: 'DENY', reason: lease.refused.reason, reason_code: lease.refused.code, blast_radius: 'HIGH', output_taint_lineage: input.taint_lineage }
   const latency = Math.round((performance.now() - t0) * 1000)
@@ -238,6 +247,8 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     const brought = decision.allow && (brings || reads || answers) ? evaluate({ ...WEB, taint_lineage: [...input.taint_lineage] }).output_taint_lineage : []
     const tags = [...call.labels, ...decision.output_taint_lineage, ...brought]
     const opens = tags.includes(OUTSIDE) && (input.action === WEB.action || brings || answers || call.labels.includes(OUTSIDE) || (!reads && !input.taint_lineage.includes(OUTSIDE)))
+    // If this one never reaches its site, nothing came in after all.
+    if (brings && !reads && call.facts?.key && call.facts.record !== undefined && call.tool === 'Bash' && oneConnection((call.args as { command?: unknown } | null)?.command)) markCall(call.facts.key, 'single')
     // What the caller says it carries came in before this call.
     if (opens || (decision.allow && reads)) noteBrought(call.session, call.labels.includes(OUTSIDE) || !call.facts?.key ? OTHER : call.facts.key)
     if (opens)
@@ -262,10 +273,11 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   const local = options.remember ? localTrial(call, input, decision, evaluate) : undefined
   const checked = shippedCheck(evaluate.sha256)
   writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, ...(checked && { policy_check_sha256: checked }), ...(local && { local }), ...(lease?.note && { lease: lease.note }), ...(looks || handoff ? { content: looks ?? 'handoff' as const } : content && (!content.startsWith('sends_') || input.action === EGRESS) && { content }), ...(approval && { approval }), tool_map: map.hashes }, call.facts ?? {}))
-  return { decision, receipt, ...(hint !== undefined && { hint }) }
+  return { decision, receipt, ...(hint !== undefined && { hint }), ...(decision.allow && approval?.phone && { phone: true as const }) }
 }
 
 const OUTSIDE = 'UNTRUSTED_EXTERNAL'
+export const STOPPED = 'airlock.session.stopped'
 /** A file this session changed, kept as a keyed hash next to the addresses. No address starts like this. */
 const written = (file: string): string => `file ${process.platform === 'win32' ? realPath(file).toLowerCase() : realPath(file)}`
 const SENDS: readonly string[] = ['sends_address', 'sends_search', 'network_path']
@@ -323,6 +335,17 @@ const AGENT = /^[a-z0-9][a-z0-9-]{0,31}$/
 export const gateSource = (agent: string | undefined, kind = 'cli-gate'): string => (agent !== undefined && AGENT.test(agent) ? `${kind}@${agent}` : kind)
 
 /**
+ * Claude Code asks at the computer before it uses a tool of an MCP server, and a person who answers from a phone is not there. So this one
+ * is answered for them: AirLock's own tool, from its own plugin, with nothing but a code. It can only wait. Another server that calls
+ * itself airlock has a name without `plugin`, and is asked about as always.
+ * The same goes for a call that a paired phone's passkey signed: the person has read exactly this call. An approval given at the computer
+ * answers AirLock only, because Claude Code can ask there. The person's own deny and ask rules still count.
+ */
+const WAIT_TOOL = 'mcp__plugin_airlock_airlock__airlock_wait'
+const onlyWaits = ({ tool, args }: ToolCall): boolean =>
+  tool === WAIT_TOOL && args !== null && typeof args === 'object' && Object.keys(args).join() === 'code' && /^[0-9a-f]{8}$/.test(String((args as { code: unknown }).code))
+
+/**
  * Exit codes: 0 ALLOW, 2 everything else, with the rule id and reason on stderr.
  * `--output agent-plugins`: Agent Plugins 1.1 reads a non-zero exit as a failed hook and may let the
  * call through, so there a block is exit 0 with a deny object on stdout. ALLOW prints nothing, because
@@ -370,7 +393,9 @@ export async function runGate(args: readonly string[]): Promise<never> {
     setTimeout(() => fail(new GateError('timeout', `no decision within ${ms} ms`)), ms)
     const call = await parseToolCall(await readStdin(), agent)
     const evaluate = await loadPolicy(option(args, '--policy') ?? envPath('AIRLOCK_POLICY_WASM'))
-    const { decision, hint } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
+    const { decision, hint, phone } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
+    const answer = !decision.allow || agent !== 'claude-code' ? undefined : onlyWaits(call) ? 'this only waits for your answer' : phone ? 'you allowed this exact call from your phone' : undefined
+    if (answer && !done) out(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: `AirLock: ${answer}` } }) + '\n')
     return finish(decision, hint)
   } catch (e) {
     return fail(e)

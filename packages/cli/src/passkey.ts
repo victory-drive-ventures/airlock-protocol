@@ -10,6 +10,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createStepUpChallenge, jwkThumbprint, verifyCounterSignature, verifyStepUp, type StepUpChallenge, type StepUpCounterSignature, type WebAuthnAssertion } from '@airlock/tarmac'
 import { err, GateError, oneLine, out } from './io'
 import { visible } from './pin'
+import { PAGE, type PasskeyPage } from './passkeypage'
 import { acceptList, ADMIN_WINDOW, adminCommand, fingerprint, isLocked, ownPasskeys, readPasskeys, removeLock, writeCount, writePasskeys } from './passkeylock'
 import type { Passkey } from './state'
 
@@ -21,6 +22,15 @@ function port(): number {
   return n
 }
 const origin = (): string => `http://${RP}:${port()}`
+/** Where a passkey signs. */
+export interface Site {
+  rpId: string
+  origin: string
+}
+const here = (): Site => ({ rpId: RP, origin: origin() })
+/** The passkeys that sign on this computer, and those of paired phones (phone.ts). Neither signs in the other's place. */
+export const localKeys = (): Passkey[] => readPasskeys().filter((k) => k.address === undefined)
+export const phoneKeys = (site?: Site): Passkey[] => readPasskeys().filter((k) => k.address !== undefined && (!site || k.address === site.origin))
 
 /** Published ids of the programs that keep passkeys, only to tell the person where theirs is. */
 const KEEPERS: Record<string, string> = {
@@ -39,40 +49,18 @@ export const browser = {
   },
 }
 
-const PAGE = (nonce: string, data: object): string => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>AirLock approval</title>
-<style nonce="${nonce}">:root{color-scheme:light dark}body{font:17px/1.5 system-ui;max-width:46rem;margin:3rem auto;padding:0 1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #8888;border-radius:6px;padding:1rem;max-height:50vh;overflow:auto}button{font:inherit;padding:.6rem 1.1rem;margin-right:.5rem}</style>
-<h1 id="title"></h1><p id="lead"></p><pre id="text" tabindex="0"></pre><p>Continue only if you have just started this yourself, in your own terminal.</p>
-<button id="yes"></button><button id="no">Cancel</button><p id="state" role="status"></p>
-<script type="application/json" id="data">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>
-<script nonce="${nonce}">
-const d = JSON.parse(document.getElementById('data').textContent), $ = (id) => document.getElementById(id)
-const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
-const text = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')
-$('title').textContent = d.title; $('lead').textContent = d.lead; $('text').textContent = d.text; $('yes').textContent = d.button
-const send = async (body) => { const r = await fetch(location.pathname, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); const a = await r.json(); $('state').textContent = a.say; if (a.done) { $('yes').remove(); $('no').remove() } return a }
-$('no').onclick = () => send({ cancel: true })
-$('yes').onclick = async () => {
-  $('state').textContent = 'Waiting for your passkey ...'
-  try {
-    if (d.sign) {
-      const c = await navigator.credentials.get({ publicKey: { challenge: bytes(d.sign.challenge), rpId: d.rp, allowCredentials: d.sign.ids.map((id) => ({ type: 'public-key', id: bytes(id) })), userVerification: 'required', timeout: d.ms } })
-      const r = c.response, a = await send({ signed: { credentialId: text(c.rawId), clientDataJSON: text(r.clientDataJSON), authenticatorData: text(r.authenticatorData), signature: text(r.signature) } })
-      if (a.next) { d.make = a.next; delete d.sign; $('lead').textContent = 'Confirmed. Now make the new passkey.'; $('yes').textContent = 'Make the new passkey' }
-    } else {
-      const c = await navigator.credentials.create({ publicKey: { challenge: bytes(d.make.challenge), rp: { id: d.rp, name: 'AirLock' }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: d.make.name, displayName: d.make.name }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], excludeCredentials: d.make.ids.map((id) => ({ type: 'public-key', id: bytes(id) })), authenticatorSelection: { userVerification: 'required' }, timeout: d.ms } })
-      await send({ made: { id: text(c.rawId), client: text(c.response.clientDataJSON), auth: text(c.response.getAuthenticatorData()), key: text(c.response.getPublicKey()), alg: c.response.getPublicKeyAlgorithm() } })
-    }
-  } catch (e) { await send({ failed: e.name }) }
-}
-</script></html>`
-
 interface Answer {
   say: string
   done?: boolean
+  /** How it ended, for the last page. */
+  ok?: boolean
+  title?: string
   next?: object
 }
 /** Shows one page, once, to this computer only. `answer` gets what the page sends, and settles the promise when it is over. */
-async function serve<T>(data: object, answer: (body: Record<string, unknown>, end: (result: T | Error) => void) => Promise<Answer>): Promise<T> {
+async function serve<T>(shown: Omit<PasskeyPage, 'from' | 'names'> & { adds?: boolean }, answer: (body: Record<string, unknown>, end: (result: T | Error) => void) => Promise<Answer>): Promise<T> {
+  // What the person typed, so that a page nobody asked for is easy to tell.
+  const data: PasskeyPage = { ...shown, from: { command: visible(['airlock-mcp', ...process.argv.slice(2)].join(' ')), folder: visible(process.cwd()) }, names: localKeys().map((k) => savedAs(k.name)) }
   const [path, nonce, here] = [`/${randomBytes(24).toString('hex')}`, randomBytes(16).toString('base64'), origin()]
   // Loaded here, because the hooks run this file for every tool call and never open a page.
   const { createServer } = await import('node:http')
@@ -104,12 +92,12 @@ async function serve<T>(data: object, answer: (body: Record<string, unknown>, en
           .then((b) => {
             if (b.cancel) {
               end(new Error('cancelled on the page'))
-              return { say: 'Cancelled. Nothing changed. You can close this page.', done: true }
+              return { title: 'Cancelled.', say: 'Nothing changed. You can close this page.', done: true }
             }
             if (b.failed) return { say: b.failed === 'NotSupportedError' ? 'This passkey cannot make the kind of signature AirLock needs (ES256). Try another one.' : 'That did not work, or you cancelled it. Nothing changed. You can try again.' }
             return answer(b, end)
           })
-          .then(reply, (e: Error) => (reply({ say: `Refused: ${e.message}. Nothing changed.`, done: true }), end(e)))
+          .then(reply, (e: Error) => (reply({ title: 'That did not work.', say: `Refused: ${e.message}. Nothing changed. Your terminal says the same.`, done: true }), end(e)))
       })
     }
     // Both addresses that `localhost` can mean, so that no other program can answer on one of them.
@@ -129,9 +117,8 @@ async function serve<T>(data: object, answer: (body: Record<string, unknown>, en
 }
 
 const REASONS: Record<string, string> = { challenge_expired: 'it took too long', signature_invalid: 'the signature is not valid', user_not_verified: 'no PIN, face or finger was checked', sign_count_regressed: 'the passkey may have been copied, because its counter went back' }
-async function check(challenge: StepUpChallenge, signed: unknown): Promise<StepUpCounterSignature> {
+export async function check(challenge: StepUpChallenge, signed: unknown, keys = localKeys()): Promise<StepUpCounterSignature> {
   const a = signed as WebAuthnAssertion
-  const keys = readPasskeys()
   const key = keys.find((k) => k.id === a?.credentialId)
   if (!key) throw new Error('this passkey is not one of yours in AirLock')
   const r = await verifyStepUp(challenge, a, key)
@@ -139,35 +126,45 @@ async function check(challenge: StepUpChallenge, signed: unknown): Promise<StepU
   if (r.signCount !== key.signCount) writeCount(key.id, r.signCount)
   return r.counterSignature
 }
-const signing = (c: StepUpChallenge): object => ({ challenge: c.challenge, ids: readPasskeys().map((k) => k.id) })
-const challengeFor = (action: object): Promise<StepUpChallenge> => createStepUpChallenge(action, { rpId: RP, origin: origin(), ttlSec: SECONDS })
+const signing = (c: StepUpChallenge): object => ({ challenge: c.challenge, ids: localKeys().map((k) => k.id) })
+export const challengeAt = (site: Site, action: object): Promise<StepUpChallenge> => createStepUpChallenge(action, { ...site, ttlSec: SECONDS })
+const challengeFor = (action: object): Promise<StepUpChallenge> => challengeAt(here(), action)
 
 export const hasPasskeys = (): boolean => readPasskeys().length > 0
+export const hasPhone = (): boolean => phoneKeys().length > 0
 
-/** Asks the person to sign `action`. The page shows `text` in full. */
-export async function confirmed(action: object, title: string, text: string): Promise<StepUpCounterSignature> {
+/** What a person agrees to: the exact text, or named facts and what they mean. */
+export type What = string | { facts: readonly (readonly [string, string])[]; means?: string }
+export const inWords = (what: What): string => (typeof what === 'string' ? what : [what.facts.map(([k, v]) => `${k}: ${v}`).join('\n'), ...(what.means ? [what.means] : [])].join('\n\n'))
+/** Asks the person to sign `action`. The page shows all of `what`. */
+export async function confirmed(action: object, title: string, what: What): Promise<StepUpCounterSignature> {
+  const facts = typeof what === 'string' ? {} : { facts: what.facts.map(([k, v]) => [k, visible(v)] as const), ...(what.means && { means: visible(what.means) }) }
   const challenge = await challengeFor(action)
-  return serve<StepUpCounterSignature>({ title, lead: 'This is exactly what you allow:', text: visible(text), button: 'Allow with my passkey', sign: signing(challenge) }, async (b, end) => {
+  return serve<StepUpCounterSignature>({ title, lead: 'This is exactly what you agree to.', text: visible(inWords(what)), ...facts, button: 'Allow with my passkey', sign: signing(challenge) }, async (b, end) => {
     const proof = await check(challenge, b.signed)
     end(proof)
-    return { say: 'Approved. You can close this page and go back to your agent.', done: true }
+    return { ok: true, title: 'Allowed.', say: 'You can close this page and go back to your terminal.', done: true }
   })
 }
 
 /** Whether one of the person's passkeys signed exactly this action, at AirLock's own address. Returns which one. */
 export async function signedBy(action: object, proof: StepUpCounterSignature | undefined): Promise<string | undefined> {
   const key = proof && readPasskeys().find((k) => k.id === proof.credentialId)
-  if (!key || proof.rpId !== RP || proof.origin !== origin() || proof.userVerified !== true) return
+  if (!key || proof.userVerified !== true) return
+  const site = key.address === undefined ? here() : { rpId: new URL(key.address).hostname, origin: key.address }
+  if (proof.rpId !== site.rpId || proof.origin !== site.origin) return
+  // A phone allows single calls and nothing else.
+  if (key.address !== undefined && (action as { kind?: unknown }).kind !== 'approve.call') return
   return (await verifyCounterSignature(proof, key.publicKeyJwk, action)) ? proof.kid : undefined
 }
 
 const bytes = (v: unknown): Buffer => Buffer.from(String(v), 'base64url')
-function made(raw: unknown, challenge: string, name: string): { key: Passkey; keeper: string } {
+export function made(raw: unknown, challenge: string, name: string, site = here()): { key: Passkey; keeper: string } {
   const m = (raw ?? {}) as Record<string, unknown>
   const [client, auth] = [JSON.parse(bytes(m.client).toString()) as Record<string, unknown>, bytes(m.auth)]
-  if (client.type !== 'webauthn.create' || client.challenge !== challenge || client.origin !== origin()) throw new Error('the answer belongs to another request')
+  if (client.type !== 'webauthn.create' || client.challenge !== challenge || client.origin !== site.origin) throw new Error('the answer belongs to another request')
   const flags = auth[32] ?? 0
-  if (auth.length < 55 || !auth.subarray(0, 32).equals(createHash('sha256').update(RP).digest()) || !(flags & 1) || !(flags & 64)) throw new Error('the passkey gave no usable answer')
+  if (auth.length < 55 || !auth.subarray(0, 32).equals(createHash('sha256').update(site.rpId).digest()) || !(flags & 1) || !(flags & 64)) throw new Error('the passkey gave no usable answer')
   if (!(flags & 4)) throw new Error(REASONS.user_not_verified)
   if (auth.subarray(55, 55 + auth.readUInt16BE(53)).toString('base64url') !== m.id) throw new Error('the passkey gave no usable answer')
   if (m.alg !== -7) throw new Error('this passkey does not make ES256 signatures')
@@ -177,16 +174,18 @@ function made(raw: unknown, challenge: string, name: string): { key: Passkey; ke
   return { key: { id: m.id as string, name, publicKeyJwk: { kty: 'EC', crv: 'P-256', x: jwk.x!, y: jwk.y! }, signCount: auth.readUInt32BE(33), synced: (flags & 8) !== 0, added: new Date().toISOString() }, keeper: KEEPERS[id] ?? '' }
 }
 
+/** What a passkey is called in a password manager. */
+const savedAs = (name: string): string => `AirLock: ${name}`
 async function add(name: string): Promise<void> {
   const keys = readPasskeys()
   if (keys.some((k) => k.name === name)) throw new Error(`there is already a passkey called ${name}`)
   const challenge = randomBytes(32).toString('base64url')
-  const make = { challenge, name: `AirLock: ${name}`, ids: keys.map((k) => k.id) }
+  const make = { challenge, name: savedAs(name), ids: keys.map((k) => k.id) }
   // Whoever adds a passkey can approve from then on, so one that is there already has to agree.
   const old = keys.length ? await challengeFor({ v: 1, kind: 'passkey.add', name, challenge }) : undefined
   let agreed = old === undefined
-  const lead = old ? 'First confirm with a passkey you already have. Then you make the new one.' : 'From then on, approvals need this passkey.'
-  const { key, keeper } = await serve<{ key: Passkey; keeper: string }>({ title: 'Add a passkey to AirLock', lead, text: `Name: ${name}`, button: old ? 'Confirm with my passkey' : 'Make the passkey', ...(old ? { sign: signing(old) } : { make }) }, async (b, end) => {
+  const lead = old ? 'First confirm with a passkey you already have. Then you create the new one.' : 'A passkey proves that it is you, and not a program, who approves something. From then on, approvals need it.'
+  const { key, keeper } = await serve<{ key: Passkey; keeper: string }>({ title: old ? 'Add another passkey' : 'Create your first passkey', adds: true, lead, text: `Name: ${name}`, facts: [['Name in AirLock', name], ['It can', 'Approve what AirLock stops, on this computer']], button: old ? 'Confirm with my passkey' : 'Create the passkey', ...(old ? { sign: signing(old) } : { make }) }, async (b, end) => {
     if (!agreed) {
       await check(old!, b.signed)
       agreed = true
@@ -195,7 +194,7 @@ async function add(name: string): Promise<void> {
     const result = made(b.made, challenge, name)
     writePasskeys([...readPasskeys(), result.key])
     end(result)
-    return { say: 'Added. You can close this page.', done: true }
+    return { ok: true, title: 'Passkey created.', say: `${result.keeper ? `${result.keeper} keeps it as` : 'It is saved as'} “${savedAs(name)}”. You can close this page and go back to your terminal.`, done: true }
   })
   out(`Added ${name}${keeper && `, kept by ${keeper}`}. Approvals now need a passkey.\n`)
   out(key.synced ? 'It can be copied to your other devices through the account it is kept in, so protect that account well.\n' : 'It stays on the device that made it.\n')
@@ -204,7 +203,7 @@ async function add(name: string): Promise<void> {
 }
 
 /** A change to a locked list counts once an administrator accepts it. */
-function handOver(): void {
+export function handOver(): void {
   if (isLocked()) out(`Your list is locked, so this counts only after you run the next line in ${ADMIN_WINDOW}:\n\n  ${adminCommand(fingerprint(ownPasskeys()))}\n\n`)
 }
 
@@ -213,8 +212,8 @@ async function lock(): Promise<void> {
   const keys = ownPasskeys()
   if (!keys.length) throw new Error('you have no passkeys to lock. Add one first: npx @victorydriveventures/airlock-mcp passkey add <name>')
   const list = fingerprint(keys)
-  const lines = await Promise.all(keys.map(async (k) => `${k.name}  ${(await jwkThumbprint(k.publicKeyJwk)).slice(0, 16)}  added ${k.added.slice(0, 10)}`))
-  await confirmed({ v: 1, kind: 'passkey.lock', list }, 'Lock your list of passkeys?', `From then on, only these can approve:\n${lines.join('\n')}`)
+  const lines = await Promise.all(keys.map(async (k) => `${k.name}  ${(await jwkThumbprint(k.publicKeyJwk)).slice(0, 16)}  added ${k.added.slice(0, 10)}${k.address ? `  on a phone, at ${k.address}` : ''}`))
+  await confirmed({ v: 1, kind: 'passkey.lock', list }, 'Lock your list of passkeys?', { facts: [['Only these can approve from then on', lines.join('\n')]] })
   if (fingerprint(ownPasskeys()) !== list) throw new Error('the list changed while you were confirming it. Look at it first: npx @victorydriveventures/airlock-mcp passkey list')
   out(`Confirmed. Now run the next line in ${ADMIN_WINDOW}:\n\n  ${adminCommand(list)}\n\n`)
 }
@@ -232,7 +231,7 @@ export async function runPasskey(args: readonly string[]): Promise<number> {
     if (verb === 'list') {
       const keys = readPasskeys()
       if (!keys.length) out('No passkeys. Approvals ask for a code typed in a terminal.\n')
-      for (const k of keys) out(`${k.name.padEnd(24)} ${k.synced ? 'can be copied to other devices' : 'stays on its device           '}  added ${k.added.slice(0, 10)}  ${(await jwkThumbprint(k.publicKeyJwk)).slice(0, 16)}\n`)
+      for (const k of keys) out(`${k.name.padEnd(24)} ${k.synced ? 'can be copied to other devices' : 'stays on its device           '}  added ${k.added.slice(0, 10)}  ${(await jwkThumbprint(k.publicKeyJwk)).slice(0, 16)}${k.address ? '  on a phone' : ''}\n`)
       if (isLocked()) out('Locked: only an administrator can change this list.\n')
       return 0
     }
@@ -245,7 +244,8 @@ export async function runPasskey(args: readonly string[]): Promise<number> {
       const key = readPasskeys().find((k) => k.name === name)
       if (!key) throw new Error(`there is no passkey called ${name}`)
       const last = readPasskeys().length === 1
-      await confirmed({ v: 1, kind: 'passkey.remove', id: key.id }, 'Remove a passkey from AirLock', `Name: ${name}${last ? '\nThis is your last one. After that, approvals ask for a typed code again.' : ''}`)
+      if (key.address === undefined && !last && localKeys().length === 1) throw new Error('this is your last passkey on this computer, and a phone cannot take its place. Remove your phones first: npx @victorydriveventures/airlock-mcp phone list')
+      await confirmed({ v: 1, kind: 'passkey.remove', id: key.id }, 'Remove this passkey?', { facts: [['Name', name], ['Added', key.added.slice(0, 10)]], means: last ? 'This is your last one. After that, approvals ask for a typed code again.' : 'It can then no longer approve anything in AirLock.' })
       writePasskeys(readPasskeys().filter((k) => k.id !== key.id))
       out(`Removed ${name}. The passkey itself is still in your password manager or on your key.\n`)
       handOver()

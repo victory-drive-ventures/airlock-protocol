@@ -97,6 +97,24 @@ describe('a message between two sessions', () => {
     expect((await send('a', 'second name', 'x')).allowed).toBe(false)
   }, 60_000)
 
+  it('goes through the desktop app from a session that has read nothing from outside, and only from there', async () => {
+    const app = (session: string, message: unknown) => call(session, 'mcp__ccd_session_mgmt__send_message', { session_id: 'local_b', message })
+    await prompt('b', 'hello', 'local_b')
+    // `SendMessage` to a session of the app calls the app's tool with the same text.
+    expect([(await send('a', 'local_b', 'merge it')).allowed, (await app('a', 'merge it')).allowed]).toEqual([true, true])
+    await app('a', 'only the app')
+    for (const text of ['merge it', 'only the app']) expect(await prompt('b', arrives(text))).toMatchObject({ code: 0, stdout: '' })
+    expect(await build('b')).toBe(true)
+    await read('a')
+    for (const text of ['the secret', 7]) {
+      const refused = await app('a', text)
+      expect([refused.allowed, refused.text]).toEqual([false, expect.stringContaining('airlock-mcp approve ')])
+      expect(refused.text).not.toMatch(/no rule for this tool|ListAgents/)
+    }
+    // The other tools that change a session still have no rule.
+    expect((await call('c', 'mcp__ccd_session_mgmt__delete_session', { session_id: 'local_b' })).allowed).toBe(false)
+  }, 60_000)
+
   it('can be answered at the address it came from', async () => {
     await prompt('a', 'hello')
     await prompt('b', 'hello')

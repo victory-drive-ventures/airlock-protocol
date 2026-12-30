@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildPackage, run, tempDir } from '../../cli/tests/helpers'
 
@@ -35,11 +37,26 @@ describe('@victorydriveventures/airlock-mcp --stdio', () => {
     expect(m).toHaveLength(9)
     expect(m[0].result).toMatchObject({ resultType: 'complete', supportedVersions: [VERSION], cacheScope: 'public' })
     expect(m[1].result.protocolVersion).toBe('2025-06-18')
-    expect(m[2].result.tools.map((t: { name: string }) => t.name)).toEqual(['airlock_check', 'airlock_ledger_verify'])
+    expect(m[2].result.tools.map((t: { name: string }) => t.name)).toEqual(['airlock_check', 'airlock_ledger_verify', 'airlock_wait'])
     expect(m[3].result.structuredContent.status).toBe('ALLOW')
     expect(m[3].result._meta.airlock.receipt_id).toMatch(/^[0-9a-f]{64}$/)
     expect(m[4].error).toMatchObject({ code: -32001, data: { status: 'DENY', receipt: { dec: 'D' } } })
     expect(m.slice(5).map((x) => x.error.code)).toEqual([-32602, -32601, -32700, -32022])
+  })
+
+  it('waits for a person without holding up other requests, and says what they answered', async () => {
+    const e = env()
+    const ask = (id: string, more: object) => writeFileSync(join(e.AIRLOCK_STATE_DIR, 'asks', `${id}.json`), JSON.stringify({ id, session: 's', mac: 'm', tool: 'Bash', text: '{}', at: Date.now(), ...more }))
+    mkdirSync(join(e.AIRLOCK_STATE_DIR, 'asks'))
+    ask('aaaaaaaa', {})
+    ask('bbbbbbbb', { used: true, denied: true })
+    const wait = (id: number, code: string) => JSON.stringify(rpc(id, 'tools/call', { name: 'airlock_wait', arguments: { code } }))
+    setTimeout(() => ask('aaaaaaaa', { used: true }), 4000)
+    const r = await run(entry, ['--stdio'], [wait(1, 'aaaaaaaa'), wait(2, 'bbbbbbbb'), wait(3, 'cccccccc'), wait(4, '../x'), JSON.stringify(rpc(5, 'ping'))].join('\n') + '\n', e)
+    const m = r.stdout.trim().split('\n').map((l) => JSON.parse(l))
+    expect(m.at(-1).id).toBe(1)
+    const by = Object.fromEntries(m.map((x) => [x.id, x.error?.code ?? x.result.structuredContent?.answer ?? 'ok']))
+    expect(by).toEqual({ 1: 'approved', 2: 'denied', 3: 'unknown', 4: -32602, 5: 'ok' })
   })
 
   it('serves the shared gate and receipt commands from the same entrypoint', async () => {

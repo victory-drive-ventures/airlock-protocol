@@ -92,6 +92,21 @@ These are documented, and not vulnerabilities by themselves. A new way to make o
   the list of your passkeys is a file that you can change, so a program that runs as you can delete the list or put its own passkey
   in it, unless you lock the list with `airlock passkey lock`: then only an administrator can change it. The lock does not protect
   AirLock's other files, such as the record of what a session has read, or your agent's settings. Such a program could also show you a page that looks like AirLock's. A passkey that your password manager copies between devices is as safe as that account.
+- Since 0.1.21 you can allow a refused call from a paired phone. The phone's passkey signs that exact call and its folder, and the gate checks the signature. What the phone shows comes from your computer, so a
+  program that runs as you could show it something else, as on the computer's own page. The refused calls, with their arguments, travel through the address you chose: whoever runs it
+  and ends its encryption can read them. The phone keeps a cookie that lets it read the calls that wait, deny them and stop their session, but not allow them, until you remove its passkey. Its passkey can sign in another browser. Whoever reaches
+  the address sees that AirLock runs there, and the ids of the phones' passkeys, but no calls. If you turn on alerts, your computer sends them through the push service of the
+  phone's browser. They have no content, but that service learns when they were sent. In Claude Code, a call that a phone allowed also skips
+  Claude Code's own permission question, for that call only. Your deny and ask rules there still count.
+- Since 0.1.21 an approval of one call, from the phone or the computer, counts only in the folder that the call was refused in. It does not cover what that folder or a file
+  holds: these can change between your yes and the call.
+- Since 0.1.21 trust in a site also counts in your own repositories inside the trusted project. AirLock takes a repository as yours when it has no remote, or only remotes of the
+  same owner as the project around it. A folder that someone unpacked there without a remote therefore counts as yours. The trust covers what the site says, not what that folder holds.
+- Since 0.1.21 the passkey page names the command and folder that opened it. A program running as you can still show a page that looks the same.
+- Since 0.1.21 a paired phone can also trust the named sources that locked a session, for that session and 4 hours. Its passkey signs the names together with the call. AirLock
+  doesn't offer this when a source has no name, or when the call was refused for another reason as well. Instructions hidden in a trusted source are then no longer held back by the lock.
+- Since 0.1.21 a claude.ai connector that the Claude desktop app names only by its id can read by the rules of a service you added, when its tool has the same name as one of that
+  service's reading tools. AirLock cannot check that it is that service. So the call always counts as outside content without a named source, and tools that change something get no rule.
 - The stdio proxy judges by the tool's name only, and remembers nothing from one call to the next.
 - Since 0.1.17, a session that has read outside content can still run the project's own tests, lint, type check and build, unless a command in that session
   downloaded or cloned something or changed files since. Outside content can then choose that they run, but not what they do. Files that another session or program brought in are not noticed.

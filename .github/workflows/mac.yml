@@ -44,6 +44,14 @@ jobs:
       - name: trusted websites and messages between sessions
         if: ${{ !cancelled() }}
         run: node check-new.mjs
+      - name: the self-test, new in 0.1.21
+        if: ${{ !cancelled() }}
+        run: |
+          version=$(node -p "require('./check-version.cjs').version")
+          case "$version" in
+            0.1.? | 0.1.1? | 0.1.20) echo "SKIP  AirLock $version has no self-test" ;;
+            *) npx -y "@victorydriveventures/airlock-mcp@$version" selftest ;;
+          esac
 
   # The real Claude Code, Codex and Copilot tools, with a stand-in model. No account or key is used.
   agents:

@@ -3,7 +3,7 @@
 These ship in [`@victorydriveventures/airlock-mcp`](../mcp). Run them with `npx @victorydriveventures/airlock-mcp <command>`,
 for example `npx @victorydriveventures/airlock-mcp receipt verify --ledger opfs`. Below, `airlock` stands for that.
 
-Fail-closed policy gate and receipt sealing for AI agent tool calls. Local only: no model, and no network except `receipt anchor` and `audit`, if you use them.
+Fail-closed policy gate and receipt sealing for AI agent tool calls. Local only: no model, and no network except `receipt anchor`, `audit` and `phone`, if you use them.
 
 Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydriveventures.com/airlock/>
 
@@ -25,7 +25,7 @@ airlock lease (list | limit <helper type> --can read,web,change,agents | unlimit
 airlock pin (run <name> -- <server command> | show <name> [tool] | approve <name>)
 airlock approve (<code> [--edits <minutes>] | revoke)
 airlock trust <code>
-airlock trust (site <host> [--days <n>] | list | remove <host>)
+airlock trust (site <host> | docs | service context7 | github <owner>) [--days <n>] | trust list | trust remove (<host> | docs | context7 | github:<owner>)
 airlock passkey (list | add <name> | remove <name> | lock | unlock --account <account>)
 airlock web (list | allow <host> | remove <host>)
 airlock session reset <code>
@@ -56,7 +56,7 @@ The tool's name decides which rule applies. Then the gate reads the call itself,
 
 | `content` | When | What happens |
 |---|---|---|
-| `downloads` | A shell command that fetches from the internet: `curl`, `wget`, `Invoke-WebRequest`, `gh issue view` and the like. Not from this computer | Allowed, and the session then counts as having read outside content |
+| `downloads` | A shell command that fetches from the internet: `curl`, `wget`, `Invoke-WebRequest`, `gh issue view` and the like. Since 0.1.21 also `npm view`, `npm search`, `gh repo view` and `gh run view`, unless they ask only for facts such as `npm view x version` or `gh run list --json status`. Not from this computer | Allowed, and the session then counts as having read outside content |
 | `destructive` | A command that can destroy work: `rm -rf` on the whole project or outside it, a forced push, `git reset --hard`, `terraform destroy`, `kubectl delete`, `DROP TABLE` and the like | Held until a person approves that one call, also in a clean session |
 | `sends_address` | After outside content: a web address that is not known | Refused, as `mcp.network.post_webhook` |
 | `sends_search` | After outside content: a search with an unknown address, over 256 characters, or with something that looks like a key, a hash or an email address | Refused, the same way |
@@ -70,6 +70,9 @@ needs an approval. Codex's own hosted search calls no hook, and Copilot CLI has 
 
 **Scripts are read too:** a shell script that a command runs, the commands behind `npm run`, and a program in another language that this session
 wrote itself. A program it did not write is not read, because running your project's own code should not lock the session.
+
+**Also when one command writes a script and runs it** (since 0.1.21): the file does not exist yet when AirLock is asked, so AirLock reads the text from
+the command. It cannot read text that a command decodes or puts together while it runs, such as `base64 -d > x.sh; sh x.sh`.
 
 **An ALLOW for a command does not say that it is harmless.** `destructive` is a list, so AirLock misses what is not on it, and the receipt of every
 other command says that nobody judged it. `rm -rf dist`, an ordinary push and `terraform apply` are allowed in a clean session.
@@ -243,6 +246,14 @@ then give your agent instructions that AirLock does not stop.** On github.com, t
 - **`trust site docs.example.com`**, run in a project's folder, stops asking about one website in that project for 30 days (`--days`, at most 90). It takes
   a passkey. If that site is broken into, its text can instruct your agent there, so use it for your own site or an owner you trust. AirLock refuses well-known places where strangers write, such as
   GitHub, npm, mail, chat and search, and every connected service. That list can't be complete: a comment field on your own blog counts too.
+- **`trust docs`** (since 0.1.21) does the same for a fixed list of official documentation, such as nodejs.org, docs.python.org and docs.github.com, with one
+  passkey. The page shows every site before you sign, and a later version can't add to what you signed. Sites with forums or answers from readers are not on it.
+- **`trust service context7`** (since 0.1.21) covers Context7 in one project. Anyone can add a library there and write its text, so this is a real choice.
+- **Your own repository** (since 0.1.21) needs no trust: when a project's remote is on GitHub, `curl` or `gh api` may read its commits, tags, releases, main
+  branch and `actions/runs?event=push` without a lock, if the address is written out in full. Issues, pull requests, comments, other branches and
+  any other repository still lock the session, and so does a repository that was only cloned.
+- **`trust github <owner>`** (since 0.1.21) allows those same pages for one owner in one project, with a passkey. Use it when your project has no remote
+  on GitHub, or for an owner you rely on. What strangers can write there still locks the session.
 - A receipt records that you trusted, and what. Later commands in that session have ordinary receipts.
 
 `airlock passkey add laptop` makes a passkey in your browser. From then on `approve`, `trust`, `service rule`, `web allow`, `pin approve`, `session reset`, and adding or

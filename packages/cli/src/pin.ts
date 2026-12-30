@@ -207,7 +207,7 @@ async function approve(name: string): Promise<number> {
     out('Nothing to approve.\n')
     return 0
   }
-  if (hasPasskeys()) await confirmed({ v: 1, kind: 'pin.approve', name, list: hash(JSON.stringify(seen)) }, 'Approve these tools?', `Server: ${name}\nTools: ${Object.keys(seen).join(', ')}\n\nYour terminal shows what changed.`)
+  if (hasPasskeys()) await confirmed({ v: 1, kind: 'pin.approve', name, list: hash(JSON.stringify(seen)) }, 'Approve these tools?', { facts: [['Server', name], ['Tools', Object.keys(seen).join(', ')]], means: 'Your terminal shows what changed.' })
   else {
     const ask = createInterface({ input: process.stdin, output: process.stdout })
     const answer = await ask.question(`\nTo approve this list, type ${name}: `)

@@ -395,18 +395,19 @@ describe('npx @victorydriveventures/airlock-mcp setup', () => {
   /** A computer with stand-in agents. Each writes down how it was called; `fails` makes its installer fail. */
   const computer = (bins: string[], fails: string[] = []) => {
     const [bin, home] = [tempDir(), tempDir()]
-    const calls = join(home, 'calls')
-    writeFileSync(calls, '')
+    // One log for each stand-in: they run at once, and Windows lets only one write to a file.
+    const log = (b: string) => join(home, `calls-${b}`)
+    for (const b of bins) writeFileSync(log(b), '')
     for (const b of bins) {
       const code = fails.includes(b) ? 1 : 0
-      writeFileSync(join(bin, `${b}.cmd`), `@echo ${b} %*>>"${calls}"\r\n@if "%3"=="--json" echo []\r\n@exit /b ${code}\r\n`)
-      writeFileSync(join(bin, b), `#!/bin/sh\necho "${b} $*" >> "${calls}"\n[ "$3" = --json ] && echo '[]'\nexit ${code}\n`, { mode: 0o755 })
+      writeFileSync(join(bin, `${b}.cmd`), `@echo ${b} %*>>"${log(b)}"\r\n@if "%3"=="--json" echo []\r\n@exit /b ${code}\r\n`)
+      writeFileSync(join(bin, b), `#!/bin/sh\necho "${b} $*" >> "${log(b)}"\n[ "$3" = --json ] && echo '[]'\nexit ${code}\n`, { mode: 0o755 })
     }
     // Only the stand-ins and the shell: the real agents of the computer that runs this must not be found.
     const system = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32') : '/usr/bin:/bin'
     const env = { ...process.env, [PATH]: `${bin}${delimiter}${system}`, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') }
     const setup = (...args: string[]) => spawnSync(process.execPath, [entry, 'setup', ...args], { cwd: home, encoding: 'utf8', env })
-    return { home, setup, calls: () => readFileSync(calls, 'utf8') }
+    return { home, setup, calls: () => bins.map((b) => readFileSync(log(b), 'utf8')).join('') }
   }
 
   it('connects every agent it finds for every project, and says what is left to do', () => {

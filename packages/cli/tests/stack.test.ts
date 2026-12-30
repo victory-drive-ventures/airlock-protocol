@@ -100,6 +100,31 @@ describe('a tool without a rule', () => {
   }, 60_000)
 })
 
+describe('a claude.ai connector that has only an id', () => {
+  const ID = 'mcp__2988fce8-5507-4010-a4fd-2c8ee5d9d123__'
+  const add = (...services: string[]) => Promise.all(services.map((s) => run(entry, ['service', 'add', s], '', env())))
+  it('reads by the rules of a service that the person added, and then counts as outside content', async () => {
+    const before = await call(`${ID}firecrawl_search`, { query: 'x' })
+    expect([before.ok, before.said]).toEqual([false, expect.stringMatching(/looks like a service that AirLock has rules for.*service add firecrawl/)])
+    await add('firecrawl')
+    const found = [{ type: 'text', text: JSON.stringify({ web: [{ url: 'https://found.example.com/a' }] }) }]
+    expect((await call(`${ID}firecrawl_search`, { query: 'x' }, found)).ok).toBe(true)
+    // It read text from anyone, so nobody can trust the session as a whole.
+    const locked = await bash('echo x > y')
+    expect([locked.ok, locked.said.includes(' trust ')]).toEqual([false, false])
+    expect((await call(`${ID}firecrawl_scrape`, { url: 'https://found.example.com/a' })).ok).toBe(true)
+    expect((await call(`${ID}firecrawl_scrape`, { url: 'https://found.example.com/a?secret' })).ok).toBe(false)
+  }, 60_000)
+  it('gets no rule for what changes something, for a name two services use differently, or without an id', async () => {
+    const { toPolicyInput } = await import('../src/toolmap')
+    const [web, change, look] = ['mcp.browser.extract_dom', 'devops.code.shell_and_deploy_gate', 'mcp.storage.local_wasm_query'].map((action) => ({ action, taint_lineage: [] }))
+    const map = new Map(Object.entries({ mcp__claude_ai_A__read: web!, mcp__claude_ai_A__write: change!, mcp__claude_ai_A__names: look!, mcp__claude_ai_A__both: web!, mcp__claude_ai_B__both: change!, mcp__mine__own: web!, mcp__claude_ai_A__x__deep: web! }))
+    const rule = (tool: string) => toPolicyInput(tool, {}, undefined, map).action
+    expect(['read', 'names'].map((t) => rule(ID + t))).toEqual([web!.action, web!.action])
+    for (const t of [...['write', 'both', 'own', 'none', 'deep', 'read__read'].map((x) => ID + x), 'mcp__other__read', 'mcp__2988fce8__read', `${ID.toUpperCase()}read`]) expect(rule(t), t).toBe(`mcp.unmapped.${t}`)
+  })
+})
+
 describe('the project\'s own checks after outside content', () => {
   it('run while nothing from outside can have reached the files', async () => {
     await page()

@@ -77,6 +77,8 @@ if (name === 'mcp') {
   copyFileSync(join(root, 'scripts/connect.mjs'), join(outdir, 'connect.mjs'))
   // `airlock-mcp setup`: finds the agents on this computer and runs connect for each.
   copyFileSync(join(root, 'scripts/setup.mjs'), join(outdir, 'setup.mjs'))
+  // `airlock-mcp selftest`: the benchmark's written cases, in one file with the program that runs them.
+  await build({ absWorkingDir: root, entryPoints: [join(root, 'scripts/selftest.mjs')], outfile: join(outdir, 'selftest.mjs'), bundle: true, format: 'esm', platform: 'node', target: 'node20', legalComments: 'none', banner: { js: '// SPDX-License-Identifier: Apache-2.0' }, define: { __AIRLOCK_VERSION__: JSON.stringify(version) }, logLevel: 'warning' })
   // `airlock-mcp receipts`: the page, and the script that fills it with the local ledger.
   copyFileSync(join(root, 'scripts/receipts.mjs'), join(outdir, 'receipts.mjs'))
   copyFileSync(join(root, 'scripts/morning.mjs'), join(outdir, 'morning.mjs'))

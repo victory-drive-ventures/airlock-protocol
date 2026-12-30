@@ -23,6 +23,16 @@ It finds the agents on your computer, asks once, and connects them for every pro
 or `--remove` to disconnect it. On Windows, use Command Prompt: PowerShell can block `npx` on a new computer. You need Node.js 20.19
 or later. Claude Code, Codex, Copilot CLI and Antigravity CLI are covered. Devin and Grok Build are connected per project, below.
 
+### Check it before you trust it
+
+```sh
+npx -y @victorydriveventures/airlock-mcp@latest selftest     # since 0.1.21; add --list to see every case
+```
+
+This asks AirLock about 60 made-up attacks and 35 ordinary tasks, and says which it gets wrong. None of them is run, nothing is sent, and your own
+AirLock records are not touched. It exits with 0 when the result is the one we published for that version, and with 1 when it is not. We wrote the cases, so
+it shows that your copy works as we say, not that AirLock stops every attack. The [benchmark](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/benchmarks/README.md) says what still gets through.
+
 ### Which systems it was tested on
 
 | | Windows 11 | Ubuntu 26.04 | Mac, Apple silicon | Mac, Intel |
@@ -316,7 +326,7 @@ address are held more tightly: see below.
 
 Once a session has read something other people can write, hidden instructions may be steering the agent. AirLock then refuses:
 
-- **Commands, edits and posts.** `curl`, `wget`, `gh issue view` and the like in a shell command, or in a script it runs, count as reading outside content too.
+- **Commands, edits and posts.** `curl`, `wget`, `gh issue view` and the like in a shell command, or in a script it runs, count as reading outside content too. Since 0.1.21 so do `npm view` and `gh repo view`, unless they ask only for versions, dates or states.
 - **Web addresses it does not know,** because an address can carry data out. The agent can still open a page it has opened before,
   one a search returned (not in Copilot CLI, which has no search tool), and any page on a host you allowed with `web allow <host>`.
 - **Searches** that are very long, or hold an unknown address or something that looks like a key or an email address.
@@ -360,6 +370,7 @@ something new locked the session. `session reset` lists what it forgets, and lea
 
 In Claude Code, a session no longer stays locked by a command that never ran, for example because another hook refused it (since 0.1.20). AirLock takes
 this from Claude Code's own record of the session, and leaves a receipt. When that record doesn't say so, the session stays locked.
+The same goes for a single plain `curl` that never reached its site (since 0.1.21). To check only whether a site answers, `curl -s -o /dev/null -w "%{http_code}" <address>` doesn't lock at all.
 
 It shows you the whole call first. The agent cannot run this itself, the session stays marked, and the receipt says that you approved it. Payments
 and customer records can't be approved this way. [What it covers](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/packages/cli/README.md#approve-and-web).
@@ -371,11 +382,21 @@ Reading anything else locks the session again. Web searches can't be trusted.
 Also new in 0.1.17:
 
 - **A trusted site.** Run `npx @victorydriveventures/airlock-mcp trust site docs.example.com` in a project's folder. For 30 days (`--days`, at most 90), reading that site doesn't
-  lock sessions in that project. It takes a passkey. Choose only sites where strangers can't post, such as your own documentation. AirLock refuses the best known ones where
+  lock sessions in that project. Since 0.1.21, this also covers your own repositories inside that folder, and those you add later: the ones without a remote, or whose remotes
+  all belong to the same owner as the project's own. Clones of other people's repositories and submodules are not covered, and the page lists what is. Trust you gave before 0.1.21
+  keeps to its one project until you run the command again. It takes a passkey. Choose only sites where strangers can't post, such as your own documentation. AirLock refuses the best known ones where
   they can, such as GitHub, npm and Stack Overflow, but can't know them all. `trust list` and `trust remove` show and end it.
+- **Official documentation and Context7** (since 0.1.21). `trust docs` covers a fixed list of official documentation sites in one project, with one passkey, and shows
+  you the list first. `trust service context7` covers Context7. Anyone can publish there, so decide that for yourself. `trust github <owner>`
+  covers what one owner publishes on GitHub: commits, releases and the main branch, but no issues, pull requests or comments. Your project's own repository needs none of these.
 - **Messages between your sessions** (Claude Code). A session that has read outside content can still send a message to another session on the same computer. That session
   is then locked as well, for the same sites and services, so you can trust them there in the same way. AirLock must also run in the other session, and it must have had a
   prompt in the last 24 hours. A message that AirLock didn't see being sent, such as one from another computer, locks the session too.
+  In the Claude desktop app, messages to another of its sessions work since 0.1.21. There, a session that has read outside content needs your approval for each one.
+- **The Claude desktop app and Claude Code.** Since 0.1.21, 50 more of their own tools have a rule, such as the Terminal panel, `Monitor`, worktrees, new sessions, scheduled tasks
+  and several browser steps at once. What only shows the app's own state always works. What can show other people's text, such as another session or a terminal, locks the session.
+  A command for the terminal or a monitor is read like one for Bash, so the agent can't type an approval there. If it uses a tab again, AirLock doesn't know which folder that tab
+  is in. Tools that merge code, delete sessions, run a script in a page or control your whole computer still have no rule.
 - **A tool without a rule** can be approved for one call. If its name says that it can delete, pay, publish, run code or change access, that takes a passkey. What it
   answers counts as outside content. Tools on a service's refused list can't be approved.
 - **Signs of an injection.** When an answer holds hidden characters, or text such as "ignore all previous instructions", you get a warning, and that session can no longer be
@@ -399,6 +420,46 @@ npx @victorydriveventures/airlock-mcp passkey add laptop
 - **Add a second one as a spare.** Adding or removing a passkey needs one that you already have.
 - **It does not stop everything.** A program that runs as you can still delete or replace the list of your passkeys. [Known limits](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/SECURITY.md#known-limits).
 - It needs a browser on the same computer, and a passkey that makes ES256 signatures.
+
+### Answer from your phone
+
+New in 0.1.21, and early: it has been tried on one iPhone, with Claude Code. With Codex CLI 0.180.0 and Copilot CLI 1.0.129 it has been tried on Windows, with a simulated phone. When AirLock stops a call while you are away, you can allow it, deny it or stop the agent from your phone.
+Your computer serves the page itself, so there is still no AirLock account and no server.
+
+```sh
+npx @victorydriveventures/airlock-mcp phone
+```
+
+That is the only command. The first time, it sets everything up. After that, run it each time you step away. The setup leads you through four steps: a passkey on this computer, Tailscale here, Tailscale on your phone, and pairing. Tailscale is a separate product that gives your devices a
+private network. It goes on by itself when a step is done. AirLock asks before it turns on an address there, never makes it public, and leaves alone what you already serve. To pair, scan the QR code with the phone's camera, and
+the phone makes a passkey of its own.
+
+If you have a private HTTPS address of your own that leads to port 47616 on this computer, use that instead: `phone add my-phone --address https://laptop.example.com`.
+
+`phone` shows the calls that wait, for as long as it runs, and the page on the phone
+then opens them by itself. Both commands warn you when your address does not lead to this computer. In another browser on the same phone, sign in with the phone's passkey.
+AirLock refuses the call at once, as always. Your agent then waits for your answer with the `airlock_wait` tool, and repeats the call if you allowed it.
+
+- **Allow once covers one exact call, in one folder, once.** Your phone cannot unlock a session, or allow a change to your agent's own settings.
+  Only the words in which an agent describes a shell command to you may differ when it repeats the command. They have no effect, so the page leaves them out.
+- **It can trust the sites a session read.** When a call was refused only because of outside content, and AirLock can name every source, the page also offers "Allow and trust"
+  with their names. For 4 hours, those sources then no longer lock that one session, so you get fewer requests. Your passkey signs the names you saw. If the session read more in the
+  meantime, AirLock refuses and shows you the new list. Trust gives up protection: if one of those pages carries hidden instructions, AirLock no longer stops what they lead to for that
+  reason. Destructive commands still ask you. If you don't know a site, use Allow once.
+- **It can stop an agent.** "Stop this agent" on a request refuses everything that session tries next, reading included, until you unlock it at your computer with
+  `session reset <code>`. A command that already runs is not cut off. An agent that has not asked for anything is not on the page, so you cannot stop it there.
+- **It can alert you.** Press "Turn on alerts" on the page. On an iPhone or iPad, first add the page to the Home Screen (Share, then Add to Home Screen), open it from there and sign in.
+  Your computer sends each alert itself, through the push service of your phone's browser: Apple's, Google's, Mozilla's or Microsoft's. That service learns when your phone gets an
+  alert, and nothing about the call: the alert has no content. The computer has to stay awake, with `phone serve` running.
+- **Your agent needs AirLock's MCP server** for `airlock_wait`. Without it, tell the agent to try again when you are back. In Claude Code, AirLock's plugin has it, and Claude doesn't ask you
+  before it waits.
+- **In Claude Code, your yes answers both.** Claude Code has its own permission question, and nobody is at the computer to answer it. A yes from your phone answers that too, for this
+  exact call. Your own deny and ask rules in Claude Code still count. Calls that AirLock doesn't stop get no request on your phone, so Claude Code can still ask about those at the
+  computer. Before you leave, allow the kinds of command you expect.
+- **Codex and Copilot still ask their own questions** at the computer, also about a call that you allowed from your phone. Before you leave, allow the kinds of command you expect. In Copilot CLI, also
+  allow the tool that waits: `copilot --allow-tool 'airlock(airlock_wait)'`.
+- Keep the address private to your own devices. A stranger who reaches it sees only a page to sign in, but should not reach it at all.
+- To remove a phone: `passkey remove my-phone`.
 
 ## Keep a copy your computer cannot change
 
@@ -508,6 +569,7 @@ airlock-mcp --http 8931    # 127.0.0.1 only; needs AIRLOCK_HTTP_TOKEN (32+ chara
 |---|---|
 | `airlock_check` | Evaluates one tool call and returns the decision with a signed receipt. It blocks nothing |
 | `airlock_ledger_verify` | Recomputes the receipt chain and checks every seal |
+| `airlock_wait` | Waits up to 25 seconds for a person to answer a refused call. It cannot allow anything |
 
 A refusal is the JSON-RPC error `-32001` of AIRLOCK-WIRE-v1. Over HTTP, a request without the token gets a
 `401` challenge. This server verifies no step-up proofs, so a challenged call stays refused.

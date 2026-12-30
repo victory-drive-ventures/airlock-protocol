@@ -7,13 +7,14 @@ import { checkFailClosedEnv, envPath } from '../../cli/src/gate'
 import { err, option, rejectUnknown } from '../../cli/src/io'
 import { dispatch, usage, USAGE } from '../../cli/src/main'
 import { startHttp } from './http'
-import { AirlockServer, rpcError } from './server'
+import { AirlockServer, rpcError, waits } from './server'
 
 const MCP_USAGE = `${USAGE}  airlock-mcp setup [--check | --remove] [--yes]   (finds your agents and connects them)
   airlock-mcp connect <agent> [--project <folder>]   (connects one agent)
   airlock-mcp connect claude-code --everywhere   (every project, for you)
   airlock-mcp connect claude-code --managed [--services <name,name>] [--remove]   (everyone on this computer; needs an administrator)
   airlock-mcp connect claude-code --cloud   (adds AirLock to a repository, for cloud sessions)
+  airlock-mcp selftest [--list]   (puts our test cases to this copy of AirLock; runs none of them)
   airlock-mcp receipts [--watch | --daily] [--no-open]   (see your receipts in the browser)
   airlock-mcp receipts --every-morning [HH:MM | off]   (open yesterday's receipts each day)
   airlock-mcp --stdio [--map tools.json] [--policy policy.wasm]
@@ -44,8 +45,8 @@ async function serve(args: readonly string[]): Promise<number> {
         process.stdout.write(JSON.stringify(rpcError(null, -32700, 'Parse error')) + '\n')
         continue
       }
-      const reply = await server.handle(message)
-      if (reply) process.stdout.write(JSON.stringify(reply) + '\n')
+      const answer = server.handle(message).then((reply) => void (reply && process.stdout.write(JSON.stringify(reply) + '\n')))
+      if (!waits(message)) await answer
     }
     return 0
   } catch (e) {
@@ -55,8 +56,8 @@ async function serve(args: readonly string[]): Promise<number> {
 }
 
 const args = process.argv.slice(2)
-// Setup and the receipt viewer are their own files, next to this one in the npm package. The copies inside plugins do not have them.
+// Setup, the self-test and the receipt viewer are their own files, next to this one in the npm package. The copies inside plugins do not have them.
 // Look for them only when asked: a hook must not depend on this, whatever path its client starts it from.
-const extra = ['setup', 'connect', 'receipts'].includes(args[0] ?? '') ? new URL(`./${args[0]}.mjs`, import.meta.url) : undefined
+const extra = ['setup', 'connect', 'receipts', 'selftest'].includes(args[0] ?? '') ? new URL(`./${args[0]}.mjs`, import.meta.url) : undefined
 if (extra && existsSync(extra)) await import(extra.href)
 else process.exitCode = args[0]?.startsWith('--') && args[0] !== '--help' ? await serve(args) : ((await dispatch(args)) ?? usage(MCP_USAGE))

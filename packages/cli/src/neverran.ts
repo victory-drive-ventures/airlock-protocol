@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // The gate marks a session before a call runs, so that nothing which goes wrong afterwards can leave it unmarked. Another hook, or the
 // app itself, can still refuse that call, and Claude Code runs no hook then. Its own record of the session does say so. When every
-// call that brought something in was refused before it ran, nothing came in, and the mark goes.
+// call that brought something in was refused before it ran, nothing came in, and the mark goes. The same holds for one plain `curl`
+// that never reached its site, by the exit code in that record.
 // Whatever is missing, late or unusual in that record leaves the session marked.
 // Limit: a program that already runs as this person can write to that record. It could change AirLock's own files just as well.
 import { randomBytes } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { buildReceipt } from '../../../src/wire/index'
-import { addSources, addTaint, callKey, callOutcome, forgetOutside, markCall, OTHER, readBrought, writePending } from './state'
+import { commands, inspect } from './inspect'
+import { addSources, addTaint, callKey, callMarks, callOutcome, forgetOutside, markCall, OTHER, readBrought, writePending } from './state'
+import { EXEC } from './toolmap'
 
 /** A refusal is written right after its call, so the end of the record is enough. */
 const TAIL = 4 * 1024 * 1024
@@ -24,11 +27,70 @@ function endOf(file: string): string {
   }
 }
 
-/** The calls that Claude Code recorded as refused before they ran, by the key that AirLock knows them by. */
-function refusedIn(file: string): Set<string> {
-  const found = new Set<string>()
+/** curl found no address, no connection or no TLS session. It sends its request only after that, so the site has said nothing. */
+const UNREACHED = /^Error: Exit code (?:5|6|7|35|60)(?:\n|$)/
+/** What may stand before the `curl`. A shell runs some words itself, and those can change what `curl` means or which exit code comes out. */
+const BEFORE = new Set(['cd', 'date', 'echo', 'printf', 'pwd', 'ls', 'sleep', 'whoami', 'hostname', 'tailscale', 'ping', 'netstat', 'ss', 'lsof', 'ps', 'tasklist', 'grep', 'head', 'tail', 'cut', 'sort', 'uniq', 'wc', 'tr', 'curl'])
+/** Variables that change how a program is found, or where `curl` connects. */
+const SPECIAL = /^(?:.*PATH|HOME|ENV|IFS|BASH.*|SHELL.*|LD_.*|DYLD_.*|CURL.*|.*PROXY.*|XDG_.*|SSL.*)$/i
+const ANY_QUOTED = /'[^'\n]*'|"(?:[^"\\\n]|\\.)*"/g
+/** A quoted part, or a redirection that hides something. */
+const QUIET = /('[^'\n]*'|"(?:[^"$`\\\n]|\\[nrt])*")| (?:2>&1|[12]?> ?\/dev\/null)(?=[\s;&]|$)/g
+const WITH_VALUE = /^(?:-[sSfkg]*[mowAHXd]|--(?:max-time|connect-timeout|output|write-out|user-agent|header|request|data))$/
+const ALONE = /^(?:-[sSfkgI46]+|--(?:silent|show-error|fail|insecure|globoff|head|compressed|http1\.1|http2))$/
+
+/**
+ * Whether the command ends with one plain `curl` of one address, and nothing before it brings anything in. Only then does the exit code
+ * speak for all of it. Redirects, retries, several addresses and printed headers are left out: something may have come before the failure.
+ */
+export function oneConnection(command: unknown): boolean {
+  if (typeof command !== 'string' || command.length > 4000) return false
+  const whole = command.trim()
+  const masked = whole.replace(ANY_QUOTED, (q) => 'Q'.repeat(q.length))
+  const cut = /^[^]*(?:&&|[;\n])/.exec(masked)?.[0].length ?? 0
+  const last = whole.slice(cut).replace(QUIET, (_, quoted?: string) => quoted ?? '')
+  // Without the quoted parts and the usual redirections, nothing may be left that a shell reads as more than words.
+  if (!/^[\w\s./:=@%+,~?-]+$/.test(last.replace(QUIET, 'Q'))) return false
+  const [[name, ...rest] = [], ...more] = commands(last)
+  if (name !== 'curl' || more.length) return false
+  let addresses = 0
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i]!
+    if (WITH_VALUE.test(w)) {
+      const value = rest[++i]
+      if (value === undefined || value.startsWith('@')) return false
+    } else if (/^https?:\/\/[^\s{}[\]]+$/i.test(w)) addresses++
+    else if (!ALONE.test(w)) return false
+  }
+  return addresses === 1 && (!cut || harmless(whole.slice(0, cut), masked.slice(0, cut)))
+}
+
+/** Whether what stands before the `curl` is only known programs, joined by `;`, `&&` or pipes, and brings nothing in by itself. */
+function harmless(text: string, masked: string): boolean {
+  const bare = masked.replace(QUIET, '').replaceAll('&&', ';')
+  if (!/^[\w\s./:=@%+,~?;|$-]*$/.test(bare) || /`|\$\(/.test(text.replace(/'[^'\n]*'/g, ''))) return false
+  const values = new Map<string, string>()
+  for (const l of commands(text.replace(QUIET, (_, quoted?: string) => quoted ?? ''))) {
+    const [, variable, value] = /^([A-Za-z_]\w*)=([^$]*)$/.exec(l[0]!) ?? []
+    if (variable !== undefined) {
+      if (l.length > 1 || SPECIAL.test(variable)) return false
+      values.set(variable, value!)
+      continue
+    }
+    const from = /^\$\{?(\w+)\}?$/.exec(l[0]!)?.[1]
+    const name = (from === undefined ? l[0]! : (values.get(from) ?? '')).replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase()
+    if (!BEFORE.has(name)) return false
+  }
+  // Also a `curl` that only asks this computer, or prints only a status.
+  const found = inspect({ tool: 'Bash', args: { command: text } }, EXEC.action, () => false)
+  return !found.content && !found.brings && !found.mentions && !found.reads && !found.clones
+}
+
+/** The calls that Claude Code recorded as refused before they ran, and those that never reached their site, by AirLock's key for them. */
+function nothingCame(file: string): Map<string, 'refused' | 'unreached'> {
+  const found = new Map<string, 'refused' | 'unreached'>()
   for (const line of endOf(file).split('\n')) {
-    if (!line.includes('"toolDenialKind"')) continue
+    if (!line.includes('"toolDenialKind"') && !line.includes('"Error: Exit code ')) continue
     let v: unknown
     try {
       v = JSON.parse(line)
@@ -36,32 +98,45 @@ function refusedIn(file: string): Set<string> {
       continue
     }
     // Only fields that Claude Code writes itself. What a tool returned is text further down in `message`.
-    if (!isObject(v) || v.type !== 'user' || typeof v.toolDenialKind !== 'string' || !isObject(v.permissionDecision) || !isObject(v.message)) continue
-    const { decision, source, reasonType, reasonCode } = v.permissionDecision
-    if (decision !== 'reject' || !((source === 'hook' && reasonCode === 'hook:PreToolUse') || reasonType === 'classifier')) continue
+    if (!isObject(v) || v.type !== 'user' || !isObject(v.message)) continue
+    const unreached = v.toolDenialKind === undefined && typeof v.toolUseResult === 'string' && UNREACHED.test(v.toolUseResult)
+    if (!unreached) {
+      if (typeof v.toolDenialKind !== 'string' || !isObject(v.permissionDecision)) continue
+      const { decision, source, reasonType, reasonCode } = v.permissionDecision
+      if (decision !== 'reject' || !((source === 'hook' && reasonCode === 'hook:PreToolUse') || reasonType === 'classifier')) continue
+    }
     const { content } = v.message
     // One record is about one call.
     if (!Array.isArray(content) || content.length !== 1) continue
     const [r] = content as unknown[]
-    if (isObject(r) && r.type === 'tool_result' && r.is_error === true && typeof r.tool_use_id === 'string') found.add(callKey(r.tool_use_id))
+    if (!isObject(r) || r.type !== 'tool_result' || r.is_error !== true || typeof r.tool_use_id !== 'string') continue
+    const key = callKey(r.tool_use_id)
+    if (!unreached || callMarks(key).has('single')) found.set(key, unreached ? 'unreached' : 'refused')
   }
   return found
 }
 
-/** Takes the mark away when nothing that could have brought outside content in ever ran. */
+/** What a hook saw speaks against a record that says the call never ran. A call that never reached its site did run, and failed. */
+const agrees = (key: string, record?: 'refused' | 'unreached'): boolean => {
+  const outcome = callOutcome(key)
+  return record !== undefined && (outcome === null || (record === 'unreached' && outcome.status === 'failed'))
+}
+
+/** Takes the mark away when nothing that could have brought outside content in ever did. */
 export function liftIfNeverRan(session: string, record: unknown): void {
   const brought = readBrought(session)
-  if (typeof record !== 'string' || !brought.length || brought.includes(OTHER) || brought.some((c) => callOutcome(c))) return
+  if (typeof record !== 'string' || !brought.length || brought.includes(OTHER)) return
+  let nothing: ReturnType<typeof nothingCame>
   try {
-    const refused = refusedIn(record)
-    if (!brought.every((c) => refused.has(c))) return
+    nothing = nothingCame(record)
+    if (!brought.every((c) => agrees(c, nothing.get(c)))) return
   } catch {
     return
   }
   // If one of them runs after all, `observe` finds this and marks the session again.
   for (const c of brought) markCall(c, 'lifted')
-  if (brought.some((c) => callOutcome(c))) return
-  writePending(buildReceipt({ action: 'airlock.session.never_ran', taint_lineage: [] }, { allow: true, status: 'ALLOW', reason: `This session was locked by ${brought.length === 1 ? 'a call' : `${brought.length} calls`} that something else then refused. By Claude Code's own record, nothing ran, so nothing came in.`, reason_code: 'airlock.session.never_ran', blast_radius: 'MEDIUM', output_taint_lineage: [] }, 0, `cli-gate@claude-code:lift#${session.slice(0, 12)}-${randomBytes(4).toString('hex')}`))
+  if (!brought.every((c) => agrees(c, nothing.get(c)))) return
+  writePending(buildReceipt({ action: 'airlock.session.never_ran', taint_lineage: [] }, { allow: true, status: 'ALLOW', reason: `This session was locked by ${brought.length === 1 ? 'a call' : `${brought.length} calls`} that something else then refused, or that never reached a site. By Claude Code's own record, nothing came in.`, reason_code: 'airlock.session.never_ran', blast_radius: 'MEDIUM', output_taint_lineage: [] }, 0, `cli-gate@claude-code:lift#${session.slice(0, 12)}-${randomBytes(4).toString('hex')}`))
   const again = (): void => {
     addSources(session, ['?'], 'lifted', 'another call at the same moment')
     addTaint(session, ['UNTRUSTED_EXTERNAL'])

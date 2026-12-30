@@ -73,7 +73,7 @@ export function DeveloperExperience({ api, onConnect }: { api: ScenarioRunsApi; 
 
       <div className="flex flex-col items-start gap-4 rounded-[10px] bg-butter p-5 text-bark sm:p-8 lg:flex-1">
         <p className="max-w-3xl text-[15px] leading-snug">
-          <strong className="font-medium">The phone is a design, not an app you can get yet.</strong> Today, you approve in the terminal on your computer, with a YubiKey or another passkey if you added one. The key you use here is real, but no command runs. The first time, your browser saves a passkey for this site, which you can delete in your passkey settings.
+          <strong className="font-medium">Answer your agents from your phone.</strong> This is how the phone app looks. It comes with version 0.1.21, which isn’t out yet. Until then, you approve in the terminal on your computer. The passkey you use here is real, but no command runs. The first time, your browser saves a passkey for this site, which you can delete in your passkey settings.
         </p>
         <button type="button" onClick={onConnect} className="mt-auto flex shrink-0 items-center gap-2 rounded-[10px] bg-forest px-5 py-3.5 text-[15px] font-medium text-white hover:bg-black">
           Connect your agent <ArrowRight size={16} aria-hidden />
@@ -82,7 +82,6 @@ export function DeveloperExperience({ api, onConnect }: { api: ScenarioRunsApi; 
       </div>
       <DevPhone
         state={approved ? 'approved' : !asks ? 'locked' : refused ? 'refused' : key?.phase === 'signing' ? 'signing' : 'asking'}
-        lines={calls.map((spec) => [COMMAND[spec.id], verdict(spec)?.label ?? '…'])}
         problem={!api.passkeySupported ? 'This browser has no passkeys.' : key?.phase === 'error' ? 'That didn’t work, or it was cancelled. Try again.' : key?.phase === 'done' && !key.verified ? 'That signature could not be checked. Try another key.' : ''}
         canSign={api.passkeySupported}
         onApprove={() => void api.signPasskey(SCALE)}
@@ -98,61 +97,67 @@ export function DeveloperExperience({ api, onConnect }: { api: ScenarioRunsApi; 
 }
 
 type PhoneState = 'asking' | 'signing' | 'approved' | 'refused' | 'locked'
-const SAYS: Record<PhoneState, [string, string]> = {
-  asking: ['Stop a production service?', 'This can take the site down, so your agent is waiting for you.'],
-  signing: ['Touch your YubiKey', 'Your browser is asking for it now. A PIN, face or finger also works.'],
-  approved: ['Approved', 'For this one command. Your key signed its receipt.'],
-  refused: ['You refused it', 'The command did not run.'],
-  locked: ['Refused for you', 'The agent read a web page, so AirLock did not let this command through.'],
+
+/** AirLock's mark, as the phone app draws it. The doors open for a yes and close for a no. */
+function Doors({ state, className }: { state?: PhoneState; className: string }) {
+  const by = state === 'approved' ? 20 : state === 'refused' ? -11 : 0
+  const door = 'transition-transform duration-500 ease-out motion-reduce:transition-none'
+  return (
+    <svg viewBox="0 0 120 120" className={className} aria-hidden>
+      <circle cx="60" cy="60" r="46" fill="#0b1512" stroke="#fbfbf6" strokeWidth="2.5" />
+      {by !== 0 && <circle cx="60" cy="60" r="54" fill="none" stroke={by > 0 ? '#21fbac' : '#ff8a75'} strokeWidth="1.5" opacity="0.6" />}
+      <rect x="43" y="33" width="6" height="54" rx="3" fill="#ff8a75" className={door} style={{ transform: `translateX(${-by}px)` }} />
+      <rect x="71" y="33" width="6" height="54" rx="3" fill="#21fbac" className={door} style={{ transform: `translateX(${by}px)` }} />
+    </svg>
+  )
 }
 
-/** The agent's terminal on a phone, with the key that approves. A design: no such app exists. */
-function DevPhone({ state, lines, problem, canSign, onApprove, onRefuse, onAgain }: { state: PhoneState; lines: string[][]; problem: string; canSign: boolean; onApprove: () => void; onRefuse: () => void; onAgain: () => void }) {
-  const [title, text] = SAYS[state]
-  const plugged = state === 'signing' || state === 'approved'
+/** The phone app, as packages/cli/src/phonepage.ts draws it. Only this page's own passkey step runs here. */
+function DevPhone({ state, problem, canSign, onApprove, onRefuse, onAgain }: { state: PhoneState; problem: string; canSign: boolean; onApprove: () => void; onRefuse: () => void; onAgain: () => void }) {
+  const answered = state === 'approved' || state === 'refused'
+  const locked = state === 'locked'
   return (
-    <section aria-label="Approval on a phone, a design" className="flex min-w-0 flex-col items-center overflow-hidden rounded-[10px] bg-haze px-4 pt-5">
-      <p className="mb-4 rounded-[6px] bg-navy px-3 py-1.5 text-[14px] font-medium text-white">Design preview</p>
-      <div className="relative z-10 h-[600px] w-[280px] shrink-0 rounded-[48px] bg-gradient-to-b from-zinc-700 via-zinc-900 to-zinc-800 p-[3px]">
+    <section aria-label="AirLock on your phone" className="flex min-w-0 flex-col items-center overflow-hidden rounded-[10px] bg-haze px-4 py-6">
+      <p className="mb-5 rounded-[6px] bg-navy px-3 py-1.5 text-[14px] font-medium text-white">Coming in 0.1.21</p>
+      <div className="h-[600px] w-[290px] max-w-full shrink-0 rounded-[48px] bg-gradient-to-b from-zinc-700 via-zinc-900 to-zinc-800 p-[3px]">
         <div className="h-full rounded-[45px] bg-black p-[9px]">
           <div className="relative flex h-full flex-col overflow-hidden rounded-[37px] bg-black text-white">
             <StatusBar light={false} />
-            <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 pt-14">
-              <p className="flex items-center justify-between text-[13px] font-medium"><span>web-shop</span><span className="text-mint">Agent connected</span></p>
-              <ul aria-label="Terminal" className="flex flex-col gap-2.5 font-mono text-[11.5px] leading-snug">
-                {lines.map(([command, verdict]) => (
-                  <li key={command}>
-                    <p className="break-words text-mint">&gt; {command}</p>
-                    <p className="text-zinc-300">AirLock: {verdict}</p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className={`flex min-h-[250px] flex-col gap-2 rounded-t-[24px] p-5 pb-7 ${state === 'approved' ? 'bg-mint text-forest' : state === 'refused' || state === 'locked' ? 'bg-white text-black' : 'bg-butter text-bark'}`}>
-              <div role="status" className="flex flex-col gap-2">
-                <h3 className="text-[23px] leading-[1.05] font-medium tracking-[-0.03em] text-balance">{title}</h3>
-                <p className="text-[13.5px] leading-snug">{problem && state === 'asking' ? problem : text}</p>
+            <p className="flex items-center gap-2 px-4 pt-14 text-[14px] font-medium">
+              <Doors className="size-6" /> AirLock
+              <span className="ml-auto flex items-center gap-1.5 text-[12px] text-zinc-300"><span className="size-2 rounded-full bg-mint" aria-hidden />Connected</span>
+            </p>
+            {answered ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-5 px-4 pb-6 text-center">
+                <Doors state={state} className="w-[150px]" />
+                <div role="status">
+                  <h3 className="text-[29px] leading-[1.05] font-medium tracking-[-0.03em]">{state === 'approved' ? 'Allowed.' : 'Denied.'} <em className="signature">{state === 'approved' ? 'Off it goes.' : 'Not today.'}</em></h3>
+                  <p className="mt-3 text-[14px] leading-snug text-zinc-300">{state === 'approved' ? 'This one command, once. Your passkey signed its receipt.' : 'The command did not run.'}</p>
+                </div>
+                <button type="button" onClick={onAgain} className="w-full rounded-[14px] bg-mint py-3.5 text-[15px] font-medium text-black">Ask again</button>
               </div>
-              <div className="mt-auto flex flex-col gap-2">
-                {state === 'asking' && (
-                  <>
-                    <button type="button" disabled={!canSign} onClick={onApprove} className="rounded-full bg-bark py-3 text-[15px] font-medium text-white disabled:opacity-50">Approve with a key</button>
-                    <button type="button" onClick={onRefuse} className="rounded-full py-3 text-[15px] font-medium ring-1 ring-bark ring-inset">Refuse</button>
-                  </>
-                )}
-                {state === 'signing' && <p className="flex items-center justify-center gap-2 py-3 text-[14px] font-medium"><Loader2 size={16} className="animate-spin" aria-hidden /> Waiting for your key</p>}
-                {(state === 'approved' || state === 'refused') && <button type="button" onClick={onAgain} className="rounded-full bg-black py-3 text-[15px] font-medium text-white">Ask again</button>}
+            ) : (
+              <div className="flex flex-1 flex-col gap-3 px-3 pt-6">
+                <h3 className="px-1 text-[26px] leading-[1.05] font-medium tracking-[-0.03em]">{locked ? 'Refused' : 'One thing'} <em className="signature">{locked ? 'for you.' : 'needs you.'}</em></h3>
+                <div className={`rounded-[20px] p-4 text-black ${locked ? 'bg-butter' : 'bg-red-300'}`}>
+                  <p className="flex justify-between text-[12px] font-medium"><span>Claude Code</span><span>just now</span></p>
+                  <p className="mt-1.5 text-[22px] leading-tight font-medium tracking-[-0.03em]">Run a command</p>
+                  <p className="text-[13px]">in ~/web-shop</p>
+                  <code className="mt-3 block rounded-[12px] bg-black p-3 font-mono text-[12.5px] leading-snug break-words text-mint">{COMMAND[SCALE.id]}</code>
+                  <p role="status" className="mt-3 text-[13.5px] leading-snug">{locked ? 'This session has read outside content, which can carry hidden instructions.' : problem || 'This can change production or destroy work that is hard to get back.'}</p>
+                  {state === 'asking' && (
+                    <div className="mt-4 grid grid-cols-[1fr_1.6fr] gap-2">
+                      <button type="button" onClick={onRefuse} className="rounded-[14px] py-3.5 text-[15px] font-medium ring-[1.5px] ring-black/40 ring-inset">Deny</button>
+                      <button type="button" disabled={!canSign} onClick={onApprove} className="rounded-[14px] bg-black py-3.5 text-[15px] font-medium text-white disabled:opacity-45">Allow once</button>
+                    </div>
+                  )}
+                  {state === 'signing' && <p className="mt-4 flex items-center justify-center gap-2 py-3.5 text-[14px] font-medium"><Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden /> Waiting for your passkey</p>}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
-      <svg viewBox="0 0 56 118" className={`h-[118px] w-14 shrink-0 transition-transform duration-500 ease-out motion-reduce:transition-none ${plugged ? '-translate-y-[22px]' : 'translate-y-[18px]'}`} aria-hidden>
-        <rect x="19" y="0" width="18" height="26" rx="4" fill="#c9c9c2" />
-        <rect x="4" y="22" width="48" height="92" rx="10" fill="#111" />
-        <circle cx="28" cy="60" r="14" fill={state === 'approved' ? '#8cf5c3' : '#d8b13c'} />
-        <circle cx="28" cy="102" r="4" fill="#b5ccf0" />
-      </svg>
     </section>
   )
 }

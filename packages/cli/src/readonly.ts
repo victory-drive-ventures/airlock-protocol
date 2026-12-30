@@ -64,9 +64,8 @@ function gitLooks(words: readonly string[], folder: string): string | undefined 
   const [verb = '', ...args] = words.slice(at)
   if (LISTS.test([verb, ...args].join(' '))) return folder
   if (!LOOKS.has(verb)) return
-  const end = args.indexOf('--')
   // Git also accepts the start of a long option, so an unknown one could be `--output`.
-  return (end === -1 ? args : args.slice(0, end)).every((w) => !w.startsWith('-') || SHORT.test(w) || (w.startsWith('--') && LONG.has(w.slice(2).split('=')[0]!))) ? folder : undefined
+  return args.every((w) => w === '--' || !w.startsWith('-') || SHORT.test(w) || (w.startsWith('--') && LONG.has(w.slice(2).split('=')[0]!))) ? folder : undefined
 }
 
 const READERS: Readonly<Record<string, RegExp>> = { pwd: /^$/, ls: /^-[alhrtS1dAFR]+$/, cat: /^-[nbAe]+$/, head: /^-(?:\d+|[nc]\d*|q)$/, tail: /^-(?:\d+|[nc]\d*|q)$/, wc: /^-[lwcm]+$/, grep: /^-(?:[nirlcwvEFHhoqsx]+|[ABCm]\d*|e)$/ }

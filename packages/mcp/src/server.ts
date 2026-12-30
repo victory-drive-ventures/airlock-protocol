@@ -4,6 +4,7 @@
 import { createSigningIdentity, type SigningIdentity } from '@airlock/tarmac'
 import type { Decision } from '../../../spec/airlock-pep'
 import { allowMeta, buildReceipt, ChallengeStore, mcpDecisionError, signCompactReceipt } from '../../../src/wire/index'
+import { outcome } from '../../cli/src/approve'
 import { decide, loadPolicy, toToolCall, type Evaluate, type GateOptions } from '../../cli/src/gate'
 import { GateError } from '../../cli/src/io'
 import { verifyLedger } from '../../cli/src/seal'
@@ -43,7 +44,24 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
+  {
+    name: 'airlock_wait',
+    title: 'Wait for a person to answer a refused call',
+    description: 'Waits up to 25 seconds for a person to allow or deny a call that AirLock refused. Call it again while the answer is "waiting". It cannot allow anything itself.',
+    inputSchema: { type: 'object', properties: { code: { type: 'string', pattern: '^[0-9a-f]{8}$', description: 'The code in the refusal' } }, required: ['code'], additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
 ] as const
+
+const WAIT_MS = 25_000
+const OUTCOMES = {
+  approved: 'A person allowed it. Repeat the call unchanged, within 10 minutes.',
+  denied: 'A person said no. Do not repeat the call or look for a way around it.',
+  waiting: 'No answer yet. Call this tool again to keep waiting.',
+  unknown: 'There is no refused call with this code from the last 60 minutes.',
+}
+/** Whether this message only waits, so that others need not wait for it. */
+export const waits = (m: unknown): boolean => object(m) && m.method === 'tools/call' && object(m.params) && m.params.name === 'airlock_wait'
 
 type Id = string | number | null
 type Reply = Record<string, unknown>
@@ -114,6 +132,12 @@ export class AirlockServer {
       } catch (e) {
         return ok(text(`Ledger verification failed: ${(e as Error).message}`, true))
       }
+    }
+    if (params.name === 'airlock_wait') {
+      const code = object(args) ? args.code : undefined
+      if (typeof code !== 'string' || !/^[0-9a-f]{8}$/.test(code)) return rpcError(id, -32602, 'code must be the 8 characters in the refusal')
+      const answer = await outcome(code, WAIT_MS)
+      return ok(text({ answer, next: OUTCOMES[answer] }))
     }
     if (params.name !== 'airlock_check') return rpcError(id, -32602, 'Unknown tool')
     try {

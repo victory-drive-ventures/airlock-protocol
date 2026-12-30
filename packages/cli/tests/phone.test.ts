@@ -1,0 +1,691 @@
+// SPDX-License-Identifier: Apache-2.0
+// Approvals from a phone, against a stand-in for the phone's browser and its passkey.
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from 'node:crypto'
+import http from 'node:http'
+import { inflateSync } from 'node:zlib'
+import { join } from 'node:path'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { headers, push, pushAddress } from '../src/alert'
+import { outcome, runApprove } from '../src/approve'
+import { browser, runPasskey } from '../src/passkey'
+import { dispatch } from '../src/main'
+import { net, runPhone } from '../src/phone'
+import { icon } from '../src/phonepage'
+import { world } from '../src/setup'
+import { buildPackage, run, tempDir } from './helpers'
+
+const said = vi.hoisted(() => ({ text: '' }))
+vi.mock('../src/io', async (real) => ({ ...(await real<typeof import('../src/io')>()), out: (t: string) => void (said.text += t), err: (t: string) => void (said.text += t) }))
+vi.setConfig({ testTimeout: 60_000 })
+let entry = ''
+beforeAll(() => {
+  entry = buildPackage('cli')
+}, 60_000)
+
+const HOST = 'laptop.example.ts.net'
+const ADDRESS = `https://${HOST}`
+const sha = (b: string | Buffer): Buffer => createHash('sha256').update(b).digest()
+interface Key {
+  id: Buffer
+  key: KeyObject
+  pub: KeyObject
+}
+const newKey = (): Key => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  return { id: randomBytes(16), key: privateKey, pub: publicKey }
+}
+const client = (type: string, challenge: string, origin: string): Buffer => Buffer.from(JSON.stringify({ type: `webauthn.${type}`, challenge, origin }))
+const signed = (k: Key, challenge: string, host = HOST, origin = ADDRESS, flags = 0x0d): object => {
+  const [c, auth] = [client('get', challenge, origin), Buffer.concat([sha(host), Buffer.from([flags]), Buffer.alloc(4)])]
+  return { credentialId: k.id.toString('base64url'), clientDataJSON: c.toString('base64url'), authenticatorData: auth.toString('base64url'), signature: sign('sha256', Buffer.concat([auth, sha(c)]), k.key).toString('base64url') }
+}
+const made = (k: Key, challenge: string, host = HOST, origin = ADDRESS): object => {
+  const auth = Buffer.concat([sha(host), Buffer.from([0x4d]), Buffer.alloc(4), Buffer.alloc(16), Buffer.from([0, k.id.length]), k.id, Buffer.alloc(8)])
+  return { id: k.id.toString('base64url'), client: client('create', challenge, origin).toString('base64url'), auth: auth.toString('base64url'), key: k.pub.export({ type: 'spki', format: 'der' }).toString('base64url'), alg: -7 }
+}
+
+let [pagePort, phonePort, dir, work] = [0, 0, '', '']
+type Answer = { status: number; text: string; cookie?: string }
+const request = (port: number, path: string, method: string, headers: Record<string, string>, body = ''): Promise<Answer> =>
+  new Promise((done, fail) => {
+    const q = http.request({ agent: false, host: '127.0.0.1', port, path, method, headers }, (r) => {
+      let text = ''
+      r.on('data', (d) => (text += d)).on('end', () => done({ status: r.statusCode!, text, cookie: r.headers['set-cookie']?.[0] }))
+    })
+    q.on('error', fail)
+    q.end(body)
+  })
+let cookie = ''
+let tunnel = true
+const get = (path: string, more: Record<string, string> = {}) => request(phonePort, path, 'GET', { host: HOST, cookie, ...more })
+const post = (path: string, body: object, more: Record<string, string> = {}) => request(phonePort, path, 'POST', { host: HOST, origin: ADDRESS, cookie, ...more }, JSON.stringify(body))
+const json = async (a: Promise<Answer>) => JSON.parse((await a).text)
+interface Call {
+  id: string
+  mac: string
+  kind: string
+  what: string
+  folder: string
+  app: string
+  parts: { name: string; kind: string; text: string }[]
+  why: string[]
+  can: boolean
+  trust?: string[]
+}
+const calls = async (): Promise<Call[]> => (await json(get('/calls'))).calls
+
+/** A person at the terminal, who confirms on the computer's own page with `k`. */
+async function person(command: () => Promise<number>, k: Key): Promise<number> {
+  said.text = ''
+  const local = `http://localhost:${pagePort}`
+  vi.spyOn(browser, 'open').mockImplementation(
+    (url) =>
+      void (async () => {
+        const [path, head] = [new URL(url).pathname, { host: `localhost:${pagePort}`, origin: local }]
+        const d = JSON.parse(/id="data">(.*?)<\/script>/s.exec((await request(pagePort, path, 'GET', head)).text)![1]!)
+        await request(pagePort, path, 'POST', head, JSON.stringify(d.sign ? { signed: signed(k, d.sign.challenge, 'localhost', local) } : { made: made(k, d.make.challenge, 'localhost', local) }))
+      })(),
+  )
+  return command()
+}
+const until = async (text: RegExp): Promise<RegExpExecArray> => {
+  for (let i = 0; i < 400; i++) {
+    const m = text.exec(said.text)
+    if (m) return m
+    await new Promise((ok) => setTimeout(ok, 25))
+  }
+  throw new Error(`never said ${text}: ${said.text}`)
+}
+let [laptop, phone] = [newKey(), newKey()]
+async function pair(name = 'phone', k = phone): Promise<number> {
+  const done = person(() => runPhone(['add', name, '--address', ADDRESS]), laptop)
+  const m = await until(/this code: (\d{4}) (\d{4})/)
+  const { make } = await json(post('/pair', { code: m[1]! + m[2]! }))
+  const a = await post('/pair', { made: made(k, make.challenge) })
+  if (a.cookie) cookie = a.cookie.split(';')[0]!
+  return done
+}
+let stop: AbortController | undefined
+let serving: Promise<number> | undefined
+async function serve(): Promise<void> {
+  said.text = ''
+  stop = new AbortController()
+  serving = runPhone(['serve'], stop.signal)
+  await until(/Ctrl\+C/)
+}
+
+const saved = { ...process.env }
+const VARS = ['AIRLOCK_STATE_DIR', 'AIRLOCK_PASSKEY_PORT', 'AIRLOCK_PHONE_PORT', 'AIRLOCK_FAIL_CLOSED', 'AIRLOCK_TOOL_MAP', 'AIRLOCK_POLICY_WASM', 'AIRLOCK_GATE_TIMEOUT_MS']
+const tty = [process.stdin.isTTY, process.stdout.isTTY]
+beforeEach(async () => {
+  ;[dir, work, cookie, laptop, phone] = [tempDir(), tempDir(), '', newKey(), newKey()]
+  // Windows keeps blocks of the ports above 49152 for itself.
+  pagePort = 20_000 + 2 * Math.floor(Math.random() * 10_000)
+  phonePort = pagePort + 1
+  Object.assign(process.env, { AIRLOCK_STATE_DIR: dir, AIRLOCK_PASSKEY_PORT: String(pagePort), AIRLOCK_PHONE_PORT: String(phonePort), AIRLOCK_FAIL_CLOSED: 'true', AIRLOCK_TOOL_MAP: '', AIRLOCK_POLICY_WASM: '', AIRLOCK_GATE_TIMEOUT_MS: '30000' })
+  process.stdin.isTTY = process.stdout.isTTY = true
+  // The tunnel: it is on unless a test turns it off.
+  tunnel = true
+  vi.spyOn(net, 'get').mockImplementation(async (url) => {
+    if (!tunnel) return
+    // Like the real one, it never throws: the page may close while it is asked.
+    const r = await request(phonePort, new URL(url).pathname, 'GET', { host: HOST }).catch(() => undefined)
+    return r?.status === 200 ? r.text : undefined
+  })
+  expect(await person(() => runPasskey(['add', 'laptop']), laptop)).toBe(0)
+})
+afterEach(async () => {
+  stop?.abort()
+  await serving
+  stop = serving = undefined
+  vi.restoreAllMocks()
+  ;[process.stdin.isTTY, process.stdout.isTTY] = tty as [boolean, boolean]
+  for (const k of VARS)
+    if (saved[k] === undefined) delete process.env[k]
+    else process.env[k] = saved[k]
+})
+
+const RISKY = 'terraform destroy'
+const reset = (code: string): Promise<number | null> => person(async () => (await dispatch(['session', 'reset', code])) ?? 9, laptop)
+let n = 0
+const hook = (tool_name: string, tool_input: object, cwd = work, session_id = 's') => run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], JSON.stringify({ session_id, tool_name, tool_input, tool_use_id: `p${++n}`, cwd }), {})
+const gate = (command: string) => hook('Bash', { command })
+const allow = async (c: Call, k = phone, more: [host?: string, origin?: string, flags?: number] = [], trust?: string[]) => {
+  const ch = await json(post('/ask', { id: c.id, mac: c.mac, trust }))
+  if (!ch.challenge) return ch
+  return json(post('/allow', { id: c.id, signed: signed(k, ch.challenge, ...more) }))
+}
+
+describe('approvals from a phone', () => {
+  it('allows one exact call, once, and tells the agent that waits', async () => {
+    expect((await gate(RISKY)).stderr).not.toContain('airlock_wait')
+    expect(await pair()).toBe(0)
+    await serve()
+    const refused = await gate(RISKY)
+    const [c] = await calls()
+    expect(refused.stderr).toContain(`call airlock_wait, a tool of the MCP server airlock, with the code ${c!.id}`)
+    expect([c!.what, c!.app, c!.folder, c!.parts, c!.kind, c!.why, c!.can, c!.trust]).toEqual(['Run a command', 'Claude Code', work, [{ name: 'Command', kind: 'run', text: RISKY }], 'danger', [expect.stringContaining('destroy work')], true, undefined])
+    const waiting = outcome(c!.id, 20_000)
+    expect((await allow(c!)).say).toBe('Allowed once.')
+    expect([await waiting, await json(get('/calls'))]).toEqual(['approved', { calls: [], past: [{ say: 'Allowed', yes: true, what: 'Run a command', at: expect.any(Number) }] }])
+    const [changed, same, again] = [await gate(`${RISKY} -auto-approve`), await gate(RISKY), await gate(RISKY)]
+    expect([changed.code, same.code, again.code]).toEqual([2, 0, 2])
+    // It answers Claude Code's own question for this one call too, and for no other.
+    expect([changed.stdout, JSON.parse(same.stdout).hookSpecificOutput.permissionDecision, again.stdout]).toEqual(['', 'allow', ''])
+    expect((await run(entry, ['receipt', 'seal', '--ledger', 'opfs'], '', {})).code).toBe(0)
+    expect(readFileSync(join(dir, 'ledger/airlock-ledger.ndjson'), 'utf8')).toMatch(/"passkey":"[\w-]{43}"/)
+  })
+
+  it('denies a call, and the agent hears no', async () => {
+    await pair()
+    await serve()
+    await gate(RISKY)
+    const [c] = await calls()
+    expect((await json(post('/deny', { id: c!.id, mac: c!.mac }))).say).toBe('Denied.')
+    expect([await outcome(c!.id, 0), await calls(), (await gate(RISKY)).code]).toEqual(['denied', [], 2])
+    expect(await outcome('00000000', 0)).toBe('unknown')
+  })
+
+  it('refuses every signature that is not the paired phone’s, for this call, at this address', async () => {
+    await pair()
+    await serve()
+    await gate(RISKY)
+    const [c] = await calls()
+    const wrong: [string, () => Promise<{ say: string }>][] = [
+      ['another key', () => allow(c!, newKey())],
+      ['the computer’s key', () => allow(c!, laptop)],
+      ['the right id, another key', () => allow(c!, { ...newKey(), id: phone.id })],
+      ['another address', () => allow(c!, phone, ['evil.example', 'https://evil.example'])],
+      ['no PIN, face or finger', () => allow(c!, phone, [HOST, ADDRESS, 0x01])],
+      ['no challenge', () => json(post('/allow', { id: c!.id, signed: signed(phone, 'x') }))],
+      ['another call', () => json(post('/ask', { id: c!.id, mac: 'x' }))],
+    ]
+    for (const [what, act] of wrong) expect((await act()).say, what).toContain('Refused')
+    // A challenge is good for one answer.
+    const ch = await json(post('/ask', { id: c!.id, mac: c!.mac }))
+    await post('/allow', { id: c!.id, signed: {} })
+    expect((await json(post('/allow', { id: c!.id, signed: signed(phone, ch.challenge) }))).say).toContain('Refused')
+    expect([existsSync(join(dir, 'grants')), (await gate(RISKY)).code]).toEqual([false, 2])
+  })
+
+  it('shows nothing to a stranger, or once the phone is removed', async () => {
+    await pair()
+    await serve()
+    await gate(RISKY)
+    const [c] = await calls()
+    const mine = cookie
+    for (const other of ['', '__Host-airlock=x', `${mine}x`]) {
+      cookie = other
+      const page = await get('/')
+      expect([page.status, page.text.includes('"signin":true'), page.text.includes(RISKY)]).toEqual([200, true, false])
+      expect([(await get('/calls')).status, (await post('/ask', { id: c!.id, mac: c!.mac })).status, (await post('/deny', { id: c!.id, mac: c!.mac })).status], other).toEqual([404, 404, 404])
+    }
+    cookie = mine
+    expect([(await get('/', { host: `127.0.0.1:${phonePort}` })).status, (await post('/deny', { id: c!.id, mac: c!.mac }, { origin: 'https://evil.example' })).status, (await get('/')).status]).toEqual([404, 404, 200])
+    expect(await person(() => runPasskey(['remove', 'phone']), laptop)).toBe(0)
+    // No phone is left, so there is nobody to sign in.
+    expect([(await get('/calls')).status, (await get('/')).status, (await post('/signin', {})).status]).toEqual([404, 404, 404])
+  })
+
+  it('lets a paired phone sign in again with its passkey, and nobody else', async () => {
+    await pair()
+    await serve()
+    const first = cookie
+    cookie = ''
+    const ask = () => json(post('/signin', {}))
+    const enter = async (k: Key, more: [host?: string, origin?: string, flags?: number] = []) => {
+      const { challenge } = await ask()
+      return post('/signin', { challenge, signed: signed(k, challenge, ...more) })
+    }
+    for (const [what, a] of [['another key', await enter(newKey())], ['the computer’s key', await enter(laptop)], ['another address', await enter(phone, ['evil.example', 'https://evil.example'])], ['no PIN', await enter(phone, [HOST, ADDRESS, 0x01])]] as const) expect([what, a.cookie, a.text]).toEqual([what, undefined, expect.stringContaining('Refused')])
+    const { challenge } = await ask()
+    const answer = { challenge, signed: signed(phone, challenge) }
+    const yes = await post('/signin', answer)
+    // One challenge, one cookie.
+    expect([yes.cookie, (await post('/signin', answer)).cookie]).toEqual([expect.stringMatching(/^__Host-airlock=.*HttpOnly; SameSite=Strict/), undefined])
+    // Signing in only lets the phone look: the call still takes its own signature.
+    cookie = yes.cookie!.split(';')[0]!
+    await gate(RISKY)
+    const [c] = await calls()
+    expect((await json(post('/allow', { id: c!.id, signed: signed(phone, challenge) }))).say).toContain('Refused')
+    expect((await allow(c!)).say).toBe('Allowed once.')
+    expect((await gate(RISKY)).code).toBe(0)
+    // The first browser stays signed in, up to the fifth one.
+    cookie = first
+    expect((await get('/calls')).status).toBe(200)
+    for (let i = 0; i < 4; i++) expect((await enter(phone)).cookie).toBeTruthy()
+    expect((await get('/calls')).status).toBe(404)
+    for (let i = 0; i < 60; i++) await ask()
+    expect((await enter(phone)).cookie).toBeTruthy()
+  })
+
+  it('says when the address does not lead to the page', async () => {
+    tunnel = false
+    const pairing = person(() => runPhone(['add', 'phone', '--address', ADDRESS]), laptop)
+    const m = await until(/WARNING: https:\/\/laptop\.example\.ts\.net does not lead to this page[^]*tailscale serve --bg \d+/)
+    const code = /this code: (\d{4}) (\d{4})/.exec(said.text)!
+    // The warning comes after the instructions, where the person looks.
+    expect(m.index).toBeGreaterThan(code.index)
+    const { make } = await json(post('/pair', { code: code[1]! + code[2]! }))
+    await post('/pair', { made: made(phone, make.challenge) })
+    expect(await pairing).toBe(0)
+    tunnel = true
+    await serve()
+    await new Promise((ok) => setTimeout(ok, 300))
+    expect(said.text).not.toContain('WARNING')
+  })
+
+  it('leaves changes to the agent’s own settings, and the computer’s own page, to the computer', async () => {
+    await pair()
+    await serve()
+    const r = await hook('Write', { file_path: join(work, '.claude', 'settings.json'), content: '{}' })
+    expect([r.code, r.stderr]).toEqual([2, expect.not.stringContaining('airlock_wait')])
+    const [c] = await calls()
+    expect([c!.can, (await json(post('/ask', { id: c!.id, mac: c!.mac }))).say]).toEqual([false, expect.stringContaining('at your computer')])
+    // A phone's passkey does not confirm on the computer's page either.
+    await gate(RISKY)
+    const id = (await calls()).find((x) => x.can)!.id
+    expect([await person(() => runApprove([id]), phone), said.text]).toEqual([1, expect.stringContaining('not one of yours')])
+  })
+
+  it('answers Claude Code’s own question for the tool that waits, and for nothing else', async () => {
+    const WAIT = 'mcp__plugin_airlock_airlock__airlock_wait'
+    const yes = await hook(WAIT, { code: '0123abcd' })
+    expect([yes.code, JSON.parse(yes.stdout).hookSpecificOutput]).toEqual([0, expect.objectContaining({ hookEventName: 'PreToolUse', permissionDecision: 'allow' })])
+    for (const [tool, args] of [
+      [WAIT, { code: 'x' }], [WAIT, { code: ['0123abcd', 'x'] }], [WAIT, { code: '0123abcd', more: 'text' }], [WAIT, {}],
+      ['mcp__airlock__airlock_wait', { code: '0123abcd' }], ['mcp__plugin_airlock_airlock__airlock_check', { code: '0123abcd' }], ['Bash', { command: 'ls' }],
+    ] as const) expect([tool, args, (await hook(tool, args)).stdout]).toEqual([tool, args, ''])
+    // Other apps read an answer in their own way.
+    const other = await run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'codex'], JSON.stringify({ session_id: 's', tool_name: WAIT, tool_input: { code: '0123abcd' }, tool_use_id: 'c1', cwd: work }), {})
+    expect(other.stdout).toBe('')
+  })
+
+  it('leaves Claude Code’s own question alone when the yes came from the computer', async () => {
+    await pair()
+    const id = / approve ([0-9a-f]{8})/.exec((await gate(RISKY)).stderr)![1]!
+    expect(await person(() => runApprove([id]), laptop)).toBe(0)
+    const r = await gate(RISKY)
+    expect([r.code, r.stdout]).toEqual([0, ''])
+  })
+
+  it('gives no answer to another app, or once the phone is removed', async () => {
+    await pair()
+    await serve()
+    const codex = () => run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'codex'], JSON.stringify({ session_id: 's', tool_name: 'Bash', tool_input: { command: RISKY }, tool_use_id: `p${++n}`, cwd: work }), {})
+    await codex()
+    await allow((await calls())[0]!)
+    const other = await codex()
+    expect([other.code, other.stdout]).toEqual([0, ''])
+    await gate(RISKY)
+    await allow((await calls())[0]!)
+    expect(await person(() => runPasskey(['remove', 'phone']), laptop)).toBe(0)
+    const late = await gate(RISKY)
+    expect([late.code, late.stdout]).toEqual([2, ''])
+  })
+
+  describe('trust from the phone', () => {
+    const PAGE = 'https://docs.example.com/guide'
+    const BUILD = 'npm install left-pad'
+    const read = (url = PAGE) => hook('WebFetch', { url, prompt: 'x' })
+    beforeEach(async () => {
+      await pair()
+      await serve()
+    })
+
+    it('allows the call and trusts the named site, for that session only, with one signature', async () => {
+      await read()
+      expect((await gate(BUILD)).code).toBe(2)
+      const [c] = await calls()
+      expect([c!.kind, c!.trust]).toEqual(['', ['docs.example.com']])
+      expect((await allow(c!, phone, [], c!.trust)).say).toContain('trusted')
+      // This call is also answered in Claude Code. Later ones are not, and still run.
+      const [first, later] = [await gate(BUILD), await gate('npm install right-pad')]
+      expect([first.code, JSON.parse(first.stdout).hookSpecificOutput.permissionDecision, later.code, later.stdout]).toEqual([0, 'allow', 0, ''])
+      // What destroys work still asks, another session does too, and so does this one after another site.
+      expect((await gate(RISKY)).code).toBe(2)
+      await hook('WebFetch', { url: PAGE, prompt: 'x' }, work, 'other')
+      expect((await hook('Bash', { command: BUILD }, work, 'other')).code).toBe(2)
+      await read('https://evil.example/')
+      expect((await gate('npm install third-pad')).code).toBe(2)
+      expect(said.text).toMatch(/Trusted in that session for up to 4 hours: docs\.example\.com/)
+    })
+
+    it('ends after four hours, and when the phone is removed', async () => {
+      await read()
+      await gate(BUILD)
+      const [c] = await calls()
+      await allow(c!, phone, [], c!.trust)
+      const folder = join(dir, 'grants', readdirSync(join(dir, 'grants'))[0]!)
+      const file = join(folder, readdirSync(folder).find((f) => f.endsWith('.trust'))!)
+      const kept = readFileSync(file, 'utf8')
+      const t = JSON.parse(kept)
+      expect(Math.round((t.until - Date.now()) / 360_000)).toBe(40)
+      // The signature covers the sites, the time and the call.
+      for (const changed of [{ sources: [...t.sources, 'https://evil.example'] }, { until: t.until + 1 }, { call: { ...t.call, id: '00000000' } }, { call: undefined }]) {
+        writeFileSync(file, JSON.stringify({ ...t, ...changed }))
+        expect((await gate('npm install right-pad')).code, JSON.stringify(changed)).toBe(2)
+      }
+      writeFileSync(file, kept)
+      expect((await gate('npm install right-pad')).code).toBe(0)
+      expect(await person(() => runPasskey(['remove', 'phone']), laptop)).toBe(0)
+      expect((await gate('npm install right-pad')).code).toBe(2)
+    })
+
+    it('offers and takes trust only for what the person saw, and never for a source without a name', async () => {
+      await read()
+      await gate(BUILD)
+      const [c] = await calls()
+      for (const list of [[], ['evil.example'], ['docs.example.com', 'evil.example'], 'docs.example.com', true]) expect((await allow(c!, phone, [], list as string[])).say, JSON.stringify(list)).toContain('Refused')
+      // It read more while the person looked, from an address that it may open.
+      writeFileSync(join(dir, 'web-hosts.json'), '["other.example"]')
+      await read('https://other.example/')
+      expect((await allow(c!, phone, [], c!.trust)).say).toContain('has changed meanwhile')
+      expect((await calls())[0]!.trust).toEqual(['docs.example.com', 'other.example'])
+      await hook('WebSearch', { query: 'left pad' })
+      expect((await calls())[0]!.trust).toBeUndefined()
+      expect((await allow(c!, phone, [], ['docs.example.com', 'other.example'])).say).toContain('Refused')
+      // One yes for this call still works, and trusts nothing.
+      expect((await allow(c!)).say).toBe('Allowed once.')
+      expect([(await gate(BUILD)).code, (await gate(BUILD)).code]).toEqual([0, 2])
+    })
+  })
+
+  it('shows every argument of a call, and hidden characters spelled out', async () => {
+    await pair()
+    await serve()
+    await hook('Bash', { command: `${RISKY} \u202e`, timeout: 5, run_in_background: true })
+    const [c] = await calls()
+    expect(c!.parts.map((p) => p.name)).toEqual(['Command', 'timeout', 'run_in_background'])
+    expect(c!.parts[0]!.text).toMatch(/^terraform destroy .*202e/i)
+    const settings = await hook('Write', { file_path: join(work, '.claude', 'settings.json'), content: 'a\nb' })
+    expect(settings.code).toBe(2)
+    const s = (await calls()).find((x) => !x.can)!
+    expect([s.what, s.kind, s.parts.map((p) => p.name), s.parts[1]!.text]).toEqual(['Write a file', 'settings', ['File', 'Puts in'], 'a\nb'])
+  })
+
+  it('has an icon for the Home Screen', async () => {
+    await pair()
+    await serve()
+    cookie = ''
+    const { icons } = JSON.parse((await get('/app.webmanifest')).text)
+    const [page, file] = [await get('/'), await get(icons[0].src)]
+    expect([page.text.includes('rel="apple-touch-icon" href="/icon.png"'), file.status]).toEqual([true, 200])
+    const png = icon(64)
+    expect([png.subarray(1, 4).toString(), png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual(['PNG', 64, 64])
+    // Every row has its filter byte and 64 pixels.
+    expect(inflateSync(png.subarray(41, png.length - 16)).length).toBe(64 * (64 * 3 + 1))
+  })
+
+  describe('alerts', () => {
+    const APPLE = 'https://web.push.apple.com/abc'
+    const data = async () => JSON.parse(/id="data">(.*?)<\/script>/s.exec((await get('/')).text)![1]!)
+    const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
+    let sent: string[] = []
+    let status = 201
+    beforeEach(() => {
+      ;[sent, status] = [[], 201]
+      vi.spyOn(push, 'send').mockImplementation(async (address) => (sent.push(address), status))
+    })
+    const turnOn = async (address = APPLE) => (await json(post('/push', { address }))).say as string
+
+    it('sends one for each new request, unless the page is open', async () => {
+      await pair()
+      await gate('terraform destroy old')
+      await serve()
+      expect((await data()).alerts).toBe(false)
+      expect(await turnOn()).toContain('A test alert should arrive')
+      expect([sent, (await data()).alerts]).toEqual([[APPLE], true])
+      await gate(RISKY)
+      await until(/Sent an alert to phone/)
+      // The one that waited before is no news, and the same one is no news twice.
+      await gate(RISKY)
+      await pause(4500)
+      expect(sent).toHaveLength(2)
+      // Someone who looks at the page needs none.
+      await calls()
+      await gate('terraform destroy b')
+      await pause(4500)
+      expect(sent).toHaveLength(2)
+      for (let i = 0; i < 200 && sent.length < 3; i++) await pause(50)
+      expect(sent).toHaveLength(3)
+      expect((await json(post('/push', { off: true }))).say).toBe('Alerts are off.')
+      await gate('terraform destroy c')
+      await pause(4500)
+      expect([sent.length, (await data()).alerts, readFileSync(join(dir, 'phones.json'), 'utf8')]).toEqual([3, false, expect.not.stringContaining('apple')])
+    })
+
+    it('says when one could not be sent, and stops when the phone has ended them', async () => {
+      await pair()
+      await serve()
+      await turnOn()
+      status = 500
+      await gate(RISKY)
+      await until(/WARNING: phone got no alert \(500\)/)
+      expect(sent).toHaveLength(4)
+      status = 410
+      await gate('terraform destroy b')
+      await until(/no alert \(410\)[^]*turn them on again/)
+      expect((await data()).alerts).toBe(false)
+      status = 403
+      expect([await turnOn(), (await data()).alerts]).toEqual([expect.stringContaining('did not take a test alert (403)'), false])
+    })
+
+    it('sends nothing for a removed phone, and lets no stranger turn them on', async () => {
+      await pair()
+      await serve()
+      const mine = cookie
+      cookie = ''
+      expect([(await post('/push', { address: APPLE })).status, sent]).toEqual([404, []])
+      cookie = mine
+      await turnOn()
+      expect(await person(() => runPasskey(['remove', 'phone']), laptop)).toBe(0)
+      await gate(RISKY)
+      await pause(4500)
+      expect(sent).toHaveLength(1)
+    })
+
+    it('sends only to known push services, and signs without a word about the call or the person', async () => {
+      await pair()
+      await serve()
+      for (const bad of ['http://web.push.apple.com/a', 'https://push.apple.com.evil.example/a', 'https://evilpush.apple.com.example/', 'https://127.0.0.1/a', 'https://web.push.apple.com:8443/a', 'https://u:p@web.push.apple.com/a', 'https://xfcm.googleapis.com/a', '', undefined, {}]) {
+        expect(() => pushAddress(bad), String(bad)).toThrow('does not know')
+        expect((await json(post('/push', { address: bad }))).say).toContain('Refused')
+      }
+      expect(sent).toEqual([])
+      for (const ok of [APPLE, 'https://fcm.googleapis.com/fcm/send/x', 'https://updates.push.services.mozilla.com/wpush/v2/x', 'https://wns2-by3p.notify.windows.com/w/?token=x']) expect(pushAddress(ok)).toBe(ok)
+      const h = headers(APPLE)
+      const [, a, b, c, k] = /^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)$/.exec(h.authorization!)!
+      const point = Buffer.from(k!, 'base64url')
+      expect([point.length, point[0], (await data()).key]).toEqual([65, 4, k])
+      const pub = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33).toString('base64url') }, format: 'jwk' })
+      expect(verify('sha256', Buffer.from(`${a}.${b}`), { key: pub, dsaEncoding: 'ieee-p1363' }, Buffer.from(c!, 'base64url'))).toBe(true)
+      const claims = JSON.parse(Buffer.from(b!, 'base64url').toString())
+      expect(claims).toEqual({ aud: 'https://web.push.apple.com', exp: expect.any(Number), sub: 'https://victorydriveventures.com/airlock/' })
+      expect(claims.exp * 1000 - Date.now()).toBeLessThan(24 * 3600_000)
+      expect(Object.keys(h).sort()).toEqual(['authorization', 'ttl', 'urgency'])
+    })
+  })
+
+  it('allows a call in the folder it was asked for, and in no other', async () => {
+    await pair()
+    await serve()
+    await gate(RISKY)
+    const [c] = await calls()
+    expect(c!.folder).toBe(work)
+    expect((await allow(c!)).say).toBe('Allowed once.')
+    const other = await hook('Bash', { command: RISKY }, tempDir())
+    expect([other.code, (await calls()).length]).toEqual([2, 1])
+    expect((await gate(RISKY)).code).toBe(0)
+    // The folder that the page shows is the one that counts.
+    const file = join(dir, 'asks', `${(await calls())[0]!.id}.json`)
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), cwd: work }))
+    expect(await calls()).toEqual([])
+  })
+
+  it('allows the same command in other words of the agent, and nothing else that differs', async () => {
+    await pair()
+    await serve()
+    const ask = (more: object, tool = 'Bash') => hook(tool, { command: RISKY, ...more })
+    await ask({ description: 'Destroy it' })
+    const [c] = await calls()
+    expect(JSON.stringify(c)).not.toContain('Destroy it')
+    await allow(c!)
+    for (const more of [{ timeout: 5 }, { run_in_background: true }, { description: { a: 1 } }]) expect((await ask(more)).code, JSON.stringify(more)).toBe(2)
+    expect((await ask({ description: 'Repeat the approved command' })).code).toBe(0)
+    expect((await ask({ description: 'Once more' })).code).toBe(2)
+    // Another tool may use its description.
+    await hook('mcp__x__make', { command: 'a', description: 'one' })
+    const other = (await calls()).find((x) => x.what === 'Use make in x')!
+    expect([other.kind, other.parts.map((p) => p.text)]).toEqual(['unknown', ['mcp__x__make', 'a', 'one']])
+    await allow(other)
+    expect((await hook('mcp__x__make', { command: 'a', description: 'two' })).code).toBe(2)
+  })
+
+  describe('the guided setup', () => {
+    /** A computer with Tailscale, in the state that a test gives it. */
+    let ts: { file?: string; state: string; phones: { OS: string; Online: boolean }[]; served: object; turns: boolean }
+    let [asked, answers, ran]: [string[], string[], string[]] = [[], [], []]
+    const mine = () => ({ TCP: { 443: { HTTPS: true } }, Web: { [`${HOST}:443`]: { Handlers: { '/': { Proxy: `http://127.0.0.1:${phonePort}` } } } } })
+    beforeEach(() => {
+      ts = { file: 'tailscale', state: 'Running', phones: [{ OS: 'iOS', Online: true }], served: {}, turns: true }
+      ;[asked, answers, ran] = [[], [], []]
+      vi.spyOn(world, 'find').mockImplementation(() => ts.file)
+      vi.spyOn(world, 'ask').mockImplementation(async (q) => (asked.push(q), answers.shift() ?? 'stop'))
+      vi.spyOn(world, 'run').mockImplementation((_, args) => {
+        ran.push(args.join(' '))
+        if (args[0] === 'status') return { status: 0, stdout: JSON.stringify({ BackendState: ts.state, Self: { DNSName: `${HOST}.` }, Peer: Object.fromEntries(ts.phones.map((p, i) => [i, p])) }) }
+        if (args[1] === 'status') return { status: 0, stdout: JSON.stringify(ts.served) }
+        if (ts.turns) ts.served = mine()
+        return { status: ts.turns ? 0 : 1, stdout: '' }
+      })
+    })
+    const changed = () => ran.filter((r) => !r.includes('status'))
+
+    it('goes from nothing to a page that a phone can use, and can be run again', async () => {
+      expect(await person(() => runPasskey(['remove', 'laptop']), laptop)).toBe(0)
+      answers = ['']
+      vi.mocked(browser.open).mockClear()
+      stop = new AbortController()
+      const done = person(() => runPhone([], stop!.signal), laptop)
+      const m = await until(/this code: (\d{4}) (\d{4})/)
+      expect(said.text).toMatch(/▀|▄|█/)
+      const { make } = await json(post('/pair', { code: m[1]! + m[2]! }))
+      cookie = (await post('/pair', { made: made(phone, make.challenge) })).cookie!.split(';')[0]!
+      await until(/Ctrl\+C/)
+      expect(changed()).toEqual([`serve --bg ${phonePort}`])
+      // The passkey that was just made is proof enough: one look at the computer, not two.
+      expect(browser.open).toHaveBeenCalledTimes(1)
+      await gate(RISKY)
+      expect((await allow((await calls())[0]!)).say).toBe('Allowed once.')
+      stop.abort()
+      expect(await done).toBe(0)
+      ;[ran, asked] = [[], []]
+      stop = new AbortController()
+      said.text = ''
+      const again = runPhone(['setup'], stop.signal)
+      await until(/Paired already[^]*Ctrl\+C/)
+      stop.abort()
+      expect([await again, changed(), asked]).toEqual([0, [], []])
+      // Alone, the command now only starts the page.
+      stop = new AbortController()
+      said.text = ''
+      const alone = runPhone([], stop.signal)
+      await until(/Ctrl\+C/)
+      stop.abort()
+      expect([await alone, said.text.includes('1 of 4')]).toEqual([0, false])
+    })
+
+    it('waits while the person installs, connects and turns on Tailscale, and goes on by itself', async () => {
+      ts = { ...ts, file: undefined, state: 'NeedsLogin', phones: [] }
+      const steps = [() => undefined, () => (ts.file = 'tailscale'), () => (ts.state = 'Running'), () => (ts.phones = [{ OS: 'iOS', Online: false }]), () => (ts.phones[0]!.Online = true)]
+      vi.spyOn(world, 'wait').mockImplementation(async () => void steps.shift()!())
+      answers = ['no']
+      said.text = ''
+      expect(await runPhone([])).toBe(1)
+      for (const t of ['tailscale.com/download', 'Open Tailscale, sign in', 'to get the app', 'Open the Tailscale app on your phone', '3 of 4', 'not turned on. Nothing was changed']) expect(said.text).toContain(t)
+      // It says each thing once, however long that takes.
+      expect(said.text.split('Install it from').length).toBe(2)
+      expect([steps.length, asked.length, changed()]).toEqual([0, 1, []])
+    })
+
+    it('changes nothing when the address is public, in use, or Tailscale says no', async () => {
+      const cases: [object, RegExp][] = [
+        [{ ...mine(), AllowFunnel: { [`${HOST}:443`]: true } }, /Funnel makes .* public/],
+        [{ Web: { [`${HOST}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:3000' } } } } }, /already serves something else/],
+        [{ Web: { [`${HOST}:443`]: { Handlers: { ...mine().Web[`${HOST}:443`]!.Handlers, '/x': { Proxy: 'http://127.0.0.1:3000' } } } } }, /already serves something else/],
+        [{ TCP: { 443: { TCPForward: 'localhost:1' } } }, /already serves something else/],
+      ]
+      for (const [served, words] of cases) {
+        ;[ts.served, answers, said.text] = [served, ['y'], '']
+        expect([await runPhone(['setup']), changed()]).toEqual([1, []])
+        expect(said.text).toMatch(words)
+      }
+      ;[ts.served, ts.turns, answers, said.text] = [{}, false, ['y'], '']
+      expect(await runPhone(['setup'])).toBe(1)
+      expect(said.text).toContain('did not turn the address on')
+      expect(existsSync(join(dir, 'phones.json'))).toBe(false)
+      expect(await runPhone(['setup', 'a b'])).toBe(2)
+    })
+  })
+
+  it('stops one agent, until the person unlocks it at the computer', async () => {
+    await pair()
+    await serve()
+    await gate(RISKY)
+    await gate('terraform destroy b')
+    const [b, a] = await calls()
+    expect((await allow(a!)).say).toBe('Allowed once.')
+    const mine = cookie
+    cookie = ''
+    expect((await post('/stop', { id: b!.id, mac: b!.mac })).status).toBe(404)
+    cookie = mine
+    expect((await json(post('/stop', { id: b!.id, mac: 'x' }))).say).toContain('Refused')
+    expect((await gate('git status')).code).toBe(0)
+    expect((await json(post('/stop', { id: b!.id, mac: b!.mac }))).say).toContain('Stopped')
+    expect([await calls(), await outcome(b!.id, 0)]).toEqual([[], 'denied'])
+    // Not even what was allowed before, or what only reads.
+    for (const command of [RISKY, 'git status']) {
+      const r = await gate(command)
+      expect([r.code, r.stdout, r.stderr]).toEqual([2, '', expect.stringContaining(`[airlock.session.stopped] DENY: A person stopped this session`)])
+      expect(r.stderr).toContain(`session reset ${b!.id}`)
+    }
+    expect((await hook('Read', { file_path: join(work, 'a') })).code).toBe(2)
+    expect([await calls(), await outcome(b!.id, 0)]).toEqual([[], 'denied'])
+    expect((await hook('Bash', { command: 'git status' }, work, 'another')).code).toBe(0)
+    expect(await reset(b!.id)).toBe(0)
+    expect(said.text).toContain('Unlocked')
+    expect((await gate('git status')).code).toBe(0)
+  })
+
+  it('leaves out a request whose text was changed afterwards', async () => {
+    await pair()
+    await serve()
+    await gate(RISKY)
+    const file = join(dir, 'asks', readdirSync(join(dir, 'asks'))[0]!)
+    writeFileSync(file, readFileSync(file, 'utf8').replace('terraform destroy', 'terraform plan'))
+    expect(await calls()).toEqual([])
+  })
+
+  it('pairs only with the code, after the computer’s own passkey', async () => {
+    expect(await person(() => runPhone(['add', 'x', '--address', ADDRESS]), newKey())).toBe(1)
+    expect(said.text).toContain('not one of yours')
+    const done = person(() => runPhone(['add', 'x', '--address', ADDRESS]), laptop)
+    const m = await until(/this code: (\d{4}) (\d{4})/)
+    const wrong = m[1]! + m[2]! === '00000000' ? '11111111' : '00000000'
+    // Without the code there is no challenge, and an answer that comes without one is ignored.
+    expect((await post('/pair', { made: made(phone, 'x') })).status).toBe(404)
+    for (let i = 0; i < 5; i++) expect((await json(post('/pair', { code: wrong }))).make).toBeUndefined()
+    expect([await done, said.text]).toEqual([1, expect.stringContaining('wrong too often')])
+    expect(JSON.parse(readFileSync(join(dir, 'passkeys.json'), 'utf8'))).toHaveLength(1)
+    for (const bad of ['http://laptop.example.ts.net', 'https://localhost', 'https://10.0.0.1', `${ADDRESS}/a`, 'x']) expect(await runPhone(['add', 'x', '--address', bad]), bad).toBe(2)
+  })
+
+  it('never leaves a phone as the only passkey, and an agent cannot use the command', async () => {
+    await pair()
+    expect([await person(() => runPasskey(['remove', 'laptop']), laptop), said.text]).toEqual([1, expect.stringContaining('Remove your phones first')])
+    for (const [c, code] of [['airlock phone serve', 2], [`npx @victorydriveventures/airlock-mcp phone add x --address ${ADDRESS}`, 2], ['airlock phone list', 0]] as const) expect((await gate(c)).code, c).toBe(code)
+    expect((await run(entry, ['phone', 'serve'], '', {})).stderr).toContain('in a terminal')
+  })
+})

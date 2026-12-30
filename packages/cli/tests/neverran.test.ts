@@ -2,6 +2,7 @@
 import { appendFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { oneConnection } from '../src/neverran'
 import { buildPackage, run, tempDir } from './helpers'
 
 let entry = '', state = '', transcript = ''
@@ -28,6 +29,57 @@ const refusal = (id: string, more: Extra = {}) => ({ type: 'user', toolDenialKin
 const record = (line: object | string) => appendFileSync(transcript, `${typeof line === 'string' ? line : JSON.stringify(line)}\n`)
 const DOWNLOAD = 'curl -s https://a.example.com/x'
 const plain = () => ask('npm run build')
+
+describe('a curl that never reached its site', () => {
+  const failed = (id: string, code: number, more: Extra = {}) => ({ type: 'user', toolUseResult: `Error: Exit code ${code}\n000`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: `Exit code ${code}\n000` }] }, ...more })
+
+  it('keeps no lock, whether or not a hook saw the failure too', async () => {
+    for (const code of [6, 7, 35]) {
+      state = tempDir()
+      const { id, payload } = await ask(`date; ${DOWNLOAD} -m 9 -w '\\n%{http_code}\\n'`)
+      expect((await plain()).ok).toBe(false)
+      if (code !== 6) await ran(payload, 'PostToolUseFailure')
+      record(failed(id, code))
+      const next = await plain()
+      expect([code, next.ok, next.said]).toEqual([code, true, ''])
+    }
+    // The next one that does reach its site locks as always.
+    await ran((await ask(DOWNLOAD)).payload)
+    expect((await plain()).ok).toBe(false)
+  }, 60_000)
+
+  it('stays locked when something may have come in', async () => {
+    const cases: [what: string, command: string, line: (id: string) => object, event?: string][] = [
+      ['a page that answered with an error', DOWNLOAD, (id) => failed(id, 22)],
+      ['a page that stopped half way', DOWNLOAD, (id) => failed(id, 28)],
+      ['two addresses', `${DOWNLOAD} https://b.example.com/`, (id) => failed(id, 7)],
+      ['a download before it', `curl -s https://b.example.com; ${DOWNLOAD}`, (id) => failed(id, 7)],
+      ['a record of success', DOWNLOAD, (id) => failed(id, 7, { message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: false, content: 'x' }] } })],
+      ['the words in what it printed', DOWNLOAD, (id) => failed(id, 7, { toolUseResult: { stdout: 'Error: Exit code 7' } })],
+      ['it ran after all', DOWNLOAD, (id) => failed(id, 7), 'PostToolUse'],
+    ]
+    for (const [what, command, line, event] of cases) {
+      state = tempDir()
+      const { id, payload } = await ask(command)
+      if (event) await ran(payload, event)
+      record(line(id))
+      expect([what, (await plain()).ok]).toEqual([what, false])
+    }
+  }, 60_000)
+
+  it('knows one plain curl from everything else', () => {
+    for (const c of [DOWNLOAD, `cd /tmp && ${DOWNLOAD}`, `date\ntailscale status; ${DOWNLOAD} 2>&1`, 'curl -sS -m 5 -o /dev/null https://a.com/x?y=1 2>/dev/null', 'curl -s -X POST -H "accept: a/b" -d \'{"a":1}\' https://a.com',
+      // A check as an agent writes it: a program in a variable, a pipe, and this computer's own page first.
+      `T="/c/Program Files/Tailscale/tailscale.exe"; date; "$T" serve status; echo "--- port"; netstat -ano | grep -E ":47616 "; curl -s -o /dev/null -w "%{http_code}\\n" http://127.0.0.1:47616/; ${DOWNLOAD}`,
+    ]) expect([c, oneConnection(c)]).toEqual([c, true])
+    for (const c of [
+      `${DOWNLOAD}; true`, `${DOWNLOAD} | head`, `${DOWNLOAD} || true`, `${DOWNLOAD} &`, `for i in 1 2; do ${DOWNLOAD}; done`, `echo $(curl -s https://b.com); ${DOWNLOAD}`,
+      `trap "exit 7" EXIT; ${DOWNLOAD}`, `"trap" "exit 7" EXIT; ${DOWNLOAD}`, `alias curl=x; ${DOWNLOAD}`, `curl() { x; }; ${DOWNLOAD}`, `. ./env; ${DOWNLOAD}`, `PATH=. ; ${DOWNLOAD}`, `HTTPS_PROXY=x ${DOWNLOAD}`, `wget https://b.com; ${DOWNLOAD}`, `./x.sh; ${DOWNLOAD}`, `${DOWNLOAD}; exit 7`,
+      `T=trap; $T "exit 7" EXIT; ${DOWNLOAD}`, `$T x; ${DOWNLOAD}`, `T=$X; $T; ${DOWNLOAD}`, `echo "$(curl -s https://b.com)"; ${DOWNLOAD}`, `echo x | ${DOWNLOAD}`, `date & ${DOWNLOAD}`, `CURL_HOME=x; ${DOWNLOAD}`, `echo 'a; ${DOWNLOAD}`, `echo x > ~/.curlrc; ${DOWNLOAD}`, `curl -s "$U"; ${DOWNLOAD}`,
+      'curl -sL https://a.com', 'curl -si https://a.com', 'curl -v https://a.com', 'curl -s -D - https://a.com', 'curl --retry 2 https://a.com', 'curl -K x https://a.com', 'curl -d @x https://a.com', 'curl https://a.com/{a,b}', 'curl "https://a.com/[1-3]"', 'curl "$U"', 'curl -x p https://a.com', 'curl a.com', './curl https://a.com', undefined, ['curl'],
+    ]) expect([c, oneConnection(c)]).toEqual([c, false])
+  })
+})
 
 describe('a call that something else refused', () => {
   it('locks at first, and no longer once Claude Code has recorded that it never ran', async () => {

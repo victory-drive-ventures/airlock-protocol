@@ -8,6 +8,7 @@ import { buildReceipt } from '../../../src/wire/index'
 import { sessionKey } from './gate'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
 import { addSources, addTaint, dropOldMessages, markTouched, readMessages, readPeers, readSources, readTaint, restrictive, rootOf, wasTouched, writeMessage, writePeer, writePending } from './state'
+import { APP_MESSAGE } from './toolmap'
 import { moved, shown, UNKNOWN, untrusted } from './trust'
 
 const OUTSIDE = 'UNTRUSTED_EXTERNAL'
@@ -16,8 +17,12 @@ const RECENT = 24 * 3_600_000
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const plain = (s: string): string => s.replace(/\r\n?/g, '\n').trim()
 
-/** What Claude Code's `SendMessage` sends, and to whom. */
-export function messageOf(tool: string, args: unknown): { to: string; text: string } | undefined {
+/**
+ * What Claude Code's `SendMessage` sends, and to whom. The desktop app's own tool gets a note too, but no `to`: nobody has seen yet how its
+ * messages arrive, so a locked session may not send one on the promise that the lock goes with it.
+ */
+export function messageOf(tool: string, args: unknown): { to?: string; text: string } | undefined {
+  if (tool === APP_MESSAGE) return isObject(args) && typeof args.message === 'string' ? { text: plain(args.message) } : undefined
   if (tool !== 'SendMessage' || !isObject(args) || typeof args.to !== 'string') return
   const { message = '' } = args
   return { to: args.to.trim(), text: plain(typeof message === 'string' ? message : JSON.stringify(message)) }

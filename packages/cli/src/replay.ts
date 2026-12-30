@@ -5,7 +5,7 @@ import { canonicalStringify, sha256Hex } from '@airlock/tarmac'
 import type { Decision, PolicyInput } from '../../../spec/airlock-pep'
 import type { LedgerEntry } from '../../../src/lib/ledger'
 import { CONTROL, EGRESS } from './inspect'
-import { envPath, type Evaluate, loadPolicy } from './gate'
+import { envPath, type Evaluate, loadPolicy, STOPPED } from './gate'
 import { oneLine, out } from './io'
 import { replayLease } from './lease'
 import { LATE_EDIT } from './observe'
@@ -63,6 +63,10 @@ export async function runReplay(args: readonly string[]): Promise<number> {
     const agrees = again === lease.refused
     say(agrees ? '\nThe policy allowed this call, but the lease of the helper agent did not cover it. The saved lease gives the same result.' : `\nThe saved lease gives a DIFFERENT result (${again}). A limit that was tightened after the lease was signed can cause that.`)
     return agrees ? 0 : 1
+  }
+  if (recorded.reason_code === STOPPED) {
+    say('\nA person had stopped this session from their phone, so nothing could run in it. The policy did not decide this.')
+    return 0
   }
   const rights = lease?.parent && lease.requested ? { parent_capabilities: lease.parent, requested_capabilities: lease.requested } : {}
   const held = content === 'destructive' || content === 'agent_settings'

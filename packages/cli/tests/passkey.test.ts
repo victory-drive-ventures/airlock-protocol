@@ -184,6 +184,107 @@ describe('approvals with a passkey', () => {
     expect(await after(project)).toBe(2)
   })
 
+  it('trusts official documentation or Context7 in one project, and nothing beyond what was signed', async () => {
+    const project = join(tempDir(), 'app')
+    execFileSync('git', ['init', '-q', project])
+    const trust = (...args: string[]) => runSites(args, project)
+    let n = 0
+    const after = async (tool: string, input: object) => {
+      const session_id = `docs${n++}`
+      const hook = (tool_name: string, tool_input: object) => run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id, tool_use_id: `${session_id}-${n++}`, cwd: project, tool_name, tool_input }), {})
+      expect((await hook(tool, input)).code).toBe(0)
+      return (await hook('Bash', { command: 'echo x > y' })).code
+    }
+    const page = (url: string) => after('WebFetch', { url, prompt: 'p' })
+    const lookup = () => after('mcp__context7__query-docs', { libraryId: '/a/b', query: 'q' })
+    expect((await run(entry, ['service', 'add', 'context7'], '', {})).code).toBe(0)
+    const k = newKey()
+    await enroll(k)
+    for (const a of [['service', 'github'], ['service'], ['docs', '--days', '91'], ['docs', 'x']]) expect((await person(() => trust(...a), async () => undefined)).code, a.join(' ')).toBe(2)
+    expect([await page('https://nodejs.org/api/fs.html'), await lookup()]).toEqual([2, 2])
+    let shown = ''
+    const agree = (...a: string[]) => person(() => trust(...a), async (d, post) => { shown = d.text; await post(signed(k, d.sign!.challenge)) })
+    expect((await agree('docs')).code).toBe(0)
+    expect(shown).toMatch(/nodejs\.org[^]*docs\.github\.com|docs\.github\.com[^]*nodejs\.org/)
+    expect([await page('https://nodejs.org/api/fs.html'), await page('https://github.com/a'), await page('https://nodejs.org.evil.example/'), await lookup()]).toEqual([0, 2, 2, 2])
+    // A site added to the list afterwards was never signed.
+    const file = join(dir, 'trusted-sites.json')
+    const text = readFileSync(file, 'utf8')
+    writeFileSync(file, text.replace('"https://nodejs.org",', '"https://nodejs.org", "https://evil.example",'))
+    expect(await page('https://nodejs.org/api/fs.html')).toBe(2)
+    writeFileSync(file, text)
+    expect((await agree('service', 'context7')).code).toBe(0)
+    expect(shown).toMatch(/Anyone can add a library to Context7/)
+    expect(await lookup()).toBe(0)
+    const gh = (path: string) => after('Bash', { command: `curl -s https://api.github.com/repos/${path}` })
+    expect(await gh('Me/app/commits')).toBe(2)
+    expect((await agree('github', 'Me')).code).toBe(0)
+    expect(shown).toMatch(/Owner on GitHub: me\n[^]*Not covered: issues/)
+    expect([await gh('Me/app/commits'), await gh('me/app/issues'), await gh('you/app/commits')]).toEqual([0, 2, 2])
+    expect((await person(() => trust('github', 'a/b'), async () => undefined)).code).toBe(2)
+    said.text = ''
+    await trust('list')
+    expect(said.text).toMatch(/^docs  until .*\ncontext7  until .*\ngithub:me  until /)
+    expect(await trust('remove', 'github:me')).toBe(0)
+    expect(await gh('me/app/commits')).toBe(2)
+    expect([await trust('remove', 'docs'), await trust('remove', 'context7')]).toEqual([0, 0])
+    expect([await page('https://nodejs.org/api/fs.html'), await lookup()]).toEqual([2, 2])
+  })
+
+  it('trusts a site in the person\'s own repositories inside a project too, and in no others', async () => {
+    const top = join(tempDir(), 'work')
+    const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b.c', ...a], { cwd, stdio: 'pipe' })
+    const repo = (name: string, remote?: string) => {
+      const at = join(top, name)
+      execFileSync('git', ['init', '-q', at])
+      if (remote) git(at, 'remote', 'add', 'origin', remote)
+      return at
+    }
+    const outer = repo('.', 'git@github.com:me/work.git')
+    const [mine, deep, same] = [repo('mine'), repo('mine/deep'), repo('same', 'https://github.com/Me/other')]
+    const not = { theirs: repo('theirs', 'https://github.com/them/x'), local: repo('local', join(top, 'theirs')), hidden: repo('hidden'), theirsToo: repo('theirs/inner'), dep: repo('node_modules/dep'), beside: join(tempDir(), 'beside') }
+    execFileSync('git', ['init', '-q', not.beside])
+    writeFileSync(join(not.hidden, '.git/config'), '[include]\n path = more\n')
+    // A worktree of an inner repository lives elsewhere. A file that only says so does not make a folder one.
+    git(mine, 'commit', '-q', '--allow-empty', '-m', 'x')
+    const tree = join(tempDir(), 'tree')
+    git(mine, 'worktree', 'add', '-q', tree)
+    const fake = tempDir()
+    copyFileSync(join(tree, '.git'), join(fake, '.git'))
+    const k = newKey()
+    await enroll(k)
+    let n = 0
+    const after = async (cwd: string, url = 'https://docs.example.com/a') => {
+      const session_id = `i${n++}`
+      const call = (kind: string, event: string, v: object) => run(entry, [kind, '--hook', event, ...(kind === 'gate' ? ['--fail-closed'] : []), '--agent', 'claude-code'], JSON.stringify({ session_id, cwd, tool_use_id: `${session_id}-${n++}`, ...v }), { AIRLOCK_STATE_DIR: dir, AIRLOCK_PASSKEY_PORT: String(port) })
+      const page = { tool_name: 'WebFetch', tool_input: { url, prompt: 'p' } }
+      await call('gate', 'pre-tool-use', page)
+      await call('observe', 'post-tool-use', { ...page, tool_response: 'x' })
+      return (await call('gate', 'pre-tool-use', { tool_name: 'Bash', tool_input: { command: 'echo x > y' } })).code
+    }
+    let shown = ''
+    expect((await person(() => runSites(['site', 'docs.example.com'], outer), async (d, post) => { shown = d.text; await post(signed(k, d.sign!.challenge)) })).code).toBe(0)
+    const [covered, others] = shown.split('Not covered')
+    for (const r of ['mine', 'mine/deep', 'same']) expect(covered!.split(/\n|: /), r).toContain(r)
+    for (const r of ['theirs', 'local', 'hidden', 'theirs/inner']) expect(others!.split(/\n|: /), r).toContain(r)
+    const all = async (folders: object) => Object.fromEntries(await Promise.all(Object.entries(folders).map(async ([name, at]) => [name, await after(at as string)])))
+    expect(await all({ outer, mine, deep, same, tree })).toEqual({ outer: 0, mine: 0, deep: 0, same: 0, tree: 0 })
+    expect(await all({ ...not, fake })).toEqual({ theirs: 2, local: 2, hidden: 2, theirsToo: 2, dep: 2, beside: 2, fake: 2 })
+    // The signature covers it, so an older trust stays with its own project, and nobody can widen one.
+    const file = join(dir, 'trusted-sites.json')
+    const [site] = JSON.parse(readFileSync(file, 'utf8')) as [Record<string, unknown>]
+    writeFileSync(file, JSON.stringify([{ ...site, inside: undefined }]))
+    expect(await all({ outer, mine })).toEqual({ outer: 2, mine: 2 })
+    // Trust in an inner one never reaches outwards.
+    writeFileSync(file, '[]')
+    expect((await person(() => runSites(['site', 'docs.example.com'], mine), approveWith(k))).code).toBe(0)
+    expect(await all({ outer, mine, deep, same })).toEqual({ outer: 2, mine: 0, deep: 0, same: 2 })
+    // The list of official documentation reaches as far as a site does.
+    const node = 'https://nodejs.org/api/fs.html'
+    expect((await person(() => runSites(['docs'], outer), approveWith(k))).code).toBe(0)
+    expect(await Promise.all([outer, mine, not.theirs, not.beside].map((at) => after(at, node)))).toEqual([0, 0, 2, 2])
+  })
+
   it('refuses an approval that no passkey signed, or that was changed afterwards', async () => {
     const k = newKey()
     await enroll(k)

@@ -22,6 +22,15 @@ it('lists only commands the package accepts', () => {
   }
 })
 
+it('says for every command that it is free', () => {
+  const free = readFileSync('LICENSING.md', 'utf8').split('\n').filter((l) => /^\| .* \| Yes \| +\| +\|$/.test(l)).join('\n')
+  const names = new Set([...[...USAGE.matchAll(/^ {2}airlock ([a-z]+)/gm)].map((m) => m[1]!), ...COMMANDS.map((c) => /airlock-mcp ([a-z]+)/.exec(c.command)?.[1] ?? []).flat()])
+  expect(names.size).toBeGreaterThan(12)
+  for (const name of names) expect(free, name).toMatch(new RegExp(`\`[^\`]*\\b${name}\\b`))
+  // And nothing here asks for one.
+  expect(source).not.toMatch(/licen[cs]e.?key|LICENSE_KEY|trial (?:period|expired)|upgrade to/i)
+})
+
 it('gives the number of services the package has rules for', () => {
   const { services } = JSON.parse(readFileSync('src/lib/services.json', 'utf8')) as { services: unknown[] }
   for (const file of ['src/lib/docs.ts', 'src/components/GuidePanel.tsx']) expect(readFileSync(file, 'utf8').match(/rules for (\d+)/)?.[1], file).toBe(String(services.length))

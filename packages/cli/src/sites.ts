@@ -2,14 +2,16 @@
 // `airlock trust site`: a site that a person trusts in one project, for some days, so that reading it does not lock each new session there.
 // Whoever can write on that site can instruct the agent, so this takes a passkey, and never covers a site where strangers write.
 import { randomBytes } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { SERVICES, toolPrefixes } from '../../../src/lib/services'
 import { buildReceipt } from '../../../src/wire/index'
 import { terminal } from './approve'
-import { repoOf } from './coverage'
+import { repoName, repoOf } from './coverage'
 import { inside } from './inspect'
 import { err, GateError, oneLine, option, out } from './io'
-import { confirmed, hasPasskeys, signedBy } from './passkey'
+import { confirmed, hasPasskeys, inWords, signedBy, type What } from './passkey'
 import { visible } from './pin'
 import { readSites, writePending, writeSites, type SiteTrust } from './state'
 
@@ -40,20 +42,114 @@ export function projectOf(folder: unknown): string | undefined {
     return
   }
 }
+/**
+ * Documentation that its makers publish themselves, each under a name of its own. A site with a forum, comments, or answers from readers is
+ * not here, and neither is one for the packages of others. Nothing here is trusted until a person trusts the list in a project.
+ */
+export const DOCS: readonly string[] = [
+  'code.claude.com platform.claude.com modelcontextprotocol.io docs.github.com docs.npmjs.com docs.docker.com',
+  'nodejs.org docs.python.org go.dev doc.rust-lang.org www.typescriptlang.org docs.oracle.com',
+  'react.dev nextjs.org vite.dev vitest.dev playwright.dev tailwindcss.com docs.astral.sh',
+  'developers.cloudflare.com docs.aws.amazon.com docs.stripe.com kubernetes.io www.openpolicyagent.org developers.docusign.com docs.slack.dev',
+  'www.w3.org www.rfc-editor.org csrc.nist.gov',
+].flatMap((l) => l.split(' ')).map((h) => `https://${h}`)
+const DOCS_LIST = 'docs:official'
+const CONTEXT7 = 'service:context7'
+const context7 = toolPrefixes(SERVICES.find((s) => s.id === 'context7')!).map((p) => `service ${p.slice('mcp__'.length, -'__'.length)}`)
+/** An owner on GitHub: only the pages that `ownerPage` knows, which strangers cannot write. */
+const OWNER = /^github:([a-z0-9](?:[a-z0-9-]{0,38}))$/
+export const isContext7 = (source: string): boolean => context7.includes(source)
+/** Who a repository's remotes belong to, such as `github.com/me`. Undefined when that is not certain. */
+function owners(repo: string): Set<string> | undefined {
+  const text = readFileSync(join(repo, 'config'), 'utf8')
+  // Another file could name more remotes.
+  if (/^\s*\[include/im.test(text)) return
+  const all = new Set<string>()
+  for (const m of text.matchAll(/(?:^|\])[ \t]*(?:push)?url[ \t]*=[ \t]*(.*)$/gim)) {
+    const at = /^"?(?:(?:https?|ssh|git):\/\/(?:[^@/\s"]*@)?([\w.-]+)(?::\d+)?\/|(?:[\w.-]+@)([\w.-]+):\/?)([\w.-]+)\/[^\s"]+"?\s*$/i.exec(m[1]!)
+    if (!at) return
+    all.add(`${at[1] ?? at[2]}/${at[3]}`.toLowerCase())
+  }
+  return all
+}
+/** Whether a repository inside another one is the person's own too: it has no remote, or only remotes of the same owner. */
+function own(repo: string, around: string): boolean {
+  try {
+    const mine = owners(repo)
+    if (!mine?.size) return mine !== undefined
+    const theirs = owners(around)
+    return theirs !== undefined && [...mine].every((o) => theirs.has(o))
+  } catch {
+    return false
+  }
+}
+/** The projects around this folder's own one that can share their trust with it, nearest first. */
+export function projectsAround(folder: unknown): string[] {
+  const repo = projectOf(folder)
+  // A submodule is kept inside the other repository's `.git`, and is often someone else's.
+  if (repo === undefined || basename(repo) !== '.git') return []
+  const found: string[] = []
+  try {
+    const top = repoOf(folder as string)!.top
+    const link = join(top, '.git')
+    // A folder elsewhere counts when the repository itself lists it as its worktree. A file in the folder alone could name any repository.
+    if (statSync(link).isFile()) {
+      const to = resolve(top, /^gitdir: (.+)$/m.exec(readFileSync(link, 'utf8'))![1]!.trim())
+      if (repoName(resolve(to, readFileSync(join(to, 'gitdir'), 'utf8').trim())) !== repoName(link)) return []
+    }
+    let inner = repo
+    for (;;) {
+      const around = projectOf(dirname(dirname(inner)))
+      if (around === undefined || around === inner || basename(around) !== '.git' || !inside(dirname(around), dirname(inner)) || /(?:^|[\\/])node_modules[\\/]/.test(relative(dirname(around), inner)) || !own(inner, around)) return found
+      found.push(around)
+      inner = around
+    }
+  } catch {
+    return found
+  }
+}
+/** The repositories inside a project, to show the person which ones its trust covers now. */
+function reposIn(project: string): { covered: string[]; not: string[] } {
+  const top = dirname(project)
+  const result = { covered: [] as string[], not: [] as string[] }
+  let left = 5000
+  const walk = (dir: string, depth: number): void => {
+    let names
+    try {
+      names = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const n of names) {
+      if (!n.isDirectory() || n.name.startsWith('.') || n.name === 'node_modules' || --left < 0) continue
+      const at = join(dir, n.name)
+      if (existsSync(join(at, '.git'))) (projectsAround(at).includes(project) ? result.covered : result.not).push(relative(top, at).replace(/\\/g, '/'))
+      if (depth < 5) walk(at, depth + 1)
+    }
+  }
+  if (basename(project) === '.git') walk(top, 1)
+  return result
+}
 /** The names of shared tools often start like this, also on a company's own site. */
 const SHARED = /^(?:gist|forum|forums|community|discuss|wiki|mail|webmail|chat|paste|s3)\./
 const open = (host: string): boolean => STRANGERS.test(host) || HOSTING.test(host) || SHARED.test(host)
 /** Only a website under its own name. Who writes in a connected service, AirLock cannot tell. */
 export const mayTrust = (source: string): boolean => /^https:\/\/[a-z0-9.-]+\.[a-z][a-z0-9-]*(?::\d+)?$/.test(source) && !open(new URL(source).hostname)
-const signed = ({ origin, project, until, id }: SiteTrust): object => ({ v: 1, kind: 'site.trust', origin, project, until, id })
+/** The list is signed too, so a newer AirLock with a longer one does not widen what a person agreed to. */
+const signed = ({ origin, project, until, id, inside, sites }: SiteTrust): object => ({ v: 1, kind: 'site.trust', origin, project, until, id, ...(inside && { inside }), ...(sites && { sites }) })
+/** What a person's trust covers. A site that a newer AirLock took off its list is out. */
+const covers = (s: SiteTrust): readonly string[] => (s.origin === DOCS_LIST ? (s.sites ?? []).filter((d) => DOCS.includes(d)) : s.origin === CONTEXT7 ? context7 : OWNER.test(s.origin) ? [s.origin.replace(':', ' ')] : mayTrust(s.origin) ? [s.origin] : [])
+const named = (s: SiteTrust): string => (s.origin === DOCS_LIST ? 'docs' : s.origin === CONTEXT7 ? 'context7' : OWNER.test(s.origin) ? s.origin : new URL(s.origin).host)
 const running = (s: SiteTrust): boolean => Date.now() < s.until && s.until < Date.now() + (MOST_DAYS + 1) * 86_400_000
 
-/** The sites a person trusts in the project this call runs in. Only a passkey's signature counts. */
+/** The sites a person trusts in the project this call runs in, or in one around it. Only a passkey's signature counts. */
 export async function trustedSites(folder: unknown): Promise<string[]> {
   const all = readSites().filter(running)
   const project = all.length ? projectOf(folder) : undefined
+  if (project === undefined) return []
+  const around = all.some((s) => s.inside === true && s.project !== project) ? projectsAround(folder) : []
   const good: string[] = []
-  for (const s of all) if (s.project === project && mayTrust(s.origin) && (await signedBy(signed(s), s.proof))) good.push(s.origin)
+  for (const s of all) if ((s.project === project || (s.inside === true && around.includes(s.project))) && covers(s).length && (await signedBy(signed(s), s.proof))) good.push(...covers(s))
   return good
 }
 
@@ -66,18 +162,22 @@ function originOf(name: string): string {
   return url.origin
 }
 
-/** `airlock trust site <host> [--days <n>]`, `airlock trust list`, `airlock trust remove <host>`. */
+/** The project's folder, for a person to read. */
+const place = (project: string): string => (basename(project) === '.git' ? dirname(project) : project)
+const some = (names: readonly string[]): string => [...names.slice(0, 12), ...(names.length > 12 ? [`${names.length - 12} more`] : [])].join('\n')
+
+/** `airlock trust site <host> [--days <n>]`, `trust docs`, `trust service context7`, `trust github <owner>`, `airlock trust list`, `airlock trust remove <host>`. */
 export async function runSites(args: readonly string[], folder = process.cwd()): Promise<number> {
   try {
-    const [verb, name = '', ...rest] = args
+    const [verb, name = '', ...rest] = args[0] === 'docs' ? ['docs', 'docs', ...args.slice(1)] : args
     if (verb === 'list' && args.length === 1) {
       const all = readSites().filter(running)
-      out(all.length ? `${all.map((s) => `${new URL(s.origin).host}  until ${new Date(s.until).toISOString().slice(0, 10)}  in ${visible(s.project)}`).join('\n')}\n` : 'No sites are trusted in any project.\n')
+      out(all.length ? `${all.map((s) => `${named(s)}  until ${new Date(s.until).toISOString().slice(0, 10)}  in ${visible(place(s.project))}${s.inside ? ', and your own repositories inside it' : ''}`).join('\n')}\n` : 'No sites are trusted in any project.\n')
       return 0
     }
     if (verb === 'remove' && args.length === 2) {
       const all = readSites()
-      const left = all.filter((s) => new URL(s.origin).host !== name.replace(/^https:\/\//, ''))
+      const left = all.filter((s) => named(s) !== name.replace(/^https:\/\//, ''))
       if (left.length === all.length) throw new Error(`${oneLine(name)} is not trusted in any project`)
       writeSites(left)
       out(`${oneLine(name)} is no longer trusted in any project.\n`)
@@ -85,22 +185,42 @@ export async function runSites(args: readonly string[], folder = process.cwd()):
     }
     const given = option(rest, '--days')
     const days = given === undefined ? DAYS : Number(given)
-    if (verb !== 'site' || !name || !(rest.length === 0 || (rest.length === 2 && given !== undefined)) || !Number.isInteger(days) || days < 1 || days > MOST_DAYS) throw new GateError('usage', `expected: npx @victorydriveventures/airlock-mcp trust (site <host> [--days 1 to ${MOST_DAYS}] | list | remove <host>)`)
-    const origin = originOf(name)
+    if (!(verb === 'site' || verb === 'docs' || (verb === 'service' && name === 'context7') || (verb === 'github' && OWNER.test(`github:${name.toLowerCase()}`))) || !name || !(rest.length === 0 || (rest.length === 2 && given !== undefined)) || !Number.isInteger(days) || days < 1 || days > MOST_DAYS) throw new GateError('usage', `expected: npx @victorydriveventures/airlock-mcp trust (site <host> | docs | service context7 | github <owner>) [--days 1 to ${MOST_DAYS}], trust list, or trust remove (<host> | docs | context7 | github:<owner>)`)
+    const origin = verb === 'docs' ? DOCS_LIST : verb === 'service' ? CONTEXT7 : verb === 'github' ? `github:${name.toLowerCase()}` : originOf(name)
     if (!terminal()) throw new Error('a person has to run this in a terminal')
     const project = projectOf(folder)
     if (!project) throw new Error('run this in the folder of a project that uses Git')
     if (!hasPasskeys()) throw new Error('trusting a site for a whole project takes a passkey, and you have none yet. Add one, then run this again: npx @victorydriveventures/airlock-mcp passkey add <name>')
-    const site: SiteTrust = { id: randomBytes(4).toString('hex'), origin, project, until: Date.now() + days * 86_400_000 }
-    const text = `Site: ${origin}\nProject: ${project}\nFor: ${days} days\n\nSessions in this project may run commands and change files after reading this site.\nAnyone who can write there can then give your agent instructions that AirLock does not stop.\nOnly trust a site where strangers cannot post, also not in comments, reviews or a forum.`
-    out(`${visible(text)}\n\nConfirm it with your passkey.\n`)
-    const proof = await confirmed(signed(site), 'Trust this site in this project?', text)
-    writePending(buildReceipt({ action: 'airlock.site.trust', taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: `A person trusted ${origin} in one project, for ${days} days.`, reason_code: 'airlock.site.trust', blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust:site#${site.id}`))
+    const site: SiteTrust = { id: randomBytes(4).toString('hex'), origin, project, until: Date.now() + days * 86_400_000, inside: true, ...(verb === 'docs' && { sites: DOCS }) }
+    const owner = name.toLowerCase()
+    // What the person signs, in the words of each kind.
+    const kind: { facts: Exclude<What, string>['facts']; title: string; short: string; reading: string; care: string } =
+      verb === 'docs'
+        ? { facts: [['Official documentation', DOCS.map((d) => new URL(d).host).join('\n')]], title: 'Trust these sites?', short: `the official documentation of ${DOCS.length} sites`, reading: 'these sites', care: '' }
+        : verb === 'service'
+          ? { facts: [['Service', 'Context7']], title: 'Trust Context7?', short: 'Context7', reading: 'what it answers', care: '\nAnyone can add a library to Context7 and write its text. Only do this if you accept that.' }
+          : verb === 'github'
+            ? { facts: [['Owner on GitHub', owner], ['In all of their repositories', 'commits, tags, releases, runs of their own pushes, and files on the main branch'], ['Not covered', 'issues, pull requests and comments, which others can write']], title: 'Trust this owner?', short: `what ${owner} publishes on GitHub`, reading: 'these pages', care: '' }
+            : { facts: [['Site', origin]], title: 'Trust this site?', short: new URL(origin).host, reading: 'this site', care: '\nOnly trust a site where strangers cannot post, also not in comments, reviews or a forum.' }
+    const repos = reposIn(project)
+    const what: What = {
+      facts: [
+        ...kind.facts,
+        ['Project', place(project)],
+        ['Your own repositories inside it', repos.covered.length ? `${some(repos.covered)}\nand any you add there later` : 'None now. Any you add there later are covered too.'],
+        ...(repos.not.length ? [['Not covered, because they may be someone else\'s', some(repos.not)] as const] : []),
+        ['For', `${days} days`],
+      ],
+      means: `Sessions there may run commands and change files after reading ${kind.reading}.\nAnyone who can write there can then give your agent instructions that AirLock does not stop.${kind.care}`,
+    }
+    out(`${visible(inWords(what))}\n\nConfirm it with your passkey.\n`)
+    const proof = await confirmed(signed(site), kind.title, what)
+    writePending(buildReceipt({ action: 'airlock.site.trust', taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: `A person trusted ${kind.short} in one project and their own repositories inside it, for ${days} days.`, reason_code: 'airlock.site.trust', blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust:site#${site.id}`))
     writeSites([...readSites().filter((s) => running(s) && !(s.origin === origin && s.project === project)), { ...site, proof }])
-    out(`Trusted ${new URL(origin).host} in this project for ${days} days. To end it: npx @victorydriveventures/airlock-mcp trust remove ${new URL(origin).host}\n`)
+    out(`Trusted ${kind.short} in this project and your own repositories inside it, for ${days} days. To end it: npx @victorydriveventures/airlock-mcp trust remove ${named(site)}\n`)
     return 0
   } catch (e) {
-    err(`airlock trust: ${oneLine((e as Error).message)}\n${args[0] === 'site' ? 'Nothing was saved, so this site is not trusted.\n' : ''}`)
+    err(`airlock trust: ${oneLine((e as Error).message)}\n${['site', 'docs', 'service', 'github'].includes(args[0] ?? '') ? 'Nothing was saved, so nothing more is trusted.\n' : ''}`)
     return e instanceof GateError ? 2 : 1
   }
 }

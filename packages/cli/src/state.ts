@@ -268,6 +268,13 @@ export function markTouched(key: string): void {
 }
 export const wasTouched = (key: string): boolean => existsSync(join(sessionDir(key), 'touched'))
 
+/** A person stopped this session from their phone. The code of the call they were looking at unlocks it, and `session reset` takes this away. */
+export const stopSession = (key: string, code: string): void => writeNew(sessionDir(key), 'stopped', code)
+export function stoppedBy(key: string): string | undefined {
+  const file = join(sessionDir(key), 'stopped')
+  return existsSync(file) ? readFileSync(file, 'utf8') : undefined
+}
+
 const sinceFile = (key: string): string => join(sessionDir(key), 'writes-since')
 /** From now on, every file that changes may hold something this session wrote. */
 export function watchFiles(key: string): void {
@@ -292,6 +299,10 @@ export interface Ask {
   tool: string
   /** The arguments, as JSON. */
   text: string
+  /** The folder it was to run in. */
+  cwd?: string
+  /** The app that asked, as its hook names it. Nothing depends on it. */
+  app?: string
   at: number
   /** What stood in the way. */
   why?: ('outside' | 'destructive' | 'agent_settings' | 'unlisted')[]
@@ -299,6 +310,8 @@ export interface Ask {
   root?: string
   /** A person has answered it. Only its session is kept, so that the same code can still unlock that. */
   used?: true
+  /** The answer was no. */
+  denied?: true
 }
 const asksDir = (): string => join(stateDir(), 'asks')
 const grantsDir = (session = ''): string => join(stateDir(), 'grants', session)
@@ -315,7 +328,8 @@ export function readAsk(id: string): Ask | undefined {
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Ask) : undefined
 }
 /** After the answer nobody needs the arguments. Without them an older AirLock cannot approve the call again either. */
-export const answeredAsk = (ask: Ask): void => writeAsk({ id: ask.id, session: ask.session, mac: ask.mac, tool: ask.tool, text: '', at: ask.at, used: true })
+export const answeredAsk = (ask: Ask, denied = false): void => writeAsk({ id: ask.id, session: ask.session, mac: ask.mac, tool: ask.tool, text: '', at: ask.at, used: true, ...(denied && { denied }) })
+export const readAsks = (): Ask[] => (existsSync(asksDir()) ? readdirSync(asksDir()).flatMap((f) => (/^[0-9a-f]{8}\.json$/.test(f) ? (readAsk(f.slice(0, 8)) ?? []) : [])) : [])
 /** Refused calls hold arguments, so they do not stay. */
 export function dropOldAsks(minutes: number): void {
   if (existsSync(asksDir())) for (const f of readdirSync(asksDir())) if (Date.now() - statSync(join(asksDir(), f)).mtimeMs > minutes * 60_000) rmSync(join(asksDir(), f), { force: true })
@@ -328,6 +342,8 @@ export interface Grant {
   id: string
   until: number
   proof?: StepUpCounterSignature
+  /** What the same signature trusts, when it came from a phone. */
+  trust?: { sources: string[]; until: number }
 }
 export const writeGrant = (session: string, mac: string, grant: Grant): void => writeNew(grantsDir(session), `${mac}.once`, JSON.stringify(grant))
 /**
@@ -379,9 +395,14 @@ export function readTrusts<T>(session: string): T[] {
 /** A site that a person trusts in one project. The passkey's signature covers every other field. */
 export interface SiteTrust {
   readonly id: string
+  /** A site, or `docs:official`, `service:context7` or `github:<owner>`. */
   readonly origin: string
+  /** For `docs:official`: the sites that the person saw. */
+  readonly sites?: readonly string[]
   readonly project: string
   readonly until: number
+  /** Also in the person's own repositories inside the project. Trust from before 0.1.21 does not have it, and keeps to its project. */
+  readonly inside?: true
   readonly proof?: StepUpCounterSignature
 }
 const sitesFile = (): string => join(stateDir(), 'trusted-sites.json')
@@ -406,7 +427,23 @@ export interface Passkey {
   /** Whether it can be copied to other devices. */
   synced: boolean
   added: string
+  /** Of a phone's passkey: the address of the page it signs on. */
+  address?: string
 }
+
+/** The paired phones: which passkey each has, and the hash of the cookie with which it may look at the refused calls. */
+export interface Phone {
+  id: string
+  token: string
+  /** Where this browser gets its alerts, once the person has turned them on. */
+  push?: string
+}
+const pushKeyFile = (): string => join(stateDir(), 'push-key.json')
+export const readPushKey = (): JsonWebKey | undefined => (existsSync(pushKeyFile()) ? (JSON.parse(readFileSync(pushKeyFile(), 'utf8')) as JsonWebKey) : undefined)
+export const writePushKey = (key: JsonWebKey): void => writeNew(stateDir(), 'push-key.json', JSON.stringify(key) + '\n')
+const phonesFile = (): string => join(stateDir(), 'phones.json')
+export const readPhones = (): Phone[] => (existsSync(phonesFile()) ? (JSON.parse(readFileSync(phonesFile(), 'utf8')) as Phone[]) : [])
+export const writePhones = (phones: readonly Phone[]): void => writeNew(stateDir(), 'phones.json', JSON.stringify(phones, null, 2) + '\n')
 
 const hostsFile = (): string => join(stateDir(), 'web-hosts.json')
 export function readHosts(): string[] {
@@ -461,7 +498,7 @@ const callsDir = (): string => join(stateDir(), 'calls')
 const today = (): number => Math.floor(Date.now() / 864e5)
 export const callKey = (id: string): string => createHash('sha256').update(`airlock:call:${id}`).digest('hex')
 type Outcome = NonNullable<ReceiptContext['outcome']>
-export type CallMark = 'allowed' | 'refused' | 'reported' | 'sealed' | 'lifted' | Outcome['status']
+export type CallMark = 'allowed' | 'refused' | 'reported' | 'sealed' | 'lifted' | 'single' | Outcome['status']
 
 /** False when the mark was there already. Two gates can judge one call, so a refusal never replaces an ALLOW or the reverse. */
 export function markCall(key: string, mark: CallMark, data = ''): boolean {
@@ -476,7 +513,7 @@ export function markCall(key: string, mark: CallMark, data = ''): boolean {
 const callDays = (): string[] => (existsSync(callsDir()) ? readdirSync(callsDir()).filter((d) => /^\d+$/.test(d)) : [])
 export function callMarks(key: string): ReadonlySet<CallMark> {
   const days = callDays()
-  return new Set((['allowed', 'refused', 'reported', 'sealed', 'lifted'] as const).filter((m) => days.some((d) => existsSync(join(callsDir(), d, `${key}.${m}`)))))
+  return new Set((['allowed', 'refused', 'reported', 'sealed', 'lifted', 'single'] as const).filter((m) => days.some((d) => existsSync(join(callsDir(), d, `${key}.${m}`)))))
 }
 /** What `airlock observe` saw: whether the tool ran or failed, and for how long. */
 export function callOutcome(key: string): Outcome | null {

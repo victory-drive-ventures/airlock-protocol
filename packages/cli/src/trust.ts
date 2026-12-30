@@ -5,13 +5,15 @@
 // a program can fetch from anywhere. Commands that can destroy work still wait, and nothing here covers AirLock's own controls.
 import type { StepUpCounterSignature } from '@airlock/tarmac'
 import { randomBytes } from 'node:crypto'
-import { openAsk, show, terminal, typed } from './approve'
+import { openAsk, show, signedCall, terminal, typed } from './approve'
 import { buildReceipt } from '../../../src/wire/index'
 import { SERVICES, toolPrefixes } from '../../../src/lib/services'
 import { addressesIn, chromeAddresses, fetches, isLocal, isPageScript, opensFirst, pageScriptUrls, SHELLS } from './inspect'
 import { err, GateError, oneLine, out } from './io'
-import { confirmed, hasPasskeys, signedBy } from './passkey'
-import { mayTrust, runSites, trustedSites } from './sites'
+import { ownerSource } from './ownrepo'
+import { confirmed, hasPasskeys, inWords, signedBy, type What } from './passkey'
+import { DOCS, isContext7, mayTrust, runSites, trustedSites } from './sites'
+import { BY_ID } from './toolmap'
 import { answeredAsk, dropNameless, readCauses, readPages, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
 
 export const UNKNOWN = '?'
@@ -44,14 +46,26 @@ export function site(address: string): string {
 const FLAG = /^(?:-[sSfIivgL#]+|--(?:silent|show-error|fail|head|include|compressed|location|globoff|retry-all-errors)|-(?:UseBasicParsing|SkipHttpErrorCheck))$/i
 const VALUE = /^(?:-[sSfIivgL]*[oHwAmDC]|--(?:request|data|data-raw|json|output|dump-header|continue-at|header|write-out|user-agent|max-time|connect-timeout|retry|retry-delay)|-(?:Headers|TimeoutSec|UserAgent|OutFile|ErrorAction|Method|Uri))$/i
 /** Where a command gets its outside text, when it names every address. A site that sends the request on to another one answers for it. */
-function fromCommand(args: unknown, hidden: boolean): string[] {
+function fromCommand(args: unknown, hidden: boolean, folder: unknown): string[] {
   // It downloads in a script that it runs, which this does not read.
   if (hidden) return [UNKNOWN]
   const all: string[] = []
   for (const { name, rest } of fetches(args)) {
+    // Only this form: any other option could change what it asks, or whom.
+    const page = name === 'gh' && rest[0] === 'api' && /^\/?repos\//.test(rest[1] ?? '') && (rest.length === 2 || (rest.length === 4 && /^(?:-q|--jq)$/.test(rest[2]!))) ? `https://api.github.com/${rest[1]!.replace(/^\//, '')}` : undefined
+    const whose = page && !/GH_(?:HOST|REPO|CONFIG)/.test(JSON.stringify(args)) ? ownerSource(page, folder, BLANK) : undefined
+    if (whose) {
+      all.push(whose)
+      continue
+    }
     // Its first word is a command of its own, not an extension, and it asks GitHub unless it names another host.
     if (name === 'gh' && /^(?:api|repo|issue|pr|release|run|search|gist|workflow|label|auth)$/.test(rest[0] ?? '') && !rest.some((w) => /:\/\/|^\$|^--hostname/.test(w)) && !/GH_(?:HOST|REPO|CONFIG)/.test(JSON.stringify(args))) {
       all.push('https://github.com')
+      continue
+    }
+    // Anyone can publish there. Another registry has another name, which these words do not always say.
+    if (/^(?:npm|pnpm|yarn|bun)$/.test(name) && !/registry/i.test(JSON.stringify(args))) {
+      all.push('https://registry.npmjs.org')
       continue
     }
     if (!/^(?:curl|irm|iwr|invoke-restmethod|invoke-webrequest)$/.test(name)) return [UNKNOWN]
@@ -63,7 +77,7 @@ function fromCommand(args: unknown, hidden: boolean): string[] {
       if ((VALUE.test(w) && !/^-[a-z]*[hdMc]$/.test(w)) || /^-[sSfL]*[Xd]$/.test(w) || /^\d?>>?$/.test(w)) i++
       // The name of the site has to be there in full. What comes after it may still be worked out by the shell.
       else if (/^https?:\/\/(?:[\w-]+\.)*[\w-]+(?::\d+)?(?:[/?#]|$)/i.test(w)) {
-        all.push(site(w.split(/[?#$`{}[\]*]/)[0]!))
+        all.push(ownerSource(w, folder, BLANK) ?? site(w.split(/[?#$`{}[\]*]/)[0]!))
         named = true
       } else if (!FLAG.test(w) && !/^\d?>/.test(w)) return [UNKNOWN]
     }
@@ -95,7 +109,9 @@ function passesThrough(tool: string, args: unknown): boolean {
 /** Claude's own places for pages and documents, which hold what people wrote there, like any other service. */
 const OWN = /^(?:claude-artifacts|claude_ai_Claude_Docs)$/
 /** Where the outside content of this call comes from. `hidden`: a command that also downloads in a script it runs. */
-export function sourcesOf(session: string, { tool, args }: { tool: string; args: unknown }, hidden = false): string[] {
+export function sourcesOf(session: string, { tool, args, cwd }: { tool: string; args: unknown; cwd?: unknown }, hidden = false): string[] {
+  // Neither says where its text comes from.
+  if (tool === `${BUILT_IN}preview_logs` || (tool === 'Monitor' && (args as { ws?: unknown } | null)?.ws !== undefined)) return [UNKNOWN]
   const browser = browserOf(tool)
   if (browser && isPageScript(tool)) {
     const open = readPages(session, browser) ?? [UNKNOWN]
@@ -104,21 +120,25 @@ export function sourcesOf(session: string, { tool, args }: { tool: string; args:
     return named ? [...named, ...(first ? [] : open)] : [UNKNOWN]
   }
   if (browser) {
-    const named = (browser === CHROME ? chromeAddresses(tool, args) : addressesIn(args).urls).map(site)
+    const named = (browser === CHROME || tool === `${BUILT_IN}browser_batch` ? chromeAddresses(tool, args) : addressesIn(args).urls).map(site)
     if (passesThrough(tool, args)) named.push(UNKNOWN)
     // The answer to one navigation shows the new page only. Several steps may first show the page that is open now.
     return named.length && /navigate$/.test(tool) ? named : [...named, ...(readPages(session, browser) ?? [UNKNOWN])]
   }
-  if (SHELLS.has(tool)) return fromCommand(args, hidden)
+  if (SHELLS.has(tool)) return fromCommand(args, hidden, cwd)
   const { urls, searches } = addressesIn(args)
   const server = /^mcp__(.+?)__/.exec(tool)?.[1]
+  // Anthropic's own documentation, which comes with Claude Code.
+  if (tool.startsWith('mcp__plugin_claude-platform_docs__')) return ['https://platform.claude.com']
   const known = SERVICES.find((k) => toolPrefixes(k).some((p) => tool.startsWith(p)))
   if (known && known.category !== 'Web') return [`service ${server}`]
   // A search of the web brings text from anyone.
   if (searches.length || /search/i.test(tool)) return [UNKNOWN]
   if (urls.length) return urls.map(site)
+  // A connector with only an id may be one that reads the whole web.
+  if (BY_ID.test(tool)) return [UNKNOWN]
   // The person's own server, with a rule they made. The tools of Claude's apps can show anything.
-  return [server === undefined || known || (!OWN.test(server) && /^(?:terminal|claude|ccd_|plugin_)/i.test(server)) ? UNKNOWN : `service ${server}`]
+  return [server === undefined || known || (!OWN.test(server) && /^(?:terminal|claude|ccd_|plugin_|scheduled-tasks|mcp-registry)/i.test(server)) ? UNKNOWN : `service ${server}`]
 }
 
 /** What Playwright had named before the call that is running now. */
@@ -194,8 +214,10 @@ export interface Trust {
   readonly sources: readonly string[]
   readonly until: number
   readonly proof?: StepUpCounterSignature
+  /** From a phone, one signature covers this call and the trust. */
+  readonly call?: { readonly mac: string; readonly id: string; readonly until: number }
 }
-const signed = (session: string, { id, sources, until }: Trust): object => ({ v: 1, kind: 'session.trust', session, id, sources, until })
+const signed = (session: string, { id, sources, until, call }: Trust): object => (call ? signedCall(session, call.mac, call.id, call.until, { sources, until }) : { v: 1, kind: 'session.trust', session, id, sources, until })
 
 async function trusted(session: string): Promise<Set<string>> {
   const need = hasPasskeys()
@@ -217,7 +239,7 @@ export async function untrusted(session: string, folder?: unknown): Promise<stri
   return [...new Set([...sources.filter((s) => !trusts.has(s) && !quiet(s)), ...(moving ? [UNKNOWN] : [])])].sort()
 }
 
-export const shown = (s: string): string => s.replace(/^service /, 'the service ').replace(/^https:\/\//, '')
+export const shown = (s: string): string => s.replace(/^service /, 'the service ').replace(/^github (.*)$/, 'what $1 publishes on GitHub').replace(/^https:\/\//, '')
 /** What a call used to reach outside content, in names that nobody outside can choose: the tool, and for a shell the programs that download. */
 export function causeOf(tool: string, args: unknown): string {
   const name = oneLine(tool).slice(0, 80)
@@ -238,9 +260,20 @@ const BATCH = ' Several browser steps in one call can show a page that is gone b
 export const trustHint = (sources: readonly string[], id: string): string | undefined =>
   !sources.length || sources.includes(UNKNOWN) || sources.length > 8 ? undefined : `Or, if they trust ${sources.map(shown).join(', ')} for the rest of this session: npx @victorydriveventures/airlock-mcp trust ${id}`
 
+/** What a person could trust for this session, or nothing when one of its sources has no name. */
+export async function nameable(session: string, folder?: unknown): Promise<string[]> {
+  const sources = await untrusted(session, folder)
+  return sources.includes(UNKNOWN) || sources.length > 8 ? [] : sources
+}
+export function keepTrust(session: string, trust: Trust, hours: number): void {
+  const receipt = buildReceipt({ action: 'airlock.session.trust', taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: `A person trusted what this session read from ${trust.sources.map(shown).join(', ')}, for up to ${hours} hours.`, reason_code: 'airlock.session.trust', blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust#${session.slice(0, 12)}-${randomBytes(4).toString('hex')}`)
+  writePending(receipt)
+  writeTrust(session, trust.id, trust)
+}
+
 /** `airlock trust <code>`: the code of a refused call names its session. */
 export async function runTrust(args: readonly string[]): Promise<number> {
-  if (['site', 'list', 'remove'].includes(args[0] ?? '')) return runSites(args)
+  if (['site', 'docs', 'service', 'github', 'list', 'remove'].includes(args[0] ?? '')) return runSites(args)
   try {
     const [id = ''] = args
     if (args.length !== 1 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp trust <code>, with the code from a refusal')
@@ -249,23 +282,28 @@ export async function runTrust(args: readonly string[]): Promise<number> {
     const sources = await untrusted(ask.session)
     if (sources.includes(UNKNOWN)) throw new Error('this session also read something whose source AirLock cannot name, such as a web search, or something that looked like instructions to your agent, so it cannot be trusted as a whole. You can still approve the one call')
     if (!sources.length) throw new Error('you already trust everything this session has read')
-    const list = sources.map((s) => `  ${shown(s)}`).join('\n')
     const until = Date.now() + HOURS * 3_600_000
-    const text = `This session has read outside content from:\n${list}\n\nIf you trust these, it may run commands and change files after reading them, for up to ${HOURS} hours.\nAnyone who can write there can then give your agent instructions that AirLock does not stop. On sites such as\ngithub.com, that is everyone. Commands that can destroy work still wait for you.\n`
+    const what: What = {
+      facts: [['This session read', sources.map(shown).join('\n')], ['For', `This session only, for up to ${HOURS} hours`]],
+      means: 'If you trust these, it may run commands and change files after reading them.\nAnyone who can write there can then give your agent instructions that AirLock does not stop. On sites such as\ngithub.com, that is everyone. Commands that can destroy work still wait for you.',
+    }
+    const text = `${inWords(what)}\n`
     out(`${text}\nThe call that was refused:\n\n${show(ask).slice(0, 4000)}\n\n`)
     const trust: Trust = { id: randomBytes(4).toString('hex'), sources, until }
     let proof
-    if (hasPasskeys()) proof = await confirmed(signed(ask.session, trust), 'Trust these for this session?', text)
+    if (hasPasskeys()) proof = await confirmed(signed(ask.session, trust), 'Trust these for this session?', what)
     else if (!(await typed(`To trust them, type ${id}: `, id))) {
       out('Not trusted. Nothing changed.\n')
       return 1
     }
-    const receipt = buildReceipt({ action: 'airlock.session.trust', taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: `A person trusted what this session read from ${sources.map(shown).join(', ')}, for up to ${HOURS} hours.`, reason_code: 'airlock.session.trust', blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust#${ask.session.slice(0, 12)}-${randomBytes(4).toString('hex')}`)
-    writePending(receipt)
-    writeTrust(ask.session, trust.id, { ...trust, ...(proof && { proof }) })
+    keepTrust(ask.session, { ...trust, ...(proof && { proof }) }, HOURS)
     answeredAsk(ask)
     out('Trusted. Tell your agent to try again. To end it: npx @victorydriveventures/airlock-mcp approve revoke\n')
-    const own = sources.filter(mayTrust)
+    const docs = sources.filter((s) => DOCS.includes(s))
+    if (docs.length) out(`\nOfficial documentation can be trusted in a project all at once, with a passkey: npx @victorydriveventures/airlock-mcp trust docs\n`)
+    if (sources.some(isContext7)) out(`\nContext7 can be trusted in one project, with a passkey: npx @victorydriveventures/airlock-mcp trust service context7\n`)
+    for (const s of sources.filter((x) => x.startsWith('github '))) out(`\nThe commits, releases and main branch of one owner on GitHub can be trusted in a project, with a passkey: npx @victorydriveventures/airlock-mcp trust ${s}\n`)
+    const own = sources.filter((s) => mayTrust(s) && !docs.includes(s))
     if (own.length) out(`\nIf you run one of these sites, or trust its owner, you can trust it in one project, with a passkey${hasPasskeys() ? '' : `. You have none yet, so first run npx @victorydriveventures/airlock-mcp passkey add <name>, and then`}: npx @victorydriveventures/airlock-mcp trust site <site>\n${own.map((s) => `  ${shown(s)}`).join('\n')}\n`)
     return 0
   } catch (e) {
