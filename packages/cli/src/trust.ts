@@ -10,11 +10,12 @@ import { buildReceipt } from '../../../src/wire/index'
 import { SERVICES, toolPrefixes } from '../../../src/lib/services'
 import { addressesIn, chromeAddresses, fetches, isLocal, isPageScript, opensFirst, pageScriptUrls, SHELLS } from './inspect'
 import { err, GateError, oneLine, out } from './io'
-import { ownerSource } from './ownrepo'
+import { ownerSource, ownsHere, webPage } from './ownrepo'
 import { confirmed, hasPasskeys, inWords, signedBy, type What } from './passkey'
+import { runTrustSetup } from './trustsetup'
 import { DOCS, isContext7, mayTrust, runSites, trustedSites } from './sites'
 import { BY_ID } from './toolmap'
-import { answeredAsk, dropNameless, readCauses, readPages, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
+import { answeredAsk, dropNameless, pageMark, readCauses, readPages, readReads, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
 
 export const UNKNOWN = '?'
 const HOURS = 12
@@ -40,6 +41,12 @@ export function site(address: string): string {
   if (!isLocal(url.href) && /^\[|^\d+(?:\.\d+){3}$|(?:^|\.)xn--/.test(url.hostname)) return UNKNOWN
   if (url.protocol === 'file:') return isLocal(text) ? 'file://' : UNKNOWN
   return url.protocol === 'https:' || (url.protocol === 'http:' && isLocal(url.href)) ? url.origin : UNKNOWN
+}
+
+/** What a browser shows at this address. Of GitHub, the pages that only their owner writes count as the owner's. */
+function shownPage(address: string): string {
+  const page = webPage(address)
+  return page ? `github ${page.owner}` : site(address)
 }
 
 /** Options of curl, Invoke-RestMethod and Invoke-WebRequest that add no address: alone, and with a value. */
@@ -98,10 +105,12 @@ function passesThrough(tool: string, args: unknown): boolean {
     const name = String(step?.name ?? '').replace(/^.*__/, ''), action = String(step?.input?.action)
     const stays = name === 'computer' ? LOOKS.test(action) : STAYS.has(name) && name !== 'tabs_close_mcp'
     // Setting a field of the page that was just read is seldom a way to another page. One that wants to be gone by the end can also go by itself.
+    // A new tab is empty, and leaves the others as they are.
+    if (name === 'tabs_create_mcp') continue
     if (!stays && seen && name !== 'form_input') return true
     // The page that a navigation opens is named in the call.
     if (!stays) left = name !== 'navigate' && name !== 'tabs_close_mcp'
-    if (left && !(name === 'computer' ? SILENT.test(action) : name === 'form_input')) seen = true
+    if (left && !(name === 'computer' ? SILENT.test(action) : name === 'form_input' || name === 'file_upload')) seen = true
   }
   return false
 }
@@ -117,10 +126,11 @@ export function sourcesOf(session: string, { tool, args, cwd }: { tool: string; 
     const open = readPages(session, browser) ?? [UNKNOWN]
     const first = opensFirst(args)
     const named = pageScriptUrls(args, first || open.every(quiet))?.map(site)
-    return named ? [...named, ...(first ? [] : open)] : [UNKNOWN]
+    // A script in one of the owner's pages can also ask for the others, which strangers write.
+    return named ? [...named, ...(first ? [] : open.map((p) => (p.startsWith('github ') ? 'https://github.com' : p)))] : [UNKNOWN]
   }
   if (browser) {
-    const named = (browser === CHROME || tool === `${BUILT_IN}browser_batch` ? chromeAddresses(tool, args) : addressesIn(args).urls).map(site)
+    const named = (browser === CHROME || tool === `${BUILT_IN}browser_batch` ? chromeAddresses(tool, args) : addressesIn(args).urls).map(shownPage)
     if (passesThrough(tool, args)) named.push(UNKNOWN)
     // The answer to one navigation shows the new page only. Several steps may first show the page that is open now.
     return named.length && /navigate$/.test(tool) ? named : [...named, ...(readPages(session, browser) ?? [UNKNOWN])]
@@ -134,6 +144,8 @@ export function sourcesOf(session: string, { tool, args, cwd }: { tool: string; 
   if (known && known.category !== 'Web') return [`service ${server}`]
   // A search of the web brings text from anyone.
   if (searches.length || /search/i.test(tool)) return [UNKNOWN]
+  // This one only fetches the page that it names.
+  if (tool === 'WebFetch') return urls.length ? urls.map((u) => ownerSource(u, cwd, BLANK) ?? site(u)) : [UNKNOWN]
   if (urls.length) return urls.map(site)
   // A connector with only an id may be one that reads the whole web.
   if (BY_ID.test(tool)) return [UNKNOWN]
@@ -171,7 +183,7 @@ export function openPages(tool: string, response: unknown): string[] | undefined
     found = last.split('\n').filter((l) => /^\s*\S? ?tabId [\w-]+:/.test(l)).map((l) => (/\("([^"\s]+)"\)\s*$/.exec(l) ?? /" \((https?:[^"\s()]+)\)\s*$/.exec(l))?.[1])
   } else found = texts.flatMap((t) => [...t.matchAll(/^- Page URL: (.*)$/gm)].map((m) => m[1]!.trim()))
   if (!found.length) return
-  const pages = [...new Set(found.flatMap((u) => (u === undefined ? [UNKNOWN] : /^(?:about:blank|chrome:\/\/newtab\/?)$/.test(u) ? [] : [site(u)])))]
+  const pages = [...new Set(found.flatMap((u) => (u === undefined ? [UNKNOWN] : /^(?:about:blank|chrome:\/\/newtab\/?)$/.test(u) ? [] : [shownPage(u)])))]
   return pages.length ? pages : [BLANK]
 }
 /** Whether this is a whole answer of Playwright's, which has a heading for each part. */
@@ -214,31 +226,57 @@ export interface Trust {
   readonly sources: readonly string[]
   readonly until: number
   readonly proof?: StepUpCounterSignature
+  /** A short unlock from a phone: the records of what had no name when the person looked. What the session reads later has another record. */
+  readonly marks?: readonly string[]
   /** From a phone, one signature covers this call and the trust. */
   readonly call?: { readonly mac: string; readonly id: string; readonly until: number }
 }
-const signed = (session: string, { id, sources, until, call }: Trust): object => (call ? signedCall(session, call.mac, call.id, call.until, { sources, until }) : { v: 1, kind: 'session.trust', session, id, sources, until })
+const signed = (session: string, { id, sources, until, marks, call }: Trust): object => (call ? signedCall(session, call.mac, call.id, call.until, { sources, until, marks }) : { v: 1, kind: 'session.trust', session, id, sources, until })
 
-async function trusted(session: string): Promise<Set<string>> {
+async function trusted(session: string): Promise<{ sources: Set<string>; marks: Set<string> }> {
   const need = hasPasskeys()
-  const all = new Set<string>()
-  for (const t of readTrusts<Trust>(session)) if (Date.now() < t.until && (!need || (await signedBy(signed(session, t), t.proof)))) for (const s of t.sources) all.add(s)
-  all.delete(UNKNOWN)
-  return all
+  const [sources, marks] = [new Set<string>(), new Set<string>()]
+  for (const t of readTrusts<Trust>(session)) {
+    // Nothing but a signature can answer for what has no name.
+    if (Date.now() >= t.until || (t.marks && (!need || !t.call)) || (need && !(await signedBy(signed(session, t), t.proof)))) continue
+    for (const s of t.sources) sources.add(s)
+    for (const m of t.marks ?? []) marks.add(m)
+  }
+  sources.delete(UNKNOWN)
+  return { sources, marks }
 }
+const lost = (session: string): string[] => BROWSERS.filter((b) => readPages(session, b)?.includes(UNKNOWN))
 /** A click may have led anywhere, until the browser has answered. */
-export const moved = (session: string): boolean => BROWSERS.some((b) => readPages(session, b)?.includes(UNKNOWN))
+export const moved = (session: string): boolean => lost(session).length > 0
 /** What stands between this session and trust: its sources that nobody has trusted. Empty when a person's trust covers them all.
  * A page from this computer, such as the project's own site, counts as little as it does for curl. */
 export async function untrusted(session: string, folder?: unknown): Promise<string[]> {
-  const sources = readSources(session)
-  if (!sources.length) return [UNKNOWN]
-  const trusts = readTrusts<Trust>(session).length ? await trusted(session) : new Set<string>()
-  for (const s of await trustedSites(folder)) trusts.add(s)
-  const moving = moved(session)
-  return [...new Set([...sources.filter((s) => !trusts.has(s) && !quiet(s)), ...(moving ? [UNKNOWN] : [])])].sort()
+  const reads = readReads(session)
+  if (!reads.length) return [UNKNOWN]
+  const { sources, marks } = readTrusts<Trust>(session).length ? await trusted(session) : { sources: new Set<string>(), marks: new Set<string>() }
+  for (const s of await trustedSites(folder)) sources.add(s)
+  // A browser shows the pages of the project's own owner, which curl reads without a lock too.
+  for (const { source } of reads) if (source.startsWith('github ') && !sources.has(source) && ownsHere(source.slice(7), folder)) sources.add(source)
+  const moving = lost(session).some((b) => !marks.has(pageMark(session, b)))
+  return [...new Set([...reads.filter((r) => !sources.has(r.source) && !quiet(r.source) && !marks.has(r.name)).map((r) => r.source), ...(moving ? [UNKNOWN] : [])])].sort()
+}
+/**
+ * What a phone could unlock for a few minutes: everything this session has read until now, when some of it has no name. What it reads
+ * later from a place without a name locks it again. Not when something looked like instructions to the agent, or came in without a record.
+ */
+export async function unlockable(session: string, folder?: unknown): Promise<{ sources: string[]; marks: string[]; by: string[] } | undefined> {
+  const doubt = await untrusted(session, folder)
+  if (!doubt.includes(UNKNOWN) && doubt.length <= MOST_NAMES) return
+  const nameless = readReads(session).filter((r) => r.source === UNKNOWN)
+  const causes = readCauses(session)
+  if (!readSources(session).length || nameless.some((r) => !r.name.startsWith('call-')) || causes.some((c) => c.by === SIGNS)) return
+  const by = nameless.map((r) => causes.find((c) => c.name === r.name)?.by ?? 'something AirLock has no record of')
+  return { sources: doubt.filter((s) => s !== UNKNOWN), marks: [...nameless.map((r) => r.name), ...lost(session).map((b) => pageMark(session, b))].sort(), by: [...new Set(by)] }
 }
 
+/** What stands where the tool's name would, for text that seems to talk to the agent. */
+export const SIGNS = 'text that looked like instructions to your agent'
+const MOST_NAMES = 8
 export const shown = (s: string): string => s.replace(/^service /, 'the service ').replace(/^github (.*)$/, 'what $1 publishes on GitHub').replace(/^https:\/\//, '')
 /** What a call used to reach outside content, in names that nobody outside can choose: the tool, and for a shell the programs that download. */
 export function causeOf(tool: string, args: unknown): string {
@@ -248,8 +286,9 @@ export function causeOf(tool: string, args: unknown): string {
   return `${name} (${programs.length ? programs.join(', ') : 'a script it ran'})`
 }
 /** When this session was locked, and by what: the oldest cause that still counts. A lock older than the last unlock would mean that the unlock did not work. */
-export function lockedBy(session: string, doubt: readonly string[]): string | undefined {
-  const causes = readCauses(session).filter((c) => doubt.includes(c.source)).sort((a, b) => a.at - b.at), [first] = causes
+export async function lockedBy(session: string, doubt: readonly string[]): Promise<string | undefined> {
+  const { marks } = await trusted(session)
+  const causes = readCauses(session).filter((c) => doubt.includes(c.source) && !marks.has(c.name ?? '')).sort((a, b) => a.at - b.at), [first] = causes
   if (!first) return
   const at = new Date(first.at), two = (n: number): string => String(n).padStart(2, '0')
   const day = Date.now() - first.at > 12 * 3_600_000 ? `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` : ''
@@ -258,25 +297,28 @@ export function lockedBy(session: string, doubt: readonly string[]): string | un
 const BATCH = ' Several browser steps in one call can show a page that is gone by the end. To keep the page known, put the step that reads last, and click in the next call.'
 /** Told to the agent beside the approval of one call. */
 export const trustHint = (sources: readonly string[], id: string): string | undefined =>
-  !sources.length || sources.includes(UNKNOWN) || sources.length > 8 ? undefined : `Or, if they trust ${sources.map(shown).join(', ')} for the rest of this session: npx @victorydriveventures/airlock-mcp trust ${id}`
+  !sources.length || sources.includes(UNKNOWN) || sources.length > MOST_NAMES ? undefined : `Or, if they trust ${sources.map(shown).join(', ')} for the rest of this session: npx @victorydriveventures/airlock-mcp trust ${id}`
 
 /** What a person could trust for this session, or nothing when one of its sources has no name. */
 export async function nameable(session: string, folder?: unknown): Promise<string[]> {
   const sources = await untrusted(session, folder)
-  return sources.includes(UNKNOWN) || sources.length > 8 ? [] : sources
+  return sources.includes(UNKNOWN) || sources.length > MOST_NAMES ? [] : sources
 }
 export function keepTrust(session: string, trust: Trust, hours: number): void {
-  const receipt = buildReceipt({ action: 'airlock.session.trust', taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: `A person trusted what this session read from ${trust.sources.map(shown).join(', ')}, for up to ${hours} hours.`, reason_code: 'airlock.session.trust', blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust#${session.slice(0, 12)}-${randomBytes(4).toString('hex')}`)
+  const kind = trust.marks ? 'airlock.session.unlock' : 'airlock.session.trust'
+  const what = trust.marks ? `A person unlocked this session from their phone for ${Math.round(hours * 60)} minutes, for what it had read until then.` : `A person trusted what this session read from ${trust.sources.map(shown).join(', ')}, for up to ${hours} hours.`
+  const receipt = buildReceipt({ action: kind, taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: what, reason_code: kind, blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust#${session.slice(0, 12)}-${randomBytes(4).toString('hex')}`)
   writePending(receipt)
   writeTrust(session, trust.id, trust)
 }
 
-/** `airlock trust <code>`: the code of a refused call names its session. */
+/** `airlock trust <code>`: the code of a refused call names its session. Alone, it opens the page for whole projects. */
 export async function runTrust(args: readonly string[]): Promise<number> {
+  if (args.length === 0 || args[0] === '--days') return runTrustSetup(args)
   if (['site', 'docs', 'service', 'github', 'list', 'remove'].includes(args[0] ?? '')) return runSites(args)
   try {
     const [id = ''] = args
-    if (args.length !== 1 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp trust <code>, with the code from a refusal')
+    if (args.length !== 1 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp trust, to choose what you trust in your projects, or trust <code>, with the code from a refusal')
     if (!terminal()) throw new Error('a person has to run this in a terminal')
     const ask = openAsk(id)
     const sources = await untrusted(ask.session)

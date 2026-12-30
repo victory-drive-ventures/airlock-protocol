@@ -247,7 +247,8 @@ const onlyNames = (line: readonly string[]): boolean => {
   return RUNNER.test(name) && rest.some((w) => /^(?:-[cep]|--eval|--print)$/.test(w)) && opensAddress(rest.join(' ')) && !canOpen(name, rest.join(' '))
 }
 const SOCKETS = /\bcreate_connection\b|\.connect\b|\b(?:net|tls)\.createConnection\b/
-const OPENS = /\b(?:urlopen|urlretrieve|requests\.|httpx\.|fetch\(|axios|https?\.get|Net::HTTP|LWP|file_get_contents)/
+/** The library `requests` counts when a name follows or it is imported. "Pull requests." at the end of a sentence is only text. */
+const OPENS = /\brequests\.(?=\w)|\b(?:import|from)\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:requests|httpx)\b|\b(?:urlopen|urlretrieve|httpx\.|fetch\(|axios|https?\.get|Net::HTTP|LWP|file_get_contents)/
 /** A connection opened by hand, or an address that is put together in the call that opens it. */
 const CONNECTS = /\bcreate_connection\s*\(|\.connect\s*\(\s*\(|\b(?:net|tls)\.(?:connect|createConnection)\s*\(|\bTCPSocket\b|\bfsockopen\s*\(|\b(?:urlopen|urlretrieve|fetch|(?:requests|httpx|axios)\.(?:get|post|request))\s*\(\s*(?:f?["'`][^"'`]*["'`]\s*\+|[^"'`)]*\+)/
 const PRINTS = /\bconsole\.(?:log|info|dir)\b|\bprocess\.stdout\b|\bprint\s*\(|\bsys\.stdout\b|\b(?:puts|echo)\b/
@@ -262,9 +263,9 @@ const quoted = (text: string, at: number): boolean => {
   return /["'`]/.test(open) && !/`[^`]*\$\{[^}]*$/.test(open)
 }
 
-const CLIENT = /\b(?:urlopen|urlretrieve|requests\.|httpx\.|aiohttp|fetch\(|axios|https?\.(?:get|request)|Net::HTTP|LWP|file_get_contents|curl|wget|Invoke-(?:WebRequest|RestMethod))/i
+const CLIENT = /\brequests\.(?=\w)|\b(?:import|from)\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:requests|httpx)\b|\b(?:urlopen|urlretrieve|httpx\.|aiohttp|fetch\(|axios|https?\.(?:get|request)|Net::HTTP|LWP|file_get_contents|curl|wget|Invoke-(?:WebRequest|RestMethod))/i
 /** What opens an address in one language, and what starts another program there or runs text as code. Other words from the list above are only text in it. */
-const PYTHON = /\b(?:urlopen|urlretrieve|urllib\d?\.request|urllib3|requests\.|httpx|aiohttp|http\.client)|subprocess|popen|\b(?:system|spawn\w*|exec\w*|startfile|pty|eval|__import__|importlib|getattr|ctypes|runpy|pexpect|webbrowser)\b/i
+const PYTHON = /\b(?:import|from)\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*requests\b|\b(?:urlopen|urlretrieve|urllib\d?\.request|urllib3|requests\.(?=\w)|httpx|aiohttp|http\.client)|subprocess|popen|\b(?:system|spawn\w*|exec\w*|startfile|pty|eval|__import__|importlib|getattr|ctypes|runpy|pexpect|webbrowser)\b/i
 const NODE = /\b(?:fetch|axios|undici|https?\.(?:get|request)|child_process|execa|zx|eval|Function|createRequire|dlopen|binding|node:vm|Bun|Deno)\b|\bimport\s*\(|\brequire\s*\(\s*[^'"\s]/
 /** Whether this program can use what it names. A search for the word "curl" cannot. */
 const canOpen = (name: string, text: string): boolean => (/^py/.test(name) ? PYTHON.test(text) : name === 'node' ? NODE.test(text) : true)

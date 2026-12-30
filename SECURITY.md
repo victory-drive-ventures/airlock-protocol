@@ -107,6 +107,13 @@ These are documented, and not vulnerabilities by themselves. A new way to make o
   doesn't offer this when a source has no name, or when the call was refused for another reason as well. Instructions hidden in a trusted source are then no longer held back by the lock.
 - Since 0.1.21 a claude.ai connector that the Claude desktop app names only by its id can read by the rules of a service you added, when its tool has the same name as one of that
   service's reading tools. AirLock cannot check that it is that service. So the call always counts as outside content without a named source, and tools that change something get no rule.
+- Since 0.1.22 a paired phone can also unlock a session for 15 minutes, for what it had read until then, even when AirLock can't name all of that. In that time, instructions
+  hidden in it are not held back: the session can run commands, change files and send data without asking. Destructive commands still ask, and outside content that is new and
+  not on the list the person saw locks it again. AirLock doesn't offer this when something looked like instructions to the agent, but that check misses most careful attacks.
+- Since 0.1.22 `airlock trust` lets one passkey signature cover several sites and projects for up to 90 days. Whoever can write on those sites, or gets into the account of
+  a GitHub owner you ticked, can then give your agent instructions that the lock doesn't hold back.
+- Since 0.1.22 AirLock keeps copies of uncommitted files in its own folder before a risky command that you approved, for up to 30 days. They are not encrypted. It leaves out files
+  whose names say that they hold a secret, but a secret in any other file is copied with it. A copy can be incomplete, and is no backup.
 - The stdio proxy judges by the tool's name only, and remembers nothing from one call to the next.
 - Since 0.1.17, a session that has read outside content can still run the project's own tests, lint, type check and build, unless a command in that session
   downloaded or cloned something or changed files since. Outside content can then choose that they run, but not what they do. Files that another session or program brought in are not noticed.

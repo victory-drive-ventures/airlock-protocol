@@ -56,7 +56,7 @@ export interface Approval {
 }
 
 /** What a passkey signs. The gate works it out again from the call in front of it. */
-export const signedCall = (session: string, mac: string, id: string, until: number, trust?: { readonly sources: readonly string[]; readonly until: number }): object => ({ v: 1, kind: 'approve.call', session, mac, id, until, ...(trust && { trust: { sources: trust.sources, until: trust.until } }) })
+export const signedCall = (session: string, mac: string, id: string, until: number, trust?: { readonly sources: readonly string[]; readonly until: number; readonly marks?: readonly string[] | undefined }): object => ({ v: 1, kind: 'approve.call', session, mac, id, until, ...(trust && { trust: { sources: trust.sources, until: trust.until, ...(trust.marks && { marks: trust.marks }) } }) })
 const signedEdits = (session: string, root: string, id: string, until: number): object => ({ v: 1, kind: 'approve.edits', session, root, id, until })
 
 /** The approval that covers this call, if a person gave one. An approval for one call is used up here. */

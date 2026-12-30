@@ -2,8 +2,9 @@
 // `airlock phone`: a page where a person allows one refused call from their phone. This computer serves it, on its own loopback
 // address only. The person brings it to the phone through a private HTTPS address of their own, such as one from Tailscale. No
 // server of AirLock's is involved. A phone can look with its cookie, but only its passkey allows a call, and the gate checks that
-// signature again. With the same signature it can trust the named sites that a session read, for a few hours. It can stop a session, and
-// never unlocks one, trusts a source without a name or allows a change to an agent's own settings.
+// signature again. With the same signature it can trust the named sites that a session read, for a few hours, or unlock a session for a few
+// minutes, for what it has read until then. It can stop a session, and never starts a stopped one again or allows a change to an agent's
+// own settings.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { StepUpChallenge } from '@airlock/tarmac'
@@ -16,7 +17,7 @@ import { readPasskeys, writePasskeys } from './passkeylock'
 import { icon, PAGE } from './phonepage'
 import { drawn } from './qr'
 import { privateAddress, TICK } from './setup'
-import { keepTrust, nameable, shown } from './trust'
+import { keepTrust, nameable, shown, unlockable } from './trust'
 import { answeredAsk, readAsk, readAsks, readPhones, stopSession, writeGrant, writePhones, type Ask, type Phone } from './state'
 
 const MINUTE = 60_000
@@ -30,6 +31,7 @@ const MOST_CHALLENGES = 50
 const MOST_PAST = 5
 /** Shorter than at the computer, where the person sees more of what the agent does. */
 const TRUST_HOURS = 4
+const UNLOCK_MINUTES = 15
 
 function port(): number {
   const n = Number(process.env.AIRLOCK_PHONE_PORT?.trim() || 47616)
@@ -184,7 +186,7 @@ const waiting = (): Ask[] => readAsks().filter((a) => !a.used && Date.now() - a.
 
 /** The page of a paired phone. */
 export function approvals(site: Site, looked = new Map<string, number>()): Route {
-  const open = new Map<string, { challenge: StepUpChallenge; until: number; trust?: { sources: string[]; until: number } }>()
+  const open = new Map<string, { challenge: StepUpChallenge; until: number; trust?: { sources: string[]; until: number; marks?: string[] } }>()
   /** The person's last answers, for as long as this page runs. Kinds of call only, never what was in them. */
   const past: { say: string; yes: boolean; what: string; at: number }[] = []
   const answered = (ask: Ask, say: string, yes = false): void => {
@@ -193,6 +195,11 @@ export function approvals(site: Site, looked = new Map<string, number>()): Route
   }
   /** What a person could trust, when outside content is all that stands in the way and AirLock can name every source of it. */
   const trustable = async (a: Ask): Promise<string[]> => ((a.why ?? ['outside']).join() === 'outside' ? nameable(a.session, a.cwd) : [])
+  /** What a person could unlock for a few minutes, when trust is no help. `seal` stands for exactly what they saw. */
+  const unlock = async (a: Ask): Promise<{ sources: string[]; marks: string[]; by: string[]; seal: string } | undefined> => {
+    const u = (a.why ?? ['outside']).join() === 'outside' ? await unlockable(a.session, a.cwd) : undefined
+    return u && { ...u, seal: digest(JSON.stringify([a.session, u.sources, u.marks])) }
+  }
   const signins = new Map<string, StepUpChallenge>()
   const find = (id: unknown, mac: unknown): Ask => {
     const ask = typeof id === 'string' && /^[0-9a-f]{8}$/.test(id) ? readAsk(id) : undefined
@@ -209,9 +216,9 @@ export function approvals(site: Site, looked = new Map<string, number>()): Route
       if (!me) return
       looked.set(me.token, Date.now())
       const card = async (a: Ask): Promise<object> => {
-        const [why, trust] = [a.why ?? ['outside'], await trustable(a)]
+        const [why, trust, free] = [a.why ?? ['outside'], await trustable(a), await unlock(a)]
         const kind = why.includes('agent_settings') ? 'settings' : why.includes('destructive') ? 'danger' : why.includes('unlisted') ? 'unknown' : ''
-        return { id: a.id, mac: a.mac, at: a.at, app: a.app && (APPS[a.app] ?? visible(a.app)), kind, ...callParts(a), why: why.map((w) => WHY[w]), can: onPhone(a), ...(trust.length && { trust: trust.map(shown), hours: TRUST_HOURS }) }
+        return { id: a.id, mac: a.mac, at: a.at, app: a.app && (APPS[a.app] ?? visible(a.app)), kind, ...callParts(a), why: why.map((w) => WHY[w]), can: onPhone(a), ...(trust.length && { trust: trust.map(shown), hours: TRUST_HOURS }), ...(free && { unlock: { seal: free.seal, minutes: UNLOCK_MINUTES, read: free.sources.map(shown), by: free.by.map(visible) } }) }
       }
       return Promise.all(waiting().map(card)).then((calls) => ({ calls, past }))
     },
@@ -254,7 +261,9 @@ export function approvals(site: Site, looked = new Map<string, number>()): Route
         const sources = b.trust === undefined ? [] : await trustable(ask)
         // The person signs the names they saw, and no other.
         if (b.trust !== undefined && (!sources.length || JSON.stringify(b.trust) !== JSON.stringify(sources.map(shown)))) throw new Error('what this session has read has changed meanwhile. Look at it again')
-        const trust = sources.length ? { sources, until: Date.now() + TRUST_HOURS * 60 * MINUTE } : undefined
+        const free = b.unlock === undefined || b.trust !== undefined ? undefined : await unlock(ask)
+        if (b.unlock !== undefined && free?.seal !== b.unlock) throw new Error('what this session has read has changed meanwhile. Look at it again')
+        const trust = free ? { sources: free.sources, marks: free.marks, until: Date.now() + UNLOCK_MINUTES * MINUTE } : sources.length ? { sources, until: Date.now() + TRUST_HOURS * 60 * MINUTE } : undefined
         const challenge = await challengeAt(site, signedCall(ask.session, ask.mac, ask.id, until, trust))
         open.set(ask.id, { challenge, until, ...(trust && { trust }) })
         return { reply: { challenge: challenge.challenge, ids: [phone] } }
@@ -270,11 +279,12 @@ export function approvals(site: Site, looked = new Map<string, number>()): Route
         find(ask.id, ask.mac)
         const trust = asked.trust
         writeGrant(ask.session, ask.mac, { id: ask.id, until: asked.until, proof, ...(trust && { trust }) })
-        if (trust) keepTrust(ask.session, { id: randomBytes(4).toString('hex'), ...trust, proof, call: { mac: ask.mac, id: ask.id, until: asked.until } }, TRUST_HOURS)
-        answered(ask, trust ? 'Trusted' : 'Allowed', true)
+        if (trust) keepTrust(ask.session, { id: randomBytes(4).toString('hex'), ...trust, proof, call: { mac: ask.mac, id: ask.id, until: asked.until } }, trust.marks ? UNLOCK_MINUTES / 60 : TRUST_HOURS)
+        const unlocked = trust?.marks !== undefined
+        answered(ask, unlocked ? 'Unlocked' : trust ? 'Trusted' : 'Allowed', true)
         answeredAsk(ask)
-        out(`Allowed from your phone: ${ask.id} (${oneLine(ask.tool)})${trust ? `. Trusted in that session for up to ${TRUST_HOURS} hours: ${trust.sources.map(shown).join(', ')}` : ''}\n`)
-        return { reply: { say: trust ? 'Allowed, and trusted in this session.' : 'Allowed once.', done: true } }
+        out(`Allowed from your phone: ${ask.id} (${oneLine(ask.tool)})${unlocked ? `. That session is unlocked for ${UNLOCK_MINUTES} minutes. To end it now: npx @victorydriveventures/airlock-mcp approve revoke` : trust ? `. Trusted in that session for up to ${TRUST_HOURS} hours: ${trust.sources.map(shown).join(', ')}` : ''}\n`)
+        return { reply: { say: unlocked ? `Allowed, and unlocked for ${UNLOCK_MINUTES} minutes.` : trust ? 'Allowed, and trusted in this session.' : 'Allowed once.', done: true } }
       }
       if (path === '/deny') {
         const ask = find(b.id, b.mac)
@@ -345,7 +355,7 @@ const tunnel = (): string => `Your address has to lead to http://127.0.0.1:${por
 async function add(name: string, site: Site, guided = false, sure = false): Promise<void> {
   if (!localKeys().length) throw new Error('first add a passkey on this computer, so that a phone is never the only one: npx @victorydriveventures/airlock-mcp passkey add <name>')
   if (readPasskeys().some((k) => k.name === name)) throw new Error(`there is already a passkey called ${name}`)
-  if (!sure) await confirmed({ v: 1, kind: 'phone.add', name, address: site.origin }, 'Pair a phone?', { facts: [['Phone', name], ['Address', site.origin]], means: 'From then on, this phone can answer your agents with its own passkey: allow a call once, trust the sites a session read for a few hours, or stop an agent.' })
+  if (!sure) await confirmed({ v: 1, kind: 'phone.add', name, address: site.origin }, 'Pair a phone?', { facts: [['Phone', name], ['Address', site.origin]], means: 'From then on, this phone can answer your agents with its own passkey: allow a call once, trust the sites a session read for a few hours, unlock a session for 15 minutes, or stop an agent.' })
   const code = String(randomInt(1e8)).padStart(8, '0')
   const challenge = randomBytes(32).toString('base64url')
   let tries = 0

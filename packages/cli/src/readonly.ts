@@ -3,7 +3,7 @@
 // a session can read files anyway. Everything here must be certain: a command that is not understood completely is not read-only,
 // and is refused as before. Git needs more than a look at the command, because settings in a repository can make
 // `git status` or `git diff` start a program.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { bashLines, elsewhere, reads, type Line } from './bashread'
 import { gitAt } from './git'
@@ -50,7 +50,9 @@ const LONG = new Set(
 const SHORT = /^-(?:\d+|[pswbqzuMCmiEF]|n\d*|U\d+|[SGL].*|sb|sne?|s?ne?|uno|uall)$/
 const LOOKS = new Set(['status', 'log', 'diff', 'show', 'blame', 'shortlog', 'rev-parse', 'ls-files', 'rev-list', 'describe'])
 /** These change something when they are given a name, so only these exact forms count. */
-const LISTS = /^(?:branch(?: (?:-a|-r|-v|-vv|-av|-avv|--all|--list|--show-current))*|remote(?: -v)?|stash list|tag(?: (?:-l|--list))?|worktree list)$/
+const LISTS = /^(?:branch(?: (?:-a|-r|-v|-vv|-av|-avv|--all|--list|--show-current))*|remote(?: -v)?|stash list|tag(?: (?:-l|--list))?|worktree list|config(?: --get)? [A-Za-z][\w-]*(?:\.[\w-]+)+)$/
+/** `git grep` can open what it finds in a program of its own, with `-O`. */
+const GREP = /^-(?:[nIilcwvEFGPhHqo]+|[ABC]\d*|e)$/
 
 /** Where the Git command looks, or undefined when it does more than look. */
 function gitLooks(words: readonly string[], folder: string): string | undefined {
@@ -63,6 +65,7 @@ function gitLooks(words: readonly string[], folder: string): string | undefined 
   }
   const [verb = '', ...args] = words.slice(at)
   if (LISTS.test([verb, ...args].join(' '))) return folder
+  if (verb === 'grep') return args.every((w) => w === '--' || !w.startsWith('-') || GREP.test(w)) ? folder : undefined
   if (!LOOKS.has(verb)) return
   // Git also accepts the start of a long option, so an unknown one could be `--output`. What follows `--` is checked as well: in
   // `git blame -L -- --output=x`, the option takes the `--` as its value, and then Git writes the file.
@@ -104,7 +107,20 @@ function quiet(folder: string): boolean {
   return !/(?:^|\0)160000 /.test(gitAt(top, ['ls-files', '--stage', '-z'], 1500).toString('utf8'))
 }
 
-const SCRIPTS = /^(?:test|lint|typecheck|type-check|build)$/
+const SCRIPTS = /^(?:test|lint|typecheck|type-check|check|verify|e2e|build)(?::[\w-]+)*$/
+/** One of these names says that the script does more than check, such as `lint:fix` or `test:deploy`. */
+const MORE = /(?:^|[:_-])(?:fix|write|update|publish|deploy|release|push|upload|prod|live|clean|reset|seed|migrat|watch|install|sync|snapshot|sign|send|remote|cloud)/i
+const TEST_FILE = /^(?!-)(?!.*(?:^|\/)(?:\.\.|node_modules|vendor)(?:\/|$))[\w@./-]*(?:[._-](?:test|spec)\.|(?:^|\/)test_)[\w.-]+$/
+/** Whether Git knows this file or folder as a part of the project. */
+const tracked = (folder: string, path: string): boolean => gitAt(folder, ['-c', 'core.fsmonitor=false', 'ls-files', '-z', '--', `:(literal)${path}`], 1500).length > 0
+const testFiles = (words: readonly string[], folder: string): boolean => words.every((w) => TEST_FILE.test(w) && tracked(folder, w))
+/** Whether this folder is a part of the same project: in the same repository, with a file there that Git knows and that says what its checks are. */
+function sameProject(folder: string, from: string): boolean {
+  if (realpathSync.native(folder) === realpathSync.native(from)) return true
+  if (/[\\/](?:node_modules|vendor|third_party|\.git)(?:[\\/]|$)/i.test(realpathSync.native(folder))) return false
+  const top = (at: string): string => gitAt(at, ['rev-parse', '--show-toplevel'], 1500).toString('utf8').trim()
+  return top(folder) !== '' && top(folder) === top(from) && ['package.json', 'Cargo.toml', 'go.mod', 'pyproject.toml'].some((f) => existsSync(join(folder, f)) && tracked(folder, f))
+}
 /**
  * A test, a lint, a type check or a build that the project itself defines, with nothing added that could choose other code. The caller has
  * to know that nothing from outside can have reached the project's files: then outside content can only choose that they run.
@@ -115,13 +131,19 @@ function projectCheck([name = '', ...rest]: readonly string[], folder: string): 
   if (/^(?:npm|pnpm|yarn)$/.test(name)) {
     const script = words.length === 1 && words[0] === 'test' ? 'test' : words.length === 2 && words[0] === 'run' ? words[1]! : ''
     const scripts = (JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? {}
-    return SCRIPTS.test(script) && Object.hasOwn(scripts, script)
+    return SCRIPTS.test(script) && !MORE.test(script) && Object.hasOwn(scripts, script)
   }
   // npx downloads what is not installed.
-  if (name === 'npx') return /^(?:tsc --noEmit|vitest run|jest|eslint \.)$/.test(line) && existsSync(join(folder, 'node_modules/.bin', words[0]!))
-  if (name === 'cargo') return /^(?:test|check|clippy|build)$/.test(line)
+  if (name === 'npx') {
+    if (!words[0] || !/^[a-z]+$/.test(words[0]) || !existsSync(join(folder, 'node_modules/.bin', words[0]))) return false
+    if (/^(?:tsc (?:--noEmit|-b|--build)|eslint \.|oxlint|prettier --check \.)$/.test(line)) return true
+    const runs = /^(?:vitest run|jest|playwright test)(?= |$)/.exec(line)?.[0]
+    return runs !== undefined && testFiles(words.slice(runs.split(' ').length).filter((w) => !/^--reporter=(?:dot|line|list|verbose|default)$/.test(w)), folder)
+  }
+  if (name === 'cargo') return /^(?:test|check|clippy|build)$/.test(words[0] ?? '') && words.slice(1).every((w) => /^(?:-q|--(?:quiet|workspace|all|all-targets|all-features|release|locked|offline))$/.test(w))
+  if (name === 'opa') return words.length === 2 && words[0] === 'test' && /^(?!-)(?!.*\.\.)[\w./-]+$/.test(words[1]!) && tracked(folder, words[1]!)
   if (name === 'go') return /^(?:test|vet|build) \.\/\.\.\.$/.test(line)
-  return name === 'pytest' && words.every((w) => /^-(?:q|x|v)$/.test(w))
+  return name === 'pytest' && testFiles(words.filter((w) => !/^-(?:q|x|v)$/.test(w)), folder)
 }
 
 /**
@@ -142,7 +164,10 @@ export function readOnly({ tool, args, cwd, bash }: { tool: string; args: unknow
     let folders = [from]
     let sure = true
     const looked = new Set<string>()
-    for (const { words, after, before } of lines) {
+    for (const { words: said, after, before } of lines) {
+      // Many tools only print less with it, and it cannot name other code.
+      const ci = checks && certain && said.length > 1 && !said[0]!.quoted && /^CI=(?:1|true)$/.test(said[0]!.text)
+      const words = ci ? said.slice(1) : said
       const [first, ...others] = words
       const name = first!.text
       const rest = others.map((w) => w.text)
@@ -160,7 +185,7 @@ export function readOnly({ tool, args, cwd, bash }: { tool: string; args: unknow
           if (at === undefined) return false
           looked.add(at)
         }
-      } else if (checks && folders.length === 1 && folders[0] === from && !others.some((w) => w.glob) && projectCheck([name, ...rest], from)) {
+      } else if (checks && folders.length === 1 && !others.some((w) => w.glob) && projectCheck([name, ...rest], folders[0]!) && sameProject(folders[0]!, from)) {
         // Judged above.
       } else if (certain) {
         if (!reads(name, others)) return false

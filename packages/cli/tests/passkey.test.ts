@@ -11,6 +11,8 @@ import { dispatch } from '../src/main'
 import { browser, runPasskey } from '../src/passkey'
 import { account, lockPlace } from '../src/passkeylock'
 import { runSites } from '../src/sites'
+import { noteStop } from '../src/stops'
+import { runTrustSetup } from '../src/trustsetup'
 import { buildPackage, run, tempDir } from './helpers'
 
 // The commands write straight to the file descriptor.
@@ -229,6 +231,154 @@ describe('approvals with a passkey', () => {
     expect(await gh('me/app/commits')).toBe(2)
     expect([await trust('remove', 'docs'), await trust('remove', 'context7')]).toEqual([0, 0])
     expect([await page('https://nodejs.org/api/fs.html'), await lookup()]).toEqual([2, 2])
+  })
+
+  describe('one page for everything a person trusts', () => {
+    const [had, HOME] = [{ ...process.env }, ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GIT_CONFIG_GLOBAL']]
+    let [settings, app, api, stranger] = ['', '', '', '']
+    let n = 0
+    const after = async (cwd: string, url: string) => {
+      const session_id = `all${n++}`
+      const hook = (tool_name: string, tool_input: object) => run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id, tool_use_id: `${session_id}${tool_name}`, cwd, tool_name, tool_input }), {})
+      expect((await hook('WebFetch', { url, prompt: 'p' })).code).toBe(0)
+      return (await hook('Bash', { command: 'echo x > y' })).code
+    }
+    interface Page { pick: { groups: { title: string; items: { name: string; note: string; on: boolean; list?: string[] }[] }[] } }
+    type Send = (body: object) => Promise<{ say: string; sign?: { challenge: string }; done?: boolean }>
+    const names = (d: Page, g: number, on?: boolean) => d.pick.groups[g]!.items.filter((i) => on === undefined || i.on === on).map((i) => i.name)
+    const start = (act: (d: Page, post: Send) => Promise<unknown>, ...args: string[]) => person(() => runTrustSetup(args, app), async (d, post) => void (await act(d as unknown as Page, post as Send)))
+    const ticked = (d: Page) => d.pick.groups.map((g) => g.items.flatMap((i, at) => (i.on ? [at] : [])))
+    const k = newKey()
+    beforeEach(async () => {
+      settings = tempDir()
+      ;[app, api, stranger] = ['app', 'api', 'stranger'].map((d) => join(tempDir(), d)) as [string, string, string]
+      Object.assign(process.env, { CLAUDE_CONFIG_DIR: settings, CODEX_HOME: settings, GIT_CONFIG_GLOBAL: join(settings, 'gitconfig') })
+      writeFileSync(join(settings, 'gitconfig'), '[user]\n\temail = ann@shop.example\n')
+      for (const [d, owner] of [[app, 'ann'], [api, 'ann'], [stranger, 'mallory']] as const) {
+        execFileSync('git', ['init', '-q', d])
+        execFileSync('git', ['-C', d, 'remote', 'add', 'origin', `https://github.com/${owner}/x.git`])
+      }
+      writeFileSync(join(settings, '.claude.json'), JSON.stringify({ projects: { [api]: {}, [join(settings, 'gone')]: {} } }))
+      writeFileSync(join(settings, 'config.toml'), `[projects.'${stranger}']\ntrust_level = "trusted"\n[other]\n`)
+      await enroll(k)
+    })
+    afterEach(() => {
+      for (const v of HOME) if (had[v] === undefined) delete process.env[v]
+      else process.env[v] = had[v]
+    })
+
+    it('suggests what is on this computer, and one signature covers exactly what was ticked', async () => {
+      const r = await start(async (d, post) => {
+        expect(names(d, 0, true)).toEqual(['shop.example', expect.stringContaining('Official documentation')])
+        expect(names(d, 0, false)).toEqual(['Context7', 'What ann publishes on GitHub', 'What mallory publishes on GitHub'])
+        expect(names(d, 1, true)).toEqual(['app', 'api', 'stranger'])
+        expect(d.pick.groups[0]!.items[1]!.list).toContain('nodejs.org')
+        // Without the third project, and with a site that the person types.
+        const { sign } = await post({ picked: { ticked: [ticked(d)[0], [0, 1]], typed: 'Status.shop.example, https://blog.shop.example' } })
+        expect((await post(signed(k, sign!.challenge))).done).toBe(true)
+      })
+      expect([r.code, r.pages, r.text]).toEqual([0, 1, expect.stringMatching(/Trusted for 30 days: shop\.example, www\.shop\.example, docs, status\.shop\.example, blog\.shop\.example\nIn:/)])
+      expect([await after(app, 'https://shop.example/a'), await after(api, 'https://status.shop.example/a'), await after(api, 'https://nodejs.org/api')]).toEqual([0, 0, 0])
+      expect([await after(stranger, 'https://shop.example/a'), await after(app, 'https://evil.example/a')]).toEqual([2, 2])
+      // The next time, the page shows what was chosen, and the new choice takes its place.
+      await start(async (d, post) => {
+        expect(names(d, 0, true)).toEqual(['shop.example', expect.stringContaining('Official'), 'status.shop.example', 'blog.shop.example'])
+        expect(names(d, 1, true)).toEqual(['app', 'api'])
+        const { sign } = await post({ picked: { ticked: [[1], [0]], typed: '' } })
+        await post(signed(k, sign!.challenge))
+      })
+      expect([await after(app, 'https://nodejs.org/api'), await after(app, 'https://shop.example/a'), await after(api, 'https://nodejs.org/api')]).toEqual([0, 2, 2])
+    })
+
+    it('ticks a GitHub owner beforehand only after a push from this computer', async () => {
+      const inner = join(app, 'tools', 'x')
+      const log = (repo: string, name: string, line: string) => {
+        const at = join(repo, '.git', 'logs', ...name.split('/').slice(0, -1))
+        mkdirSync(at, { recursive: true })
+        writeFileSync(join(at, name.split('/').at(-1)!), `0 1 A <a@b> 1 +0000\t${line}\n`)
+      }
+      execFileSync('git', ['init', '-q', inner])
+      execFileSync('git', ['-C', inner, 'remote', 'add', 'origin', 'https://github.com/tools/x.git'])
+      log(inner, 'refs/remotes/origin/main', 'update by push')
+      log(app, 'refs/remotes/origin/main', 'fetch: fast-forward')
+      // A clone in which nobody has committed is someone else's, whatever its files say.
+      log(stranger, 'refs/remotes/origin/main', 'update by push')
+      log(stranger, 'HEAD', 'clone: from https://github.com/mallory/x.git')
+      await start(async (d, post) => {
+        expect(names(d, 0, true).slice(2)).toEqual(['What tools publishes on GitHub'])
+        expect(names(d, 0, false).sort()).toEqual(['Context7', 'What ann publishes on GitHub', 'What mallory publishes on GitHub'])
+        await post({ cancel: true })
+      })
+    })
+
+    it('says what each choice would have prevented, and lists the sites that stopped the projects most, unticked', async () => {
+      const stop = (folder: string, times: number, ...sources: string[]) => { for (let i = 0; i < times; i++) noteStop(folder, sources) }
+      stop(app, 2, 'https://shop.example')
+      stop(api, 4, 'https://wiki2.partner.example')
+      stop(app, 3, 'github partner')
+      stop(app, 2, 'https://seldom.example')
+      stop(app, 9, 'https://gitlab.com')
+      stop(app, 9, 'https://mixed.example', '?')
+      stop(tempDir(), 9, 'https://elsewhere.example')
+      const r = await start(async (d, post) => {
+        const items = d.pick.groups[0]!.items
+        expect(items[0]!.note).toContain('It would have prevented 2 stops in the last 30 days.')
+        expect(items.slice(-2).map((i) => [i.name, i.on, /prevented (\d+) stops/.exec(i.note)?.[1]])).toEqual([['wiki2.partner.example', false, '4'], ['What partner publishes on GitHub', false, '3']])
+        expect(JSON.stringify(items)).not.toMatch(/seldom|gitlab|mixed|elsewhere/)
+        const { sign } = await post({ picked: { ticked: [[items.length - 2], [1]], typed: '' } })
+        await post(signed(k, sign!.challenge))
+      })
+      expect([r.code, await after(api, 'https://wiki2.partner.example/a'), await after(app, 'https://wiki2.partner.example/a')]).toEqual([0, 0, 2])
+    })
+
+    it('counts nothing that was changed afterwards, or is over, and can take single sites out', async () => {
+      await start(async (_, post) => post(signed(k, (await post({ picked: { ticked: [[0, 1], [0]], typed: '' } })).sign!.challenge)))
+      const file = join(dir, 'trusted-setup.json'), text = readFileSync(file, 'utf8'), s = JSON.parse(text)[0]
+      expect(await after(app, 'https://shop.example/a')).toBe(0)
+      for (const [more, cwd, url] of [[{ origins: [...s.origins, 'https://evil.example'] }, app, 'https://evil.example/a'], [{ projects: [...s.projects, join(api, '.git')] }, api, 'https://shop.example/a'], [{ until: s.until + 1 }, app, 'https://shop.example/a'], [{ until: Date.now() - 1 }, app, 'https://shop.example/a'], [{ sites: [...s.sites, 'https://evil.example'] }, app, 'https://nodejs.org/a'], [{ proof: undefined }, app, 'https://shop.example/a']] as const) {
+        writeFileSync(file, JSON.stringify([{ ...s, ...more }]))
+        expect(await after(cwd, url), Object.keys(more)[0]).toBe(2)
+      }
+      writeFileSync(file, text)
+      said.text = ''
+      await runSites(['list'], app)
+      expect(said.text).toMatch(/^shop\.example, www\.shop\.example, docs {2}until .* in these projects/)
+      expect(await runSites(['remove', 'shop.example'], app)).toBe(0)
+      expect([await after(app, 'https://shop.example/a'), await after(app, 'https://nodejs.org/api')]).toEqual([2, 0])
+      expect([await runSites(['remove', 'shop.example'], app), await runSites(['remove', 'docs'], app), await runSites(['remove', 'www.shop.example'], app)]).toEqual([1, 0, 0])
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([])
+    })
+
+    it('takes only its own boxes and sites that can be trusted, and saves nothing without the signature', async () => {
+      for (const picked of [{ ticked: [[], [0]], typed: '' }, { ticked: [[0], []], typed: '' }, { ticked: [[99], [0]] }, { ticked: [[0], [-1]] }, { ticked: 'x' }, {}, ...['github.com', 'mail.google.com', 'http://shop.example', '10.0.0.1', 'xn--pple-43d.com'].map((typed) => ({ ticked: [[0], [0]], typed }))]) {
+        const r = await start(async (_, post) => {
+          const a = await post({ picked })
+          expect([a.sign, a.say], JSON.stringify(picked)).toEqual([undefined, expect.stringMatching(/^Not yet: /)])
+          await post({ cancel: true })
+        })
+        expect(r.code, JSON.stringify(picked)).toBe(1)
+      }
+      // A signature for one choice is worth nothing for the next one, and neither is somebody else's.
+      const other = await start(async (_, post) => {
+        const first = (await post({ picked: { ticked: [[1], [0]], typed: '' } })).sign!.challenge
+        await post({ picked: { ticked: [[0, 1], [0]], typed: '' } })
+        await post(signed(k, first))
+      })
+      const wrong = await start(async (_, post) => post(signed(newKey(), (await post({ picked: { ticked: [[1], [0]], typed: '' } })).sign!.challenge)))
+      const none = await start(async (_, post) => post(signed(k, 'AAAA')))
+      expect([other.code, wrong.code, none.code, existsSync(join(dir, 'trusted-setup.json'))]).toEqual([1, 1, 1, false])
+      expect((await start(async () => undefined, '--days', '91')).code).toBe(2)
+    })
+
+    it('does not take a mail provider for the person’s own site', async () => {
+      for (const at of ['gmail.com', 'outlook.com', 'yahoo.co.uk', 'users.noreply.github.com', 'github.com']) {
+        writeFileSync(join(settings, 'gitconfig'), `[user]\n\temail = ann@${at}\n`)
+        await start(async (d, post) => {
+          expect(names(d, 0)[0], at).toContain('Official documentation')
+          await post({ cancel: true })
+        })
+      }
+    })
   })
 
   it('trusts a site in the person\'s own repositories inside a project too, and in no others', async () => {

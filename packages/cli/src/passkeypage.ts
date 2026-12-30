@@ -4,6 +4,20 @@
 // in as text, never as HTML.
 import { MARK, STYLE } from './phonepage'
 
+export interface Pick {
+  name: string
+  note: string
+  on: boolean
+  /** All of what one box stands for, when its name does not say it. */
+  list?: readonly string[]
+}
+/** Boxes to tick, before the person signs. */
+export interface Picks {
+  groups: readonly { title: string; items: readonly Pick[] }[]
+  /** The label of a field for names that are not in a box. */
+  field: string
+  means: string
+}
 export interface PasskeyPage {
   title: string
   lead: string
@@ -18,6 +32,7 @@ export interface PasskeyPage {
   names: readonly string[]
   sign?: object
   make?: object
+  pick?: Picks
 }
 
 const MORE = String.raw`
@@ -31,6 +46,12 @@ dt{font-size:13.5px;font-weight:600}
 dd{margin:.1rem 0 0;overflow-wrap:anywhere;white-space:pre-wrap}
 article pre{max-height:45vh;overflow:auto}
 article .means{white-space:pre-wrap;margin-top:1rem;padding-top:.9rem;border-top:1px solid #00050333}
+fieldset{border:0;padding:0;margin:0 0 1.5rem;min-width:0}legend{font-weight:600;padding:0;margin-bottom:.4rem}
+.pick{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 .8rem;padding:.6rem 0;border-top:1px solid #00050322;cursor:pointer}
+.sum ul{margin:.3rem 0 1rem;padding-left:1.2rem;overflow-wrap:anywhere}.sum ul:last-child{margin-bottom:0}fieldset{color-scheme:light}.pick input{grid-row:1/3;align-self:start;width:1.35rem;height:1.35rem;min-height:0;margin:.1rem 0 0;padding:0;accent-color:#000503}
+.pick b{font-weight:600}.pick b,.pick span{grid-column:2;overflow-wrap:anywhere}.pick span{font-size:14px}
+details{margin:0 0 .6rem 2.15rem;font-size:14px}summary{cursor:pointer}details p{overflow-wrap:anywhere;margin:.4rem 0 0}
+.field{display:block;font-size:14px}.field input{display:block;box-sizing:border-box;width:100%;margin-top:.4rem;padding:.7rem .8rem;font:inherit;font-size:16px;text-align:left;letter-spacing:normal;color:#000503;background:#fff;border:1.5px solid #000503;border-radius:12px}
 .from pre{margin-top:.6rem}.panel.from{display:block;font-size:inherit;font-weight:inherit}
 .from .where{color:var(--soft);margin-top:.5rem}
 .next{color:var(--soft);margin:1.3rem 0 0}.next b{color:var(--paper);font-weight:600}
@@ -74,19 +95,49 @@ const next = () => {
   return p
 }
 const yes = el('button', d.button, { id: 'yes' }), no = el('button', 'Cancel', { id: 'no', className: 'no' })
+const boxes = []
+const field = el('input', '', { type: 'text', autocomplete: 'off', spellcheck: false, autocapitalize: 'none' })
+const choices = () => [
+  ...d.pick.groups.map((g, n) => {
+    const set = el('fieldset', '')
+    set.append(el('legend', g.title))
+    boxes[n] = g.items.map((i) => {
+      const tick = el('input', '', { type: 'checkbox', checked: i.on })
+      set.append(box('label', 'pick', tick, el('b', i.name), ...(i.note ? [el('span', i.note)] : [])))
+      if (i.list) { const more = el('details', ''); more.append(el('summary', 'See all ' + i.list.length), el('p', i.list.join(', '))); set.append(more) }
+      return tick
+    })
+    if (n === 0) { const l = box('label', 'field', d.pick.field); l.append(field); set.append(l) }
+    return set
+  }), el('p', d.pick.means, { className: 'means' })]
+// Said again right above the button, so that a box or an empty field cannot be missed.
+const sum = el('section', '', { className: 'panel sum' })
+const told = () => {
+  const [sites, places] = d.pick.groups.map((g, n) => g.items.filter((_, i) => boxes[n][i].checked).map((i) => i.name))
+  const typed = field.value.split(/[ ,;]+/).filter(Boolean)
+  const list = (all, none) => all.length ? box('ul', '', ...all.map((t) => el('li', t))) : el('p', none)
+  sum.replaceChildren(el('h3', 'You are about to trust'), list([...sites, ...typed], 'Nothing yet.'), el('h3', 'In'), list(places, 'No project yet.'))
+}
 const draw = (step, title, lead) => {
   document.title = title + ' AirLock'
-  const what = d.facts ? [box('dl', '', ...d.facts.map(([k, v]) => box('div', '', el('dt', k), el('dd', v)))), ...(d.means ? [el('p', d.means, { className: 'means' })] : [])] : [el('pre', d.text, { id: 'text', tabIndex: 0 })]
+  const what = d.pick ? choices() : d.facts ? [box('dl', '', ...d.facts.map(([k, v]) => box('div', '', el('dt', k), el('dd', v)))), ...(d.means ? [el('p', d.means, { className: 'means' })] : [])] : [el('pre', d.text, { id: 'text', tabIndex: 0 })]
   $('body').replaceChildren(
     ...(step ? [el('p', step, { className: 'step' })] : []), el('h1', title), el('p', lead, { className: 'lead' }), box('article', '', ...what),
     box('section', 'panel from', el('h3', 'Did you just run this in your terminal?'), el('pre', d.from.command, { tabIndex: 0 }), el('p', 'in ' + d.from.folder, { className: 'where' }), el('p', 'If not, press Cancel. Then nothing changes.', { className: 'where' })),
-    next(), box('div', 'acts', no, yes), el('p', '', { id: 'state' }))
+    ...(d.pick ? [sum] : []), next(), box('div', 'acts', no, yes), el('p', '', { id: 'state' }))
   $('state').setAttribute('role', 'status')
 }
 draw(d.sign && d.adds ? 'Step 1 of 2' : '', d.title, d.lead)
+if (d.pick) { told(); for (const e of ['input', 'change']) $('body').addEventListener(e, () => { told(); $('state').textContent = '' }) }
 no.onclick = () => send({ cancel: true })
 yes.onclick = async () => {
   yes.disabled = true
+  if (d.pick) {
+    delete d.sign
+    const a = await send({ picked: { ticked: boxes.map((g) => g.flatMap((b, i) => b.checked ? [i] : [])), typed: field.value } })
+    if (!a.sign) { yes.disabled = false; return }
+    d.sign = a.sign
+  }
   $('state').textContent = 'Your browser is asking for your passkey now.'
   try {
     if (d.sign) {

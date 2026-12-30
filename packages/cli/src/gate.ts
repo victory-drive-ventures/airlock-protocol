@@ -18,6 +18,9 @@ import { fromOutside, readPath } from './localfile'
 import { liftIfNeverRan, oneConnection } from './neverran'
 import { messageOf, noteMessage, watched } from './peers'
 import { shippedCheck } from './policycheck'
+import { canTrust } from './sites'
+import { saveWork } from './saved'
+import { noteStop, often } from './stops'
 import { causeOf, leavesPage, lockedBy, sourcesOf, trustHint, UNKNOWN, untrusted } from './trust'
 import { hasPasskeys, hasPhone } from './passkey'
 import { alwaysRefused, riskOf, serviceFor } from './unlisted'
@@ -166,7 +169,7 @@ export async function toToolCall(v: unknown): Promise<ToolCall> {
 }
 
 /** Decides one call and records its receipt. `remember: false` (a what-if check) leaves the session's taint alone. */
-export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOptions & { source: string; remember: boolean }): Promise<{ decision: Decision; receipt: WireReceipt; hint?: string; phone?: true }> {
+export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOptions & { source: string; remember: boolean }): Promise<{ decision: Decision; receipt: WireReceipt; hint?: string; phone?: true; risky?: true }> {
   const map = loadToolMap(options.mapPath)
   const listed = toPolicyInput(call.tool, call.args, call.profile, map.entries)
   const seen = { ...call, cwd: call.facts?.cwd, bash: call.facts?.bash, app: options.source.split('@')[1] }
@@ -220,7 +223,7 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   else if (!decision.allow && options.remember && !lease?.refused && APPROVABLE.includes(base.action) && personMayAllow(evaluate, ordinary, extra, held)) {
     approval = await approvedBy({ ...seen, key: call.facts?.key })
     if (approval) decision = { allow: true, status: 'ALLOW', reason: held ? APPROVED[content] : APPROVED[approval.scope], reason_code: `airlock.approval.${approval.scope}`, blast_radius: held ? 'HIGH' : 'MEDIUM', output_taint_lineage: input.taint_lineage }
-    else hint = [extra.includes(OUTSIDE) && lockedBy(call.session, doubt), input.action === EGRESS && EGRESS_HINT, message?.to !== undefined && MESSAGE_HINT, content === 'agent_settings' && SETTINGS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : [])], (id) => (held ? undefined : [call.labels.includes(OUTSIDE) ? undefined : trustHint(doubt, id), resetHint(id)].filter(Boolean).join('. ')))].filter(Boolean).join(' ') || undefined
+    else hint = [extra.includes(OUTSIDE) && (await lockedBy(call.session, doubt)), extra.includes(OUTSIDE) && often(seen.cwd, doubt, canTrust), input.action === EGRESS && EGRESS_HINT, message?.to !== undefined && MESSAGE_HINT, content === 'agent_settings' && SETTINGS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : [])], (id) => (held ? undefined : [call.labels.includes(OUTSIDE) ? undefined : trustHint(doubt, id), resetHint(id)].filter(Boolean).join('. ')))].filter(Boolean).join(' ') || undefined
   }
   else if (!decision.allow && unlisted && options.remember && !lease?.refused) {
     const service = serviceFor(call.tool)
@@ -263,6 +266,7 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     if (decision.allow && mentions) watchFiles(call.session)
     if (decision.allow) addLinks(call.session, [...urls.flatMap((u) => normal(u) ?? []), ...(listed.action === EXEC.action ? changedFiles(seen).map(written) : [])])
   }
+  if (options.remember && !decision.allow && extra.includes(OUTSIDE)) noteStop(seen.cwd, doubt)
   if (decision.allow) lease?.started?.()
   if (call.facts?.key) markCall(call.facts.key, decision.allow ? 'allowed' : 'refused')
   if (call.facts?.key && decision.allow) {
@@ -273,7 +277,7 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   const local = options.remember ? localTrial(call, input, decision, evaluate) : undefined
   const checked = shippedCheck(evaluate.sha256)
   writePending(receipt, buildContext(canonicalStringify(receipt), call, { policy_sha256: evaluate.sha256, ...(checked && { policy_check_sha256: checked }), ...(local && { local }), ...(lease?.note && { lease: lease.note }), ...(looks || handoff ? { content: looks ?? 'handoff' as const } : content && (!content.startsWith('sends_') || input.action === EGRESS) && { content }), ...(approval && { approval }), tool_map: map.hashes }, call.facts ?? {}))
-  return { decision, receipt, ...(hint !== undefined && { hint }), ...(decision.allow && approval?.phone && { phone: true as const }) }
+  return { decision, receipt, ...(hint !== undefined && { hint }), ...(decision.allow && approval?.phone && { phone: true as const }), ...(decision.allow && approval && content === 'destructive' && { risky: true as const }) }
 }
 
 const OUTSIDE = 'UNTRUSTED_EXTERNAL'
@@ -393,9 +397,12 @@ export async function runGate(args: readonly string[]): Promise<never> {
     setTimeout(() => fail(new GateError('timeout', `no decision within ${ms} ms`)), ms)
     const call = await parseToolCall(await readStdin(), agent)
     const evaluate = await loadPolicy(option(args, '--policy') ?? envPath('AIRLOCK_POLICY_WASM'))
-    const { decision, hint, phone } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
+    const { decision, hint, phone, risky } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
     const answer = !decision.allow || agent !== 'claude-code' ? undefined : onlyWaits(call) ? 'this only waits for your answer' : phone ? 'you allowed this exact call from your phone' : undefined
-    if (answer && !done) out(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: `AirLock: ${answer}` } }) + '\n')
+    // The person has said yes to a command that can destroy work, and it is about to run.
+    const kept = risky && !done ? saveWork(call.args, call.facts?.cwd) : undefined
+    const say = { ...(kept && agent === 'claude-code' && { systemMessage: `AirLock: ${kept}` }), ...(answer && { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: `AirLock: ${answer}` } }) }
+    if (Object.keys(say).length && !done) out(JSON.stringify(say) + '\n')
     return finish(decision, hint)
   } catch (e) {
     return fail(e)

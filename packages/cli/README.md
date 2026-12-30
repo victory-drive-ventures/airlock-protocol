@@ -243,6 +243,7 @@ then give your agent instructions that AirLock does not stop.** On github.com, t
 - It never covers a web search, whose results anyone can write, or a command whose addresses AirLock cannot read. A site also answers for the
   redirects it sends and for what it shows from others inside its pages.
 - Commands that can destroy work still wait for you, and AirLock itself stays out of reach. `approve revoke` ends all trust in sessions.
+- **`trust`**, alone (since 0.1.22), opens one page where you tick the sites and projects you trust. One passkey signature covers exactly that, for 30 days (`--days`, at most 90).
 - **`trust site docs.example.com`**, run in a project's folder, stops asking about one website in that project for 30 days (`--days`, at most 90). It takes
   a passkey. If that site is broken into, its text can instruct your agent there, so use it for your own site or an owner you trust. AirLock refuses well-known places where strangers write, such as
   GitHub, npm, mail, chat and search, and every connected service. That list can't be complete: a comment field on your own blog counts too.

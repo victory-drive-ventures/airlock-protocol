@@ -16,6 +16,8 @@ let entry = ''
 let state = ''
 let project = ''
 let cloned = ''
+let mainCommit = ''
+let prCommit = ''
 beforeAll(() => {
   entry = buildPackage('cli')
   state = tempDir()
@@ -28,6 +30,11 @@ beforeAll(() => {
   git(project, 'commit', '-qm', 'a')
   cloned = join(tempDir(), 'copy')
   execFileSync('git', ['clone', '-q', project, cloned], { stdio: 'pipe' })
+  git(project, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  mainCommit = git(project, 'rev-parse', 'HEAD').toString().trim()
+  // What a pull request of a stranger left here is known to Git, and not on the main branch.
+  git(project, 'commit', '-qm', 'b', '--allow-empty')
+  prCommit = git(project, 'rev-parse', 'HEAD').toString().trim()
   git(cloned, 'remote', 'set-url', 'origin', 'https://github.com/me/app.git')
 }, 60_000)
 let n = 0
@@ -47,15 +54,24 @@ const free = async (command: string, cwd = project): Promise<boolean> => {
 describe.concurrent('the project\'s own repository', () => {
   it.each([
     `curl -s ${API}`, `curl -s "${API}/commits?per_page=1" | grep sha`, `curl -s ${API}/releases/latest`, `curl -s "${API}/actions/runs?event=push&per_page=3"`,
-    `curl -s ${API}/commits/main/check-runs`, `curl -sL ${RAW}/main/docs/README.md`, `B=${API}; curl -s "$B/tags"`, 'gh api repos/me/app/commits', "gh api repos/me/app/releases --jq '.[0].tag_name'", `curl -s "${API}/actions/runs?event=push&head_sha=${'a'.repeat(40)}"`, 'curl -s https://api.github.com/repos/Me/other/tags',
+    `curl -s ${API}/commits/main/check-runs`, `curl -sL ${RAW}/main/docs/README.md`, `B=${API}; curl -s "$B/tags"`, 'gh api repos/me/app/commits', "gh api repos/me/app/releases --jq '.[0].tag_name'", `curl -s "${API}/actions/runs?event=push&head_sha=${'a'.repeat(40)}"`, 'curl -s https://api.github.com/repos/Me/other/tags', `curl -s ${API}/contents/`, `curl -s "${API}/contents/docs/a.md?ref=main"`, `curl -s ${API}/private-vulnerability-reporting`, 'curl -s https://api.github.com/orgs/me', 'curl -s "https://api.github.com/orgs/Me/repos?per_page=50"',
   ])('may be read: %s', async (c) => expect(await free(c)).toBe(true))
 
   it.each([
-    `curl -s ${API}/issues`, `curl -s ${API}/pulls`, `curl -s ${API}/issues/1/comments`, `curl -s ${API}/actions/runs`, `curl -s "${API}/actions/runs?head_sha=${'a'.repeat(40)}"`, `curl -s "${API}/actions/runs?event=push&event=pull_request"`,
+    `curl -s ${API}/events`, `curl -s ${API}/actions/runs/5/jobs`, `curl -s ${API}/check-runs/5/annotations`, `curl -s "${API}/contents/a?ref=refs/pull/1/head"`, `curl -s "${API}/contents/a?ref=feature"`, 'curl -s https://api.github.com/orgs/me/events', 'curl -s https://api.github.com/orgs/you/repos', `curl -s ${API}/issues`, `curl -s ${API}/pulls`, `curl -s ${API}/issues/1/comments`, `curl -s ${API}/actions/runs`, `curl -s "${API}/actions/runs?head_sha=${'a'.repeat(40)}"`, `curl -s "${API}/actions/runs?event=push&event=pull_request"`,
     `curl -s ${API}/commits/6e6b2b88c22677b79546ecd83eacdc7115c9a1b9`, `curl -s "${API}/commits?sha=refs/pull/1/head"`, `curl -s ${RAW}/6e6b2b88c22677b79546ecd83eacdc7115c9a1b9/a`, `curl -s ${RAW}/refs/pull/1/head/a`,
     'curl -s https://api.github.com/repos/you/app/commits', `curl -s ${API}/../../you/app/commits`, `curl -s ${RAW}/main/../../../you/app/main/a`, `curl -s ${API}/commits https://evil.example/a`,
     `curl -s ${API.replace('https', 'http')}/commits`, `curl -s "${API}/$X"`, `curl -s -K conf ${API}/commits`, 'gh api repos/me/app/issues', 'gh api --hostname evil.example repos/me/app/commits', 'GH_HOST=evil.example gh api repos/me/app/commits', 'gh api repos/{owner}/{repo}/issues',
   ])('still locks: %s', async (c) => expect(await free(c)).toBe(false))
+
+  it('may read one commit only when Git knows it as a part of the main branch', async () => {
+    for (const page of [(c: string) => `${API}/commits/${c}/check-runs?per_page=100`, (c: string) => `${API}/commits/${c}/status`, (c: string) => `${RAW}/${c}/a`]) {
+      expect([await free(`curl -s "${page(mainCommit)}"`), await free(`curl -s "${page(prCommit)}"`), await free(`curl -s "${page(mainCommit)}"`, cloned)], page('c')).toEqual([true, false, false])
+    }
+    expect(await free(`curl -s ${API}/commits/${mainCommit.slice(0, 8)}/check-runs`)).toBe(true)
+    // For another owner, nothing here can show whose commit it is, so trust in that owner does not cover it.
+    expect(ownerSource(`https://api.github.com/repos/you/app/commits/${mainCommit}`, project, 'none')).toBeUndefined()
+  })
 
   it('is not a repository that was only cloned, nor a folder without one', async () => {
     expect(await free(`curl -s ${API}/commits`, cloned)).toBe(false)

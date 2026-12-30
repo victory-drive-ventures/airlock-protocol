@@ -13,7 +13,7 @@ import { callId, gateSource, SEARCH_APPS, SEARCH_TOOLS, toToolCall, type ToolCal
 import { returnedAddresses, withShorter } from './inspect'
 import { runReceive } from './peers'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
-import { noteFailure, notePages } from './trust'
+import { noteFailure, notePages, SIGNS } from './trust'
 import { addLinks, addSources, addTaint, noteBrought, OTHER, readTaint, readTrusts, callKey, callMarks, markCall, writePending } from './state'
 
 const FINDINGS = {
@@ -81,13 +81,13 @@ export async function runObserve(args: readonly string[]): Promise<number> {
       const trusts = readTrusts(session).length > 0
       if (pages.length && (trusts || readTaint(session).includes('UNTRUSTED_EXTERNAL'))) {
         noteBrought(session, OTHER)
-        addSources(session, pages)
+        addSources(session, pages, `pages:${key}`, oneLine(tool).slice(0, 80))
         if (trusts) addTaint(session, ['UNTRUSTED_EXTERNAL'])
       }
       // A page that seems to talk to the agent. The session is locked already; now it cannot be trusted as a whole either.
       const signs = readTaint(session).includes('UNTRUSTED_EXTERNAL') ? signsOf((v as Record<string, unknown>).tool_response) : []
       if (signs.length) {
-        addSources(session, ['?'], `signs:${key}`, 'text that looked like instructions to your agent')
+        addSources(session, ['?'], `signs:${key}`, SIGNS)
         addTaint(session, ['UNTRUSTED_EXTERNAL'])
         out(JSON.stringify({ systemMessage: `AirLock: what ${oneLine(tool)} returned has ${signs.join(', and ')}. Look at it before you approve anything in this session. The session can no longer be trusted as a whole.` }) + '\n')
       }

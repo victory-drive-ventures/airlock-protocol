@@ -236,6 +236,8 @@ async function setUp(agents, single, yes) {
       console.log(`\nYour agents have these MCP servers. AirLock refuses their tools until it has rules for them:\n${there.split('\nTo add')[0].trimEnd()}`)
       if (await agreed('Add the rules AirLock has for these? They hold in every project.', yes)) console.log(service('add', '--found').status === 0 ? '  Rules added.' : `  Not added. Try: ${COMMAND} service add --found`)
     } else console.log(`\nWhen you connect a service later, such as Notion or Slack, add its rules:\n  ${COMMAND} service add --found`)
+    console.log(`\nTo be asked less often, tick the sites and projects you trust, once:\n  ${COMMAND} trust`)
+    console.log(`\nTo answer your agents from your phone when you step away, run this in a terminal. It sets up your phone the first time:\n  ${COMMAND} phone`)
     console.log(`\nIs it on?            ${COMMAND} setup --check\nSee what it did:     ${COMMAND} receipts\nTake it off again:   ${COMMAND} setup --remove`)
   }
   perProject(single)

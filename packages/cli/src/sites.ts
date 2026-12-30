@@ -13,10 +13,10 @@ import { inside } from './inspect'
 import { err, GateError, oneLine, option, out } from './io'
 import { confirmed, hasPasskeys, inWords, signedBy, type What } from './passkey'
 import { visible } from './pin'
-import { readSites, writePending, writeSites, type SiteTrust } from './state'
+import { readSetups, readSites, writePending, writeSetups, writeSites, type SiteTrust, type TrustSetup } from './state'
 
-const DAYS = 30
-const MOST_DAYS = 90
+export const DAYS = 30
+export const MOST_DAYS = 90
 /** Anyone can publish here. The list cannot be complete, so the person is told what to look for. */
 const STRANGERS = new RegExp(`(?:^|\\.)(?:${[
   'github.com githubusercontent.com githubassets.com gitlab.com bitbucket.org codeberg.org sr.ht sourceforge.net gitee.com huggingface.co kaggle.com',
@@ -53,14 +53,14 @@ export const DOCS: readonly string[] = [
   'developers.cloudflare.com docs.aws.amazon.com docs.stripe.com kubernetes.io www.openpolicyagent.org developers.docusign.com docs.slack.dev',
   'www.w3.org www.rfc-editor.org csrc.nist.gov',
 ].flatMap((l) => l.split(' ')).map((h) => `https://${h}`)
-const DOCS_LIST = 'docs:official'
-const CONTEXT7 = 'service:context7'
+export const DOCS_LIST = 'docs:official'
+export const CONTEXT7 = 'service:context7'
 const context7 = toolPrefixes(SERVICES.find((s) => s.id === 'context7')!).map((p) => `service ${p.slice('mcp__'.length, -'__'.length)}`)
 /** An owner on GitHub: only the pages that `ownerPage` knows, which strangers cannot write. */
-const OWNER = /^github:([a-z0-9](?:[a-z0-9-]{0,38}))$/
+export const OWNER = /^github:([a-z0-9](?:[a-z0-9-]{0,38}))$/
 export const isContext7 = (source: string): boolean => context7.includes(source)
 /** Who a repository's remotes belong to, such as `github.com/me`. Undefined when that is not certain. */
-function owners(repo: string): Set<string> | undefined {
+export function owners(repo: string): Set<string> | undefined {
   const text = readFileSync(join(repo, 'config'), 'utf8')
   // Another file could name more remotes.
   if (/^\s*\[include/im.test(text)) return
@@ -138,22 +138,29 @@ export const mayTrust = (source: string): boolean => /^https:\/\/[a-z0-9.-]+\.[a
 /** The list is signed too, so a newer AirLock with a longer one does not widen what a person agreed to. */
 const signed = ({ origin, project, until, id, inside, sites }: SiteTrust): object => ({ v: 1, kind: 'site.trust', origin, project, until, id, ...(inside && { inside }), ...(sites && { sites }) })
 /** What a person's trust covers. A site that a newer AirLock took off its list is out. */
-const covers = (s: SiteTrust): readonly string[] => (s.origin === DOCS_LIST ? (s.sites ?? []).filter((d) => DOCS.includes(d)) : s.origin === CONTEXT7 ? context7 : OWNER.test(s.origin) ? [s.origin.replace(':', ' ')] : mayTrust(s.origin) ? [s.origin] : [])
-const named = (s: SiteTrust): string => (s.origin === DOCS_LIST ? 'docs' : s.origin === CONTEXT7 ? 'context7' : OWNER.test(s.origin) ? s.origin : new URL(s.origin).host)
-const running = (s: SiteTrust): boolean => Date.now() < s.until && s.until < Date.now() + (MOST_DAYS + 1) * 86_400_000
+export const covers = ({ origin, sites }: Pick<SiteTrust, 'origin' | 'sites'>): readonly string[] => (origin === DOCS_LIST ? (sites ?? []).filter((d) => DOCS.includes(d)) : origin === CONTEXT7 ? context7 : OWNER.test(origin) ? [origin.replace(':', ' ')] : mayTrust(origin) ? [origin] : [])
+/** Whether a person could trust this source in a whole project. */
+export const canTrust = (source: string): boolean => mayTrust(source) || DOCS.includes(source) || isContext7(source) || OWNER.test(source.replace(/^github /, 'github:'))
+export const named = (origin: string): string => (origin === DOCS_LIST ? 'docs' : origin === CONTEXT7 ? 'context7' : OWNER.test(origin) ? origin : new URL(origin).host)
+/** One signature for all that a person ticked on one page. */
+export const signedSetup = ({ id, origins, projects, sites, until }: TrustSetup): object => ({ v: 1, kind: 'site.setup', id, origins, projects, until, inside: true, ...(sites && { sites }) })
+/** What is left of it. */
+const kept = (s: TrustSetup): string[] => s.origins.filter((o) => !s.removed?.includes(named(o)))
+export const running = (s: { readonly until: number }): boolean => Date.now() < s.until && s.until < Date.now() + (MOST_DAYS + 1) * 86_400_000
 
 /** The sites a person trusts in the project this call runs in, or in one around it. Only a passkey's signature counts. */
 export async function trustedSites(folder: unknown): Promise<string[]> {
-  const all = readSites().filter(running)
-  const project = all.length ? projectOf(folder) : undefined
+  const [all, setups] = [readSites().filter(running), readSetups().filter(running)]
+  const project = all.length || setups.length ? projectOf(folder) : undefined
   if (project === undefined) return []
-  const around = all.some((s) => s.inside === true && s.project !== project) ? projectsAround(folder) : []
+  const around = all.some((s) => s.inside === true && s.project !== project) || setups.some((s) => !s.projects.includes(project)) ? projectsAround(folder) : []
   const good: string[] = []
   for (const s of all) if ((s.project === project || (s.inside === true && around.includes(s.project))) && covers(s).length && (await signedBy(signed(s), s.proof))) good.push(...covers(s))
+  for (const s of setups) if ([project, ...around].some((p) => s.projects.includes(p)) && (await signedBy(signedSetup(s), s.proof))) for (const origin of kept(s)) good.push(...covers({ origin, ...(s.sites && { sites: s.sites }) }))
   return good
 }
 
-function originOf(name: string): string {
+export function originOf(name: string): string {
   const text = /^https:\/\//i.test(name) ? name : `https://${name}`
   const url = URL.canParse(text) ? new URL(text) : undefined
   if (!url || name.includes('://') !== /^https:/i.test(name) || url.pathname !== '/' || url.search || url.hash || url.username || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(url.hostname)) throw new GateError('usage', 'expected the name of a site, such as docs.example.com')
@@ -163,7 +170,7 @@ function originOf(name: string): string {
 }
 
 /** The project's folder, for a person to read. */
-const place = (project: string): string => (basename(project) === '.git' ? dirname(project) : project)
+export const place = (project: string): string => (basename(project) === '.git' ? dirname(project) : project)
 const some = (names: readonly string[]): string => [...names.slice(0, 12), ...(names.length > 12 ? [`${names.length - 12} more`] : [])].join('\n')
 
 /** `airlock trust site <host> [--days <n>]`, `trust docs`, `trust service context7`, `trust github <owner>`, `airlock trust list`, `airlock trust remove <host>`. */
@@ -172,14 +179,21 @@ export async function runSites(args: readonly string[], folder = process.cwd()):
     const [verb, name = '', ...rest] = args[0] === 'docs' ? ['docs', 'docs', ...args.slice(1)] : args
     if (verb === 'list' && args.length === 1) {
       const all = readSites().filter(running)
-      out(all.length ? `${all.map((s) => `${named(s)}  until ${new Date(s.until).toISOString().slice(0, 10)}  in ${visible(place(s.project))}${s.inside ? ', and your own repositories inside it' : ''}`).join('\n')}\n` : 'No sites are trusted in any project.\n')
+      const day = (s: { until: number }): string => new Date(s.until).toISOString().slice(0, 10)
+      const lines = [
+        ...all.map((s) => `${named(s.origin)}  until ${day(s)}  in ${visible(place(s.project))}${s.inside ? ', and your own repositories inside it' : ''}`),
+        ...readSetups().filter(running).map((s) => `${kept(s).map(named).join(', ')}  until ${day(s)}  in these projects, and your own repositories inside them:\n${s.projects.map((p) => `  ${visible(place(p))}`).join('\n')}`),
+      ]
+      out(lines.length ? `${lines.join('\n')}\n` : 'No sites are trusted in any project.\n')
       return 0
     }
     if (verb === 'remove' && args.length === 2) {
-      const all = readSites()
-      const left = all.filter((s) => named(s) !== name.replace(/^https:\/\//, ''))
-      if (left.length === all.length) throw new Error(`${oneLine(name)} is not trusted in any project`)
+      const [all, setups, gone] = [readSites(), readSetups(), name.replace(/^https:\/\//, '')]
+      const left = all.filter((s) => named(s.origin) !== gone)
+      const smaller = setups.map((s) => (kept(s).some((o) => named(o) === gone) ? { ...s, removed: [...(s.removed ?? []), gone] } : s))
+      if (left.length === all.length && smaller.every((s, i) => s === setups[i])) throw new Error(`${oneLine(name)} is not trusted in any project`)
       writeSites(left)
+      if (setups.length) writeSetups(smaller.filter((s) => kept(s).length))
       out(`${oneLine(name)} is no longer trusted in any project.\n`)
       return 0
     }
@@ -217,7 +231,7 @@ export async function runSites(args: readonly string[], folder = process.cwd()):
     const proof = await confirmed(signed(site), kind.title, what)
     writePending(buildReceipt({ action: 'airlock.site.trust', taint_lineage: ['UNTRUSTED_EXTERNAL'] }, { allow: true, status: 'ALLOW', reason: `A person trusted ${kind.short} in one project and their own repositories inside it, for ${days} days.`, reason_code: 'airlock.site.trust', blast_radius: 'HIGH', output_taint_lineage: ['UNTRUSTED_EXTERNAL'] }, 0, `cli-trust:site#${site.id}`))
     writeSites([...readSites().filter((s) => running(s) && !(s.origin === origin && s.project === project)), { ...site, proof }])
-    out(`Trusted ${kind.short} in this project and your own repositories inside it, for ${days} days. To end it: npx @victorydriveventures/airlock-mcp trust remove ${named(site)}\n`)
+    out(`Trusted ${kind.short} in this project and your own repositories inside it, for ${days} days. To end it: npx @victorydriveventures/airlock-mcp trust remove ${named(site.origin)}\n`)
     return 0
   } catch (e) {
     err(`airlock trust: ${oneLine((e as Error).message)}\n${['site', 'docs', 'service', 'github'].includes(args[0] ?? '') ? 'Nothing was saved, so nothing more is trusted.\n' : ''}`)

@@ -16,6 +16,7 @@ import { runReceipt } from './seal'
 import { runService } from './service'
 import { buildReceipt } from '../../../src/wire/index'
 import { clearTaint, readSources, readTaint, stoppedBy, rootOf, writePending } from './state'
+import { runSaved } from './saved'
 import { runTrust, shown, UNKNOWN } from './trust'
 
 export const USAGE = `Usage:
@@ -40,8 +41,10 @@ export const USAGE = `Usage:
   airlock passkey (list | add <name> | remove <name> | lock | unlock --account <account>)
   airlock phone [setup [name] | add <name> --address <https address> | serve | list]   (allow single calls from your phone)
   airlock web (list | allow <host> | remove <host>)
+  airlock trust [--days <n>]
   airlock trust <code>
   airlock trust (site <host> | docs | service context7 | github <owner>) [--days <n>] | trust list | trust remove (<host> | docs | context7 | github:<owner>)
+  airlock saved [list | restore <id>]   (work saved before a risky command you approved)
   airlock session reset <code>
   airlock session reset (--session <id> | --stateless)
 `
@@ -63,6 +66,7 @@ export async function dispatch(args: readonly string[]): Promise<number | null> 
   if (command === 'pin') return runPin(rest)
   if (command === 'service') return runService(rest)
   if (command === 'trust') return runTrust(rest)
+  if (command === 'saved') return runSaved(rest)
   if (command === 'session') {
     const id = rest[0] === 'reset' && rest[1] === '--session' && rest.length === 3 && rest[2] ? rest[2] : undefined
     // The code of a refused call names its session, as for `approve` and `trust`.

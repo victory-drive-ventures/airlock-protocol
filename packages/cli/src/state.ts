@@ -119,21 +119,23 @@ export const hasLocal = (key: string): boolean => existsSync(join(sessionDir(key
 // which pages a browser has open. `session reset` clears both with the taint. A person's trust is kept with the approvals.
 
 const sourcesDir = (key: string): string => join(sessionDir(key), 'sources')
-export function readSources(key: string): string[] {
+export const readSources = (key: string): string[] => readReads(key).map((r) => r.source)
+/** The same with the name of each record. Something without a source has a record of its own for each call, so a person can answer for exactly those. */
+export function readReads(key: string): { name: string; source: string }[] {
   try {
-    return readdirSync(sourcesDir(key)).map((f) => readFileSync(join(sourcesDir(key), f), 'utf8') || '?')
+    return readdirSync(sourcesDir(key)).map((f) => ({ name: f, source: readFileSync(join(sourcesDir(key), f), 'utf8') || '?' }))
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw e
   }
 }
 /** What first brought in each source, and when, so that a refusal can say it. Names of tools and programs only: never an argument, and never text from outside. */
-export interface Cause { source: string; by: string; at: number }
+export interface Cause { source: string; by: string; at: number; name?: string }
 const causesDir = (key: string): string => join(sessionDir(key), 'causes')
 export function readCauses(key: string): Cause[] {
   try {
     // A source that was named after all, or is gone, has no cause any more.
-    return readdirSync(causesDir(key)).filter((f) => existsSync(join(sourcesDir(key), f))).map((f) => JSON.parse(readFileSync(join(causesDir(key), f), 'utf8')) as Cause)
+    return readdirSync(causesDir(key)).filter((f) => existsSync(join(sourcesDir(key), f))).map((f) => ({ ...(JSON.parse(readFileSync(join(causesDir(key), f), 'utf8')) as Cause), name: f }))
   } catch {
     // It only explains. A refusal must not depend on it.
     return []
@@ -149,7 +151,8 @@ export function addSources(key: string, sources: readonly string[], call?: strin
     writeNew(sourcesDir(key), name, s)
   }
 }
-const nameless = (call: string): string => `call-${createHash('sha256').update(call).digest('hex').slice(0, 32)}`
+/** What looked like instructions to the agent keeps a name of its own kind, because no phone may unlock a session that has it. */
+const nameless = (call: string): string => `${call.startsWith('signs:') ? 'signs' : 'call'}-${createHash('sha256').update(call).digest('hex').slice(0, 32)}`
 /** The answer to this call named its source after all. */
 export const dropNameless = (key: string, call: string): void => rmSync(join(sourcesDir(key), nameless(call)), { force: true })
 const pagesFile = (browser: string): string => `${browser.replace(/\W/g, '_')}.json`
@@ -157,6 +160,8 @@ export function readPages(key: string, browser: string): string[] | undefined {
   const file = join(sessionDir(key), 'pages', pagesFile(browser))
   return existsSync(file) ? (JSON.parse(patiently(() => readFileSync(file, 'utf8'))) as string[]) : undefined
 }
+/** Names this state of a page that nobody knows. Once the browser says anything new, it has another name. */
+export const pageMark = (key: string, browser: string): string => `page-${pagesFile(browser)}-${statSync(join(sessionDir(key), 'pages', pagesFile(browser))).mtimeMs}`
 export const writePages = (key: string, browser: string, pages: readonly string[]): void => writeNew(join(sessionDir(key), 'pages'), pagesFile(browser), JSON.stringify(pages))
 
 // ---------------------------------------------------------------- subagents that have a session id of their own:
@@ -343,7 +348,7 @@ export interface Grant {
   until: number
   proof?: StepUpCounterSignature
   /** What the same signature trusts, when it came from a phone. */
-  trust?: { sources: string[]; until: number }
+  trust?: { sources: string[]; until: number; marks?: string[] }
 }
 export const writeGrant = (session: string, mac: string, grant: Grant): void => writeNew(grantsDir(session), `${mac}.once`, JSON.stringify(grant))
 /**
@@ -413,8 +418,30 @@ export function readSites(): SiteTrust[] {
   return d as SiteTrust[]
 }
 export const writeSites = (sites: readonly SiteTrust[]): void => writeNew(stateDir(), 'trusted-sites.json', JSON.stringify(sites, null, 2) + '\n')
+/** What a person ticked on one page: places to read and the projects where that holds. The signature covers every field but the last two. */
+export interface TrustSetup {
+  readonly id: string
+  /** Like `SiteTrust.origin`. */
+  readonly origins: readonly string[]
+  readonly projects: readonly string[]
+  readonly sites?: readonly string[]
+  readonly until: number
+  readonly proof?: StepUpCounterSignature
+  /** Names taken out again later. This can only make it smaller. */
+  readonly removed?: readonly string[]
+}
+const setupsFile = (): string => join(stateDir(), 'trusted-setup.json')
+export function readSetups(): TrustSetup[] {
+  if (!existsSync(setupsFile())) return []
+  const d = JSON.parse(readFileSync(setupsFile(), 'utf8')) as unknown
+  const words = (v: unknown): boolean => Array.isArray(v) && v.every((w) => typeof w === 'string')
+  if (!Array.isArray(d) || !d.every((s: TrustSetup | null) => words(s?.origins) && words(s?.projects) && s!.origins.every((o) => URL.canParse(o)) && typeof s!.until === 'number' && (s!.removed === undefined || words(s!.removed)))) throw new Error(`${setupsFile()} is damaged`)
+  return d as TrustSetup[]
+}
+export const writeSetups = (setups: readonly TrustSetup[]): void => writeNew(stateDir(), 'trusted-setup.json', JSON.stringify(setups, null, 2) + '\n')
 export function clearApprovals(): void {
   rmSync(sitesFile(), { force: true })
+  rmSync(setupsFile(), { force: true })
   for (const dir of [asksDir(), grantsDir()]) rmSync(dir, { recursive: true, force: true })
 }
 

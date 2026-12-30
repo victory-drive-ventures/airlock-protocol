@@ -185,6 +185,10 @@ describe('airlock trust', () => {
     const field = { name: 'form_input', input: {} }
     for (const steps of [[click, type, read, field, look], [read, field, read]]) expect(from(...steps)).not.toContain('?')
     for (const steps of [[click, read, field, click], [field, read, click]]) expect(from(...steps)).toContain('?')
+    // Neither shows anything of a page: choosing a file to upload, and opening an empty tab.
+    const upload = { name: 'file_upload', input: {} }, tab = { name: 'tabs_create_mcp', input: {} }
+    for (const steps of [[upload, click, type, look], [tab, tab, click, look]]) expect(from(...steps)).not.toContain('?')
+    for (const steps of [[upload, look, click], [click, look, tab, click], [click, tab, look, upload]]) expect(from(...steps)).toContain('?')
     for (const last of [{ name: 'navigate', input: { url: 'https://a.com' } }, click, { name: 'tabs_close_mcp', input: {} }]) expect(from(click, read, last)).toContain('?')
   })
 

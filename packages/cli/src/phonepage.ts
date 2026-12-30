@@ -176,12 +176,12 @@ if (d.pair) {
     $('moment').hidden = true
   }
   const DONE = { '/allow': [true, 'Allowed.', 'Off it goes.'], '/deny': [false, 'Denied.', 'Not today.'], '/stop': [false, 'Stopped.', 'It waits for you.'] }
-  const act = async (c, path, buttons, trust) => {
+  const act = async (c, path, buttons, more) => {
     busy = true; buttons.forEach((b) => { b.disabled = true }); say('')
     let a
     try {
       if (path === '/allow') {
-        const ch = await post('/ask', { id: c.id, mac: c.mac, ...(trust && { trust }) })
+        const ch = await post('/ask', { id: c.id, mac: c.mac, ...more })
         a = ch.challenge ? await post('/allow', { id: c.id, signed: await sign(ch) }) : ch
       } else a = await post(path, { id: c.id, mac: c.mac })
       if (a.done) await moment(...DONE[path])
@@ -200,7 +200,21 @@ if (d.pair) {
     const more = c.can && c.trust ? el('button', 'Allow and trust ' + c.trust.join(', '), { className: 'wide' }) : undefined
     const all = [yes, no, halt, ...(more ? [more] : [])]
     yes.onclick = () => act(c, '/allow', all); no.onclick = () => act(c, '/deny', all)
-    if (more) more.onclick = () => act(c, '/allow', all, c.trust)
+    if (more) more.onclick = () => act(c, '/allow', all, { trust: c.trust })
+    const free = c.can && c.unlock ? el('button', 'Unlock for ' + c.unlock.minutes + ' minutes', { className: 'wide' }) : undefined
+    if (free) {
+      all.push(free)
+      free.onclick = () => {
+        busy = true
+        const u = c.unlock, sure = el('button', 'Unlock for ' + u.minutes + ' minutes'), back = el('button', 'Go back', { className: 'no' })
+        sure.onclick = () => act(c, '/allow', [sure, back], { unlock: u.seal }); back.onclick = () => { busy = false; last = ''; look() }
+        const list = (name, xs) => xs.length ? [box('div', 'part', el('b', name), el('pre', xs.slice(0, 12).join('\n') + (xs.length > 12 ? '\nand ' + (xs.length - 12) + ' more' : ''), { tabIndex: 0 }))] : []
+        b.replaceChildren(title('h2', 'Unlock', 'this session?'), ...list('It read', u.read), ...list('It also read something AirLock cannot name, with', u.by),
+          el('p', 'For ' + u.minutes + ' minutes it can run commands, change files and send data without asking. If any of this text was hostile, it can steer your agent in that time.', { className: 'why' }),
+          el('p', 'It locks again when it reads something new, except from the places named here. Commands that can destroy work still ask.', { className: 'note' }), box('div', 'acts', back, sure))
+        scrollTo(0, 0)
+      }
+    }
     halt.onclick = () => {
       // A slip here would cost the person the rest of the session.
       busy = true
@@ -208,7 +222,7 @@ if (d.pair) {
       sure.onclick = () => act(c, '/stop', [sure, back]); back.onclick = () => { busy = false; last = ''; look() }
       b.replaceChildren(title('h2', 'Stop', 'this agent?'), el('p', 'It can do nothing more until you unlock it at your computer. A command that already runs is not cut off.', { className: 'why' }), box('div', 'acts', back, sure))
     }
-    b.append(box('div', 'acts', no, ...(c.can ? [yes] : []), ...(more ? [more] : [])))
+    b.append(box('div', 'acts', no, ...(c.can ? [yes] : []), ...(more ? [more] : []), ...(free ? [free] : [])))
     if (more) b.append(el('p', 'With trust, it stops asking because of that, in this session, for up to ' + c.hours + ' hours. Text from there can then steer your agent, so trust only a place you know.', { className: 'note' }))
     b.append(halt)
     return b

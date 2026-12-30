@@ -23,6 +23,8 @@ It finds the agents on your computer, asks once, and connects them for every pro
 or `--remove` to disconnect it. On Windows, use Command Prompt: PowerShell can block `npx` on a new computer. You need Node.js 20.19
 or later. Claude Code, Codex, Copilot CLI and Antigravity CLI are covered. Devin and Grok Build are connected per project, below.
 
+**Step away from your computer:** you can [answer your agent from your phone](#answer-from-your-phone), and it is available now. Run `npx -y @victorydriveventures/airlock-mcp@latest phone`.
+
 ### Check it before you trust it
 
 ```sh
@@ -381,6 +383,12 @@ Reading anything else locks the session again. Web searches can't be trusted.
 
 Also new in 0.1.17:
 
+- **All of it on one page** (since 0.1.22). Run `npx @victorydriveventures/airlock-mcp trust` in a project's folder. A page on your computer lists what AirLock suggests: your own site, by the email address in your Git settings, official documentation, Context7, and the
+  GitHub owners your projects come from. It also lists the projects your agents know, and you can type other sites. You tick what you want, and one passkey signature covers exactly that for 30 days (`--days`, at most 90).
+  Your own site and the documentation are ticked beforehand. A GitHub owner is ticked only if you have pushed there from this computer. Other owners and Context7 are not, because a copied project or strangers can influence them. AirLock finds the suggestions on your computer
+  and sends nothing anywhere. A site where anyone can post, such as github.com or Gmail, is never accepted. Run it again to change your choice, for example after you start a new project.
+  The page also says how many stops each choice would have prevented in the last 30 days, and lists the sites that stopped your projects most. For that, AirLock keeps a small
+  file on your computer with the project, the time and the name of the site or service, but no addresses, commands or text. It never affects a decision.
 - **A trusted site.** Run `npx @victorydriveventures/airlock-mcp trust site docs.example.com` in a project's folder. For 30 days (`--days`, at most 90), reading that site doesn't
   lock sessions in that project. Since 0.1.21, this also covers your own repositories inside that folder, and those you add later: the ones without a remote, or whose remotes
   all belong to the same owner as the project's own. Clones of other people's repositories and submodules are not covered, and the page lists what is. Trust you gave before 0.1.21
@@ -389,6 +397,7 @@ Also new in 0.1.17:
 - **Official documentation and Context7** (since 0.1.21). `trust docs` covers a fixed list of official documentation sites in one project, with one passkey, and shows
   you the list first. `trust service context7` covers Context7. Anyone can publish there, so decide that for yourself. `trust github <owner>`
   covers what one owner publishes on GitHub: commits, releases and the main branch, but no issues, pull requests or comments. Your project's own repository needs none of these.
+  Since 0.1.22 that also holds for its pages on github.com that only the owner writes, in `WebFetch` or a browser: the front page, releases, main branch and commits.
 - **Messages between your sessions** (Claude Code). A session that has read outside content can still send a message to another session on the same computer. That session
   is then locked as well, for the same sites and services, so you can trust them there in the same way. AirLock must also run in the other session, and it must have had a
   prompt in the last 24 hours. A message that AirLock didn't see being sent, such as one from another computer, locks the session too.
@@ -403,8 +412,12 @@ Also new in 0.1.17:
   trusted as a whole. This is a list of patterns that misses most careful attacks, so nothing depends on it: outside content locks the session either way.
 - **Pages from your own computer** (`localhost`, `127.0.0.1`), such as your development server, no longer lock the session when a web tool or the browser opens them, as was
   already so for `curl`. AirLock can't tell when such a page shows text from outside, such as comments from a database. Other addresses in your network still lock it.
-- **Your project's own checks**, such as `npm test`, `npm run lint` or `cargo test`, still run after outside content, with nothing added to the command. They stop if the
-  session has downloaded something with a command, cloned a repository, or changed anything since.
+- **A safety copy** (since 0.1.22). Before a command runs that you approved and that can delete files or reset a Git project, AirLock copies the project's uncommitted files to
+  `~/.airlock/saved`, and says so in Claude Code. `npx @victorydriveventures/airlock-mcp saved` lists the copies, and `saved restore <id>` brings one back. A file that has other content now
+  stays, with the saved one beside it. Not covered: databases, cloud services, files that Git ignores, and files whose names say that they hold a secret, such as `.env`. A copy takes at
+  most about 3 seconds and 300 MB, and AirLock tells you what didn't fit. It keeps the newest 20, for 30 days.
+- **Your project's own checks**, such as `npm test`, `npm run lint` or `cargo test`, still run after outside content. Since 0.1.22 that includes scripts such as `test:unit` (but not `lint:fix`
+  or `test:deploy`), one test file that Git knows, `opa test <folder>`, and `cd <folder> &&` before it, inside the same repository. They stop if the session has downloaded something with a command, cloned a repository, or changed anything since.
 
 ### Ask for a passkey
 
@@ -426,13 +439,28 @@ npx @victorydriveventures/airlock-mcp passkey add laptop
 New in 0.1.21, and early: it has been tried on one iPhone, with Claude Code. With Codex CLI 0.180.0 and Copilot CLI 1.0.129 it has been tried on Windows, with a simulated phone. When AirLock stops a call while you are away, you can allow it, deny it or stop the agent from your phone.
 Your computer serves the page itself, so there is still no AirLock account and no server.
 
+**It is available now, and everyone sets up their own.** There is no app store download and no link to share: each person's own computer serves their own page. Never share your address with other people.
+
+**You need:** a computer with AirLock connected to your agent ([setup](#connect-your-agent); if you did that before 0.1.21, run it once more), a phone with a screen lock, and [Tailscale](https://tailscale.com/download) on both. Tailscale is a
+separate product, free for personal use, that gives your devices a private network of their own. Allow about five minutes, once.
+
 ```sh
-npx @victorydriveventures/airlock-mcp phone
+npx -y @victorydriveventures/airlock-mcp@latest phone
 ```
 
-That is the only command. The first time, it sets everything up. After that, run it each time you step away. The setup leads you through four steps: a passkey on this computer, Tailscale here, Tailscale on your phone, and pairing. Tailscale is a separate product that gives your devices a
-private network. It goes on by itself when a step is done. AirLock asks before it turns on an address there, never makes it public, and leaves alone what you already serve. To pair, scan the QR code with the phone's camera, and
-the phone makes a passkey of its own.
+Run it in a terminal of your own, because your agent cannot do this for you. It leads you through four steps, and goes on by itself when a step is done:
+
+1. **A passkey on this computer.** Your browser opens. Use your fingerprint, your face or your PIN.
+2. **Tailscale on this computer.** Install it, sign in and connect.
+3. **Tailscale on your phone.** Scan the QR code to get the app, sign in with the same account, and turn it on. AirLock then asks before it turns on your private address. It never makes the address public,
+   and leaves alone what you already serve.
+4. **Pair your phone.** Scan the QR code with the phone's camera. The phone makes a passkey of its own.
+
+Then press "Turn on alerts" on the page. On an iPhone or iPad, first add the page to the Home Screen (Share, then Add to Home Screen), open it from there and sign in.
+
+**After that, run the same command each time you step away.** Leave it running and the computer awake.
+
+**If the page does not open on your phone,** check that Tailscale is on and connected on both devices, with the same account, that the command still runs, and that the computer is awake.
 
 If you have a private HTTPS address of your own that leads to port 47616 on this computer, use that instead: `phone add my-phone --address https://laptop.example.com`.
 
@@ -440,17 +468,20 @@ If you have a private HTTPS address of your own that leads to port 47616 on this
 then opens them by itself. Both commands warn you when your address does not lead to this computer. In another browser on the same phone, sign in with the phone's passkey.
 AirLock refuses the call at once, as always. Your agent then waits for your answer with the `airlock_wait` tool, and repeats the call if you allowed it.
 
-- **Allow once covers one exact call, in one folder, once.** Your phone cannot unlock a session, or allow a change to your agent's own settings.
+- **Allow once covers one exact call, in one folder, once.** Your phone cannot allow a change to your agent's own settings, or start an agent again that you stopped.
   Only the words in which an agent describes a shell command to you may differ when it repeats the command. They have no effect, so the page leaves them out.
 - **It can trust the sites a session read.** When a call was refused only because of outside content, and AirLock can name every source, the page also offers "Allow and trust"
   with their names. For 4 hours, those sources then no longer lock that one session, so you get fewer requests. Your passkey signs the names you saw. If the session read more in the
   meantime, AirLock refuses and shows you the new list. Trust gives up protection: if one of those pages carries hidden instructions, AirLock no longer stops what they lead to for that
   reason. Destructive commands still ask you. If you don't know a site, use Allow once.
+- **It can unlock a session for 15 minutes.** New in 0.1.22. When AirLock cannot name everything the session read, for example after a web search, trust is no help, and the page offers "Unlock for 15 minutes" instead.
+  It first shows you what the session read, by name or by the tool that read it, and your passkey signs exactly that. In that time the session may run commands, change files and send data without asking, so if any of
+  that text was hostile, it can steer your agent. Something new without a name, or from a place that was not on the list, locks the session again at once. Destructive commands still ask you. AirLock does not offer it
+  when something the session read looked like instructions to your agent: that takes `session reset <code>` at your computer. To end it early, run `approve revoke` there.
 - **It can stop an agent.** "Stop this agent" on a request refuses everything that session tries next, reading included, until you unlock it at your computer with
   `session reset <code>`. A command that already runs is not cut off. An agent that has not asked for anything is not on the page, so you cannot stop it there.
-- **It can alert you.** Press "Turn on alerts" on the page. On an iPhone or iPad, first add the page to the Home Screen (Share, then Add to Home Screen), open it from there and sign in.
-  Your computer sends each alert itself, through the push service of your phone's browser: Apple's, Google's, Mozilla's or Microsoft's. That service learns when your phone gets an
-  alert, and nothing about the call: the alert has no content. The computer has to stay awake, with `phone serve` running.
+- **It can alert you.** Your computer sends each alert itself, through the push service of your phone's browser: Apple's, Google's, Mozilla's or Microsoft's. That service learns when your phone gets an
+  alert, and nothing about the call: the alert has no content. The computer has to stay awake, with `phone` running.
 - **Your agent needs AirLock's MCP server** for `airlock_wait`. Without it, tell the agent to try again when you are back. In Claude Code, AirLock's plugin has it, and Claude doesn't ask you
   before it waits.
 - **In Claude Code, your yes answers both.** Claude Code has its own permission question, and nobody is at the computer to answer it. A yes from your phone answers that too, for this

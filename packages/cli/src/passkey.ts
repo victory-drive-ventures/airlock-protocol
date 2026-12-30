@@ -10,7 +10,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createStepUpChallenge, jwkThumbprint, verifyCounterSignature, verifyStepUp, type StepUpChallenge, type StepUpCounterSignature, type WebAuthnAssertion } from '@airlock/tarmac'
 import { err, GateError, oneLine, out } from './io'
 import { visible } from './pin'
-import { PAGE, type PasskeyPage } from './passkeypage'
+import { PAGE, type PasskeyPage, type Picks } from './passkeypage'
 import { acceptList, ADMIN_WINDOW, adminCommand, fingerprint, isLocked, ownPasskeys, readPasskeys, removeLock, writeCount, writePasskeys } from './passkeylock'
 import type { Passkey } from './state'
 
@@ -56,9 +56,11 @@ interface Answer {
   ok?: boolean
   title?: string
   next?: object
+  /** What to sign now, after the person has chosen. */
+  sign?: object
 }
 /** Shows one page, once, to this computer only. `answer` gets what the page sends, and settles the promise when it is over. */
-async function serve<T>(shown: Omit<PasskeyPage, 'from' | 'names'> & { adds?: boolean }, answer: (body: Record<string, unknown>, end: (result: T | Error) => void) => Promise<Answer>): Promise<T> {
+async function serve<T>(shown: Omit<PasskeyPage, 'from' | 'names'> & { adds?: boolean }, answer: (body: Record<string, unknown>, end: (result: T | Error) => void) => Promise<Answer>, seconds = SECONDS): Promise<T> {
   // What the person typed, so that a page nobody asked for is easy to tell.
   const data: PasskeyPage = { ...shown, from: { command: visible(['airlock-mcp', ...process.argv.slice(2)].join(' ')), folder: visible(process.cwd()) }, names: localKeys().map((k) => savedAs(k.name)) }
   const [path, nonce, here] = [`/${randomBytes(24).toString('hex')}`, randomBytes(16).toString('base64'), origin()]
@@ -77,12 +79,12 @@ async function serve<T>(shown: Omit<PasskeyPage, 'from' | 'names'> & { adds?: bo
         void Promise.all(closed).then(() => (result instanceof Error ? reject(result) : resolve(result)))
       }, 150)
     }
-    const timer = setTimeout(() => end(new Error('nobody answered in time')), SECONDS * 1000)
+    const timer = setTimeout(() => end(new Error('nobody answered in time')), seconds * 1000)
     const handle = (q: IncomingMessage, r: ServerResponse): void => {
       const head = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin', 'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` }
       // The host stops a web page that points a name of its own at this computer.
       if (over || `http://${q.headers.host}` !== here || q.url !== path || (q.method !== 'GET' && !(q.method === 'POST' && q.headers.origin === here))) return void r.writeHead(404, head).end()
-      if (q.method === 'GET') return void r.writeHead(200, { ...head, 'content-type': 'text/html; charset=utf-8' }).end(PAGE(nonce, { rp: RP, ms: SECONDS * 1000, ...data }))
+      if (q.method === 'GET') return void r.writeHead(200, { ...head, 'content-type': 'text/html; charset=utf-8' }).end(PAGE(nonce, { rp: RP, ms: seconds * 1000, ...data }))
       let body = ''
       q.on('data', (d) => (body += d).length > 100_000 && q.destroy())
       q.on('end', () => {
@@ -107,7 +109,7 @@ async function serve<T>(shown: Omit<PasskeyPage, 'from' | 'names'> & { adds?: bo
       servers.push(s)
       const up = (): void => {
         if (++ready < 2 || over) return
-        out(`Opening ${here}${path} in your browser. Waiting up to ${SECONDS / 60} minutes ...\n`)
+        out(`Opening ${here}${path} in your browser. Waiting up to ${seconds / 60} minutes ...\n`)
         browser.open(here + path)
       }
       s.on('error', (e: NodeJS.ErrnoException) => (e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT' ? up() : end(new Error(e.code === 'EADDRINUSE' ? `another program is using port ${port()} on this computer; close it, or set AIRLOCK_PASSKEY_PORT` : e.message))))
@@ -145,6 +147,30 @@ export async function confirmed(action: object, title: string, what: What): Prom
     end(proof)
     return { ok: true, title: 'Allowed.', say: 'You can close this page and go back to your terminal.', done: true }
   })
+}
+
+const CHOOSING = 600
+/** Lets the person choose on the page, and then sign exactly what they chose. `made` turns the choice into what is signed, or says what is wrong with it. */
+export async function chosen<T>(page: { title: string; lead: string; button: string; pick: Picks }, make: (picked: { ticked?: unknown; typed?: unknown }) => { action: object; result: T }): Promise<{ proof: StepUpCounterSignature; result: T }> {
+  let asked: { challenge: StepUpChallenge; result: T } | undefined
+  return serve<{ proof: StepUpCounterSignature; result: T }>({ ...page, text: '' }, async (b, end) => {
+    if (b.picked !== undefined) {
+      asked = undefined
+      let choice
+      try {
+        choice = make(b.picked as object)
+      } catch (e) {
+        return { say: `Not yet: ${(e as Error).message}.` }
+      }
+      asked = { challenge: await challengeFor(choice.action), result: choice.result }
+      return { say: '', sign: signing(asked.challenge) }
+    }
+    if (!asked) throw new Error('nothing was chosen')
+    const { challenge, result } = asked
+    asked = undefined
+    end({ proof: await check(challenge, b.signed), result })
+    return { ok: true, title: 'All set.', say: 'You can close this page and go back to your terminal.', done: true }
+  }, CHOOSING)
 }
 
 /** Whether one of the person's passkeys signed exactly this action, at AirLock's own address. Returns which one. */

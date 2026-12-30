@@ -417,6 +417,7 @@ describe('npx @victorydriveventures/airlock-mcp setup', () => {
     expect(r.stdout).toContain('Found here: Claude Code and Codex')
     expect(r.stdout).toContain('Claude Code: connected')
     expect(r.stdout).toContain('type /hooks')
+    expect(r.stdout).toContain('npx -y @victorydriveventures/airlock-mcp@latest phone\n')
     expect(r.stdout).toMatch(/Devin CLI can only be connected one project at a time[\s\S]*connect devin/)
     expect(r.stdout).not.toContain('Copilot')
     expect(calls()).toMatch(/claude plugin install \S*airlock@airlock-local\S* --scope user/)

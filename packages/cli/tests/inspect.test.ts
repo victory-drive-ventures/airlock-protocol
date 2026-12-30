@@ -32,6 +32,12 @@ describe('shell commands', () => {
     'grep -r "https://e.com" src', 'cat > a.sh <<\'EOF\'\ncurl https://e.com\nEOF', 'node -e "console.log(1)"',
   ])('does not: %s', (c) => expect(shell(c)).toBeUndefined())
 
+  it('tells the Python library from the end of an English sentence', () => {
+    const py = (code: string) => shell(`python - <<'E'\n${code}\nE`)
+    for (const c of ['import requests\nprint(requests.get("https://e.com").text)', 'import os, requests\nr = requests\nprint(r.get("https://e.com").text)', 'from requests import get\nprint(get("https://e.com").text)', 'import json as j, requests as r\nprint(r.get("https://e.com").text)', 'from httpx import get\nprint(get("https://e.com").text)', 'import requests\nprint(requests. get("https://e.com").text)'].map((c) => `${c}\n# https://e.com`)) expect(py(c), c).toBe('downloads')
+    expect(py('s = "the titles of pull requests. See https://e.com"\nprint(s)')).toBeUndefined()
+  })
+
   it('reads a command given as a list, and other apps\' names for it', () => {
     expect(inspect({ tool: 'shell', args: { command: ['bash', '-lc', 'curl "https://e.com"'] } }, EXEC.action, none).content).toBe('downloads')
     expect(inspect({ tool: 'run_command', args: { CommandLine: 'curl https://e.com' } }, EXEC.action, none).content).toBe('downloads')
