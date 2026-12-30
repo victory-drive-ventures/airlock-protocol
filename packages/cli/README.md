@@ -248,8 +248,10 @@ then give your agent instructions that AirLock does not stop.** On github.com, t
 - **`trust site docs.example.com`**, run in a project's folder, stops asking about one website in that project for 30 days (`--days`, at most 90). It takes
   a passkey. If that site is broken into, its text can instruct your agent there, so use it for your own site or an owner you trust. AirLock refuses well-known places where strangers write, such as
   GitHub, npm, mail, chat and search, and every connected service. That list can't be complete: a comment field on your own blog counts too.
-- **`trust docs`** (since 0.1.21) does the same for a fixed list of official documentation, such as nodejs.org, docs.python.org and docs.github.com, with one
-  passkey. The page shows every site before you sign, and a later version can't add to what you signed. Sites with forums or answers from readers are not on it.
+- **Official documentation** (since 0.1.24) is read without a lock from the start: a fixed list, such as nodejs.org, docs.python.org and docs.github.com. Sites with
+  forums or answers from readers are not on it, and the parts where visitors share code still lock. So does text there that looks like instructions to your agent.
+  If one of these sites is broken into, its text can instruct your agent. `trust list` says whether this is on, and `trust docs off` switches it off everywhere.
+  With it off, `trust docs` covers the list in one project, with one passkey.
 - **`trust service context7`** (since 0.1.21) covers Context7 in one project. Anyone can add a library there and write its text, so this is a real choice.
 - **Your own repository** (since 0.1.21) needs no trust: when a project's remote is on GitHub, `curl` or `gh api` may read its commits, tags, releases, main
   branch and `actions/runs?event=push` without a lock, if the address is written out in full. Issues, pull requests, comments, other branches and
@@ -258,8 +260,9 @@ then give your agent instructions that AirLock does not stop.** On github.com, t
   on GitHub, or for an owner you rely on. What strangers can write there still locks the session.
 - A receipt records that you trusted, and what. Later commands in that session have ordinary receipts.
 
-`airlock passkey add laptop` makes a passkey in your browser. From then on `approve`, `trust`, `service rule`, `web allow`, `pin approve`, `session reset`, and adding or
-removing a passkey need a signature from one of your passkeys, in place of the typed code.
+Since 0.1.24, `approve`, `trust`, `service rule`, `web allow`, `pin approve`, `session reset`, and adding or removing a passkey always need a signature from one of
+your passkeys. Before that, a person without a passkey typed a code, and a program could do that too. Your first approval makes a passkey, or make one now with
+`airlock passkey add laptop`. These commands also refuse a terminal that an agent started, where the agent leaves a mark that says so.
 
 - **What is signed:** the session, a keyed hash of the tool and its exact arguments, the code, the end time and a random value. For `--edits`, the
   project folder in place of the call. You have two minutes, and the passkey has to check your PIN, face or finger.
@@ -268,11 +271,21 @@ removing a passkey need a signature from one of your passkeys, in place of the t
   changes it, and the hooks need the same value.
 - **The receipt** has the passkey's RFC 7638 thumbprint in `approval.passkey`. `airlock passkey list` shows the first 16 characters of each.
 - **What is kept:** only the public half, in `passkeys.json`. If that file is damaged, AirLock refuses calls that need an approval.
-- **Lock the list:** a program that runs as you can delete or replace that file, unless you lock it. Run `airlock passkey lock`, sign the list with
+  Since 0.1.24, `passkeys-seen.json` notes which list AirLock wrote last, so a list that is deleted, emptied or replaced is refused as well.
+- **Lock the list:** a program that knows AirLock's files can still replace that file and the note together, unless you lock it. Run `airlock passkey lock`, sign the list with
   a passkey, then run the command it prints as an administrator. From then on only the administrator's copy counts. It is in
   `C:\Program Files\AirLock passkeys`, `/etc/airlock-passkeys` or `/Library/Application Support/AirLock passkeys`. Later changes to the list need an administrator too.
 - **Limit:** the lock protects who can approve. It does not protect AirLock's other files or your agent's settings, and it does not
   help when your agent itself runs as an administrator. See [Known limits](../../SECURITY.md#known-limits).
+
+### If your list of passkeys is gone
+
+AirLock says so when `passkeys.json` is missing, or when something other than AirLock changed it. Until that is solved nothing can be approved, and ordinary work goes on.
+
+1. **Find out why.** If you did not change it yourself, look at what your agent did last in its own history, and check your receipts with `airlock receipt verify --ledger opfs`.
+2. **Put the file back** from a backup into AirLock's folder (`~/.airlock`), if you have one. Everything works again.
+3. **Or start again.** In a terminal of your own, delete `passkeys.json` and `passkeys-seen.json` from that folder, then run `airlock passkey add laptop`. Pair your phone again
+   with `airlock phone`. Sites and calls that the old passkeys signed no longer count.
 
 `airlock web allow docs.python.org` lets every session open any address on that host, also after outside content. The host sees whatever is in the
 address, so allow only one whose owner may see what your agent has read.

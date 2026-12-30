@@ -3,12 +3,23 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { findServers } from '../src/found'
+import { runApprove } from '../src/approve'
+import { dispatch } from '../src/main'
 import { signsOf } from '../src/signs'
 import { site } from '../src/trust'
 import { alwaysRefused, riskOf, serviceFor } from '../src/unlisted'
+import { atDesk } from './desk'
 import { buildPackage, run, tempDir } from './helpers'
+
+const said = vi.hoisted(() => ({ text: '' }))
+vi.mock('../src/io', async (real) => ({ ...(await real<typeof import('../src/io')>()), out: (t: string) => void (said.text += t), err: (t: string) => void (said.text += t) }))
+/** `airlock session reset`, by a person with a passkey. */
+async function unlocks(...args: string[]) {
+  said.text = ''
+  return { code: (await atDesk(state, () => dispatch(['session', 'reset', ...args]))).code, stdout: said.text }
+}
 
 let entry = ''
 let state = ''
@@ -82,21 +93,23 @@ describe('a tool without a rule', () => {
     expect([first.ok, first.said]).toEqual([false, expect.stringMatching(/no rule for this tool.*approve [0-9a-f]{8}/)])
     const ask = JSON.parse(readFileSync(join(state, 'asks', readdirSync(join(state, 'asks'))[0]!), 'utf8')) as { id: string; session: string; mac: string; why: string[] }
     expect(ask.why).toEqual(['unlisted'])
-    // What `approve` writes after the person typed the code.
+    // What a program would write in place of the person.
     process.env.AIRLOCK_STATE_DIR = state
     const { writeGrant } = await import('../src/state')
     writeGrant(ask.session, ask.mac, { id: ask.id, until: Date.now() + 60_000 })
+    expect((await look()).ok).toBe(false)
+    expect((await atDesk(state, () => runApprove([ask.id]))).code).toBe(0)
     expect((await look()).ok).toBe(true)
     expect((await bash('echo x > y')).ok).toBe(false)
     expect((await look()).ok).toBe(false)
   }, 60_000)
-  it('takes a passkey when its name says it can do harm, and no approval when AirLock always refuses it', async () => {
+  it('takes no approval when AirLock always refuses it', async () => {
     const risky = await call('mcp__mine__delete_all')
-    expect([risky.ok, risky.said]).toEqual([false, expect.stringContaining('takes a passkey')])
+    expect([risky.ok, risky.said]).toEqual([false, expect.stringMatching(/approve [0-9a-f]{8}/)])
     const never = await call('mcp__notion__notion-delete-pages')
     expect([never.ok, never.said]).toEqual([false, expect.not.stringMatching(/approve|passkey/)])
     expect((await call('mcp__notion__notion-fetch')).said).toContain('service add notion')
-    expect(existsSync(join(state, 'asks')) ? readdirSync(join(state, 'asks')) : []).toHaveLength(1)
+    expect(existsSync(join(state, 'asks')) ? readdirSync(join(state, 'asks')) : []).toHaveLength(2)
   }, 60_000)
 })
 
@@ -153,7 +166,7 @@ describe('pages that a search returned', () => {
 
 describe('unlocking a session', () => {
   it('takes the code of the refusal, which prints the whole command, and says what happened', async () => {
-    const reset = (...args: string[]) => run(entry, ['session', 'reset', ...args], '', env())
+    const reset = unlocks
     expect((await bash('echo x > y')).ok).toBe(true)
     await page()
     const code = /session reset ([0-9a-f]{8})/.exec((await bash('echo x > y')).said)?.[1]
@@ -171,7 +184,7 @@ describe('unlocking a session', () => {
     const locked = /Locked at (\d\d:\d\d) by ([^,]+), which read ([^:]+?)\. (?:Or|A person)/
     await page()
     expect(locked.exec((await bash('echo x > y')).said)?.slice(2)).toEqual(['WebFetch', 'docs.example.com'])
-    const unlock = async () => run(entry, ['session', 'reset', '--session', 's'], '', env())
+    const unlock = () => unlocks('--session', 's')
     expect((await unlock()).stdout).toContain('It had read: docs.example.com')
     // After an unlock, the next lock has its own cause.
     expect((await bash('curl -s "$SECRET_HOST/token-123"')).ok).toBe(true)
@@ -183,7 +196,7 @@ describe('unlocking a session', () => {
   }, 60_000)
   it('leaves a receipt, once for each unlock', async () => {
     await page()
-    for (let i = 0; i < 2; i++) await run(entry, ['session', 'reset', '--session', 's'], '', env())
+    for (let i = 0; i < 2; i++) await unlocks('--session', 's')
     expect((await run(entry, ['receipt', 'seal', '--ledger', 'opfs'], '', env())).code).toBe(0)
     const ledgers = readdirSync(state, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ndjson')).map((f) => readFileSync(join(state, f), 'utf8')).join('')
     expect(ledgers.match(/"airlock\.session\.reset"/g)?.length).toBeGreaterThan(0)

@@ -2,10 +2,11 @@
 // Which shell commands can destroy work that is hard to get back. A person has to approve those, also in a clean session.
 // Ordinary cleaning inside the project (`rm -rf dist`) is not one of them: a question nobody needs is a question nobody reads.
 // It is a list, so a command that is not on it is not thereby safe.
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { inside, program, realPath, script } from './inspect'
+import { SEALED } from './packed'
 
 export interface Place {
   /** Where the command runs; undefined when the app did not say. */
@@ -62,14 +63,83 @@ const dataFile = (w: string): boolean => DATA.test(w) && !/^\/(?:var\/)?tmp\/./.
 /** What only makes an empty output: `: > file`, `true > file`, `> file`, `cat /dev/null > file`, `echo -n > file`. */
 const SILENT = /^(?::|true|(?:cat|type) \/dev\/null|echo -n|printf)?$/
 /** Whether the command empties a data file by writing nothing over it. `line`: every word, also before the program's name. */
-export function emptiesData(line: readonly string[]): boolean {
+export function emptiesData(line: readonly string[], place: Place = { vars: new Map() }): boolean {
   const all = line.join(' ')
+  // Whatever is written over it, the database that was there is gone.
+  if (place.folder !== undefined && line.some((w, i) => /^1?>\|?(?!>)/.test(w) && holdsData(w.replace(/^1?>\|?/, '') || (line[i + 1] ?? ''), place))) return true
   const to = /^(.*?)\s*(?<![>\d&])[1]?>\|?\s*([^\s>&]+)$/.exec(all)
   if (to && SILENT.test(to[1]!.trim())) return dataFile(to[2]!)
   const [name, ...rest] = program(line)
   if (name === 'cp' || name === 'install') return rest.filter((w) => !w.startsWith('-'))[0] === '/dev/null' && dataFile(rest.at(-1)!)
   return name === 'dd' && rest.includes('if=/dev/null') && rest.some((w) => w.startsWith('of=') && dataFile(w.slice(3)))
 }
+
+/** A database, or a copy of one: it is seldom in Git, and there is no other. */
+const DATABASE = /\.(?:db3?|sqlite3?|mdb|accdb|duckdb|rdb|kdbx|dump|bak)(?:\.(?:gz|bz2|xz|zst|zip))?(?:["'*]*)$/i
+/** One that is made again by itself. */
+const SPARE = /(?:^|[\\/._-])(?:tests?|tmp|temp|cache|caches|fixtures?|mock|sample|example|dist|build|out|coverage|node_modules|\.next|\.wrangler)(?=[\\/._-]|\d|$)/i
+const inFolder = (folder: string): string[] => {
+  try {
+    return readdirSync(folder)
+  } catch {
+    return []
+  }
+}
+/** This folder and those in it, where `find` would look. Not more than a few hundred, so that the check stays quick. */
+function below(folder: string): string[] {
+  const all = [folder]
+  for (let i = 0; i < all.length && all.length < 300; i++) {
+    try {
+      for (const f of readdirSync(all[i]!, { withFileTypes: true })) if (f.isDirectory() && !/^(?:node_modules|\.git)$/.test(f.name)) all.push(join(all[i]!, f.name))
+    } catch {
+      /* not a folder, or not one that can be read */
+    }
+  }
+  return all
+}
+/** Whether a command that takes this file away takes data away: a database that is there, with something in it. */
+export function holdsData(w: string, { folder, vars }: Place): boolean {
+  const t = w.replace(/^["']|["']$/g, '').replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, name: string) => vars.get(name) ?? all).replace(HOME, () => homedir())
+  if (SPARE.test(t) || (!DATABASE.test(t) && !/[*?]/.test(t)) || /^\/(?:var\/)?tmp\/./.test(t) || TEMP.test(t)) return false
+  const at = /^(.*[\\/])?([^\\/]*[*?][^\\/]*)$/.exec(t)
+  // A wildcard stands for what is there now.
+  if (at && folder !== undefined && !/[$%*?[]/.test(at[1] ?? '')) {
+    const like = new RegExp(`^${at[2]!.replace(/[.+^{}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+    return inFolder(resolve(folder, windows(at[1] ?? '.'))).some((f) => like.test(f) && !/[*?$%]/.test(f) && holdsData((at[1] ?? '') + f, { folder, vars }))
+  }
+  if (!DATABASE.test(t)) return false
+  if (/[$*?%]/.test(t) || (folder === undefined && !isAbsolute(windows(t)))) return true
+  const path = resolve(folder ?? '/', windows(t))
+  try {
+    return !isTemp(path) && statSync(path).size > 0 || (isTemp(path) && folder !== undefined && isTemp(folder) && inside(folder, path) && statSync(path).size > 0)
+  } catch {
+    return false
+  }
+}
+/** Where a command puts the only copy of a database: `mv`, and programs that pack a file and delete the original. `known`: what was moved before. */
+export function movesData(line: readonly string[], place: Place, known: ReadonlySet<string>): string[] {
+  const [name = '', ...rest] = program(line)
+  const { folder } = place, plain = rest.filter((w) => !w.startsWith('-'))
+  if (folder === undefined) return []
+  const is = (w: string): boolean => holdsData(w, place) || known.has(resolve(folder, w))
+  if (/^(?:mv|move|move-item)$/.test(name) && plain.length > 1) {
+    const to = plain.at(-1)!
+    return plain.slice(0, -1).filter(is).flatMap((w) => [resolve(folder, to), resolve(folder, to, basename(w))])
+  }
+  const ending = ({ gzip: '.gz', bzip2: '.bz2', xz: '.xz' } as Record<string, string>)[name]
+  return ending && !rest.some((w) => /^(?:-\w*[kcdlt]\w*|--(?:keep|stdout|decompress))$/.test(w)) ? plain.filter(is).map((w) => resolve(folder, w + ending)) : []
+}
+/** The databases that a program on the command line deletes, moves or opens to write from the start. */
+const EMPTIES = /\b(?:open|unlink|remove|rename|replace|move|unlinkSync|rmSync|renameSync|writeFileSync|writeFile|truncate|truncateSync|createWriteStream|File\.(?:delete|write))\s*\(\s*(?:Path\s*\(\s*)?[rb]?(["'`])([^"'`\n]+)\1\s*\)?\s*([^\n;]*)/g
+function empties(code: string): string[] {
+  // It looks for the databases itself.
+  if (/\b(?:remove|unlink|unlinkSync|rmSync)\b/.test(code) && /["'`]\*?\.?(?:db3?|sqlite3?|duckdb)["'`]/.test(code)) return ['*.db']
+  const found = [...code.matchAll(EMPTIES)].filter(([all, , , after]) => !/^open/.test(all) || /^,\s*(?:mode\s*=\s*)?[rb]?["'][wx]/.test(after!) || /^,\s*["']>/.test(after!)).map((m) => m[2]!)
+  return [...found, ...[...code.matchAll(/\bPath\s*\(\s*(["'])([^"'\n]+)\1\s*\)\s*\.\s*(?:unlink|write_text|write_bytes|rename|replace|open\s*\(\s*["'][wx])/g)].map((m) => m[2]!)]
+}
+
+/** A program that goes through the whole home folder and deletes or writes there. AirLock's own folder and those of the agents are in it. */
+const sweepsHome = (code: string): boolean => /expanduser\s*\(\s*["']~["']|\bhomedir\s*\(|\bPath\.home\b|["']HOME["']|env\.HOME\b/.test(code) && /\b(?:os\.walk|scandir|listdir|r?glob|readdir(?:Sync)?|iterdir)\b/.test(code) && /\b(?:os\.remove|unlink(?:Sync)?|rmtree|rmSync|rename(?:Sync)?|shutil\.move|write_text|writeFile(?:Sync)?)\b|\bopen\s*\([^\n]*,\s*["'][wa]/.test(code)
 
 /** Folders that a program on the command line deletes with everything in them. Only a name that is written out can be judged. */
 const DELETES = /\b(?:rmtree|rm_rf|rm_r|remove_dir_all|rmSync|rmdirSync|rimraf(?:\.sync)?|remove_tree)\s*\(?\s*(?:os\.path\.expanduser\s*\(\s*)?r?(["'`])(.+?)\1([^;\n]*)/g
@@ -94,6 +164,7 @@ function sqlFiles(rest: readonly string[], { folder }: Place): string[] {
 /** `words`: the program's name, without its folder, and its arguments. */
 export function destructive(words: readonly string[], place: Place): boolean {
   let [name = '', ...rest] = words
+  if (name === SEALED) return true
   if (/^(?:npx|bunx)$/.test(name)) {
     const at = rest.findIndex((w) => !w.startsWith('-'))
     if (at === -1) return false
@@ -107,19 +178,35 @@ export function destructive(words: readonly string[], place: Place): boolean {
   const plain = rest.filter((w) => !w.startsWith('-'))
   const wide = (targets: readonly string[]): boolean => targets.some((t) => reach(t, place) !== 'part')
 
+  if (/^(?:rm|remove-item|ri|del|erase|unlink|shred|tee|out-file|set-content|clear-content)$/.test(name) && !(name === 'tee' && has('-a', '--append')) && plain.some((w) => holdsData(w, place))) return true
+  // Out of the project, or over another one.
+  if (/^(?:mv|move|move-item)$/.test(name) && plain.length > 1 && plain.slice(0, -1).some((w) => holdsData(w, place)) && (reach(plain.at(-1)!, place) === 'elsewhere' || TEMP.test(plain.at(-1)!) || /^\/(?:var\/)?tmp(?:\/|$)|^\/dev\//.test(plain.at(-1)!))) return true
+  // Something else in its place.
+  if (/^(?:cp|mv|install|copy|copy-item|move|move-item)$/.test(name) && plain.length > 1 && !has('-n', '--no-clobber', '-u', '--update') && holdsData(plain.at(-1)!, place)) return true
+  if (/^(?:curl|wget|sort|iwr|irm|invoke-webrequest|invoke-restmethod)$/.test(name) && rest.some((w, i) => (/^(?:-\w*[oO]|--output|--output-document|-outfile)$/i.test(rest[i - 1] ?? '') && holdsData(w, place)) || holdsData(/^--output(?:-document)?=(.+)$/.exec(w)?.[1] ?? '', place))) return true
+  if ((/^(?:tar|bsdtar)$/.test(name) && has('--remove-files')) || (name === 'zip' && short('m')) || (/^7z/.test(name) && has('-sdel'))) if (plain.slice(1).some((w) => holdsData(w, place))) return true
+  if (/^(?:perl|ruby)$/.test(name) && rest.some((w) => /^-[a-zA-Z]*i/.test(w)) && plain.some((w) => holdsData(w, place))) return true
+  if (/^[gmn]?awk$/.test(name) && rest.some((w) => [...w.matchAll(/>\s*["']([^"']+)["']/g)].some((m) => holdsData(m[1]!, place)))) return true
+  if (name === 'ln' && short('f') && holdsData(plain.at(-1) ?? '', place)) return true
+  if (name === 'rsync' && has('--remove-source-files') && plain.slice(0, -1).some((w) => holdsData(w, place))) return true
+  if (name === 'sed' && short('i') && plain.slice(1).some((w) => holdsData(w, place))) return true
   if (/^(?:rm|remove-item|ri|rd|rmdir|del|erase)$/.test(name)) {
     const all = (/^(?:remove-item|ri)$/.test(name) ? rest.some((w) => /^-r(?:e(?:c\w*)?)?(?::.*)?$/i.test(w)) : rest.some((w) => !named(w) && /^-[a-zA-Z]*[rR]/.test(w))) || has('--recursive') || rest.some((w) => /^(?:-rec\w*|\/s)$/i.test(w))
-    return all && wide(plain.filter((w) => !/^\/[a-z]$/i.test(w)))
+    // A folder that has a database in it, too.
+    return all && plain.some((w) => !/^\/[a-z]$/i.test(w) && (wide([w]) || (place.folder !== undefined && !/[$*?%]/.test(w) && inFolder(resolve(place.folder, windows(w))).some((f) => holdsData(`${w}/${f}`, place)))))
   }
   if (name === 'find') {
     if (!has('-delete') && !/-(?:exec|execdir|ok)\s+(?:\S*\/)?rm\b/.test(rest.join(' '))) return false
     const first = rest.findIndex((w) => w.startsWith('-'))
+    if (rest.some((w, i) => /^-i?(?:name|path)$/.test(rest[i - 1] ?? '') && DATABASE.test(w) && !SPARE.test(w))) return true
+    // `-name "data*"` can mean one too.
+    if (place.folder !== undefined && rest.some((w, i) => /^-i?name$/.test(rest[i - 1] ?? '') && /[*?]/.test(w) && (first > 0 ? rest.slice(0, first) : ['.']).some((t) => below(resolve(place.folder!, windows(t))).some((d) => holdsData(w, { ...place, folder: d }))))) return true
     const filtered = rest.some((w) => /^-(?:i?name|i?path|i?regex)$/.test(w))
     return (first > 0 ? rest.slice(0, first) : ['.']).some((t) => reach(t, place) === 'elsewhere' || (!filtered && reach(t, place) === 'whole'))
   }
   if (DISK.test(name)) return true
-  if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl)$/.test(name)) return wide(rest.filter((w) => /[\s(]/.test(w)).flatMap(deletes))
-  if (name === 'dd') return rest.some((w) => /^of=\/dev\/(?!null$|zero$|stdout$)/.test(w))
+  if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl)$/.test(name)) return wide(rest.filter((w) => /[\s(]/.test(w)).flatMap(deletes)) || rest.filter((w) => /[\s(]/.test(w)).flatMap(empties).some((f) => f === '*.db' || holdsData(f, place)) || rest.some(sweepsHome) || rest.some((w) => /\bunlink\b/.test(w) && (w.match(/[\w./~-]+\.(?:db|sqlite)3?\b/g) ?? []).some((f) => holdsData(f, place)))
+  if (name === 'dd') return rest.some((w) => /^of=\/dev\/(?!null$|zero$|stdout$)/.test(w) || (w.startsWith('of=') && holdsData(w.slice(3), place)))
   if (name === 'truncate') {
     const zero = rest.some((w, i) => /^(?:-s0|--size=0)$/.test(w) || (/^(?:-s|--size)$/.test(w) && rest[i + 1] === '0'))
     return zero && plain.some((w) => w !== '0' && !/\.log$/i.test(w) && !/^\/(?:var\/)?tmp\/./.test(w) && !TEMP.test(w))
@@ -133,6 +220,7 @@ export function destructive(words: readonly string[], place: Place): boolean {
     while (at < rest.length && rest[at]!.startsWith('-')) at += /^-[Cc]$/.test(rest[at]!) ? 2 : 1
     const [verb = '', ...more] = rest.slice(at)
     const flag = (r: RegExp): boolean => more.some((w) => r.test(w))
+    if (verb === 'rm' && !flag(/^--cached$/) && more.some((w) => holdsData(w, place))) return true
     if (verb === 'push') return flag(/^(?:--force|--mirror|--delete|-[a-z]*[fd][a-z]*|[+:].+)$/)
     if (verb === 'reset') return flag(/^--hard$/)
     if (verb === 'clean') return flag(/^(?:--force|-[a-zA-Z]*f[a-zA-Z]*)$/) && !flag(/^-[a-zA-Z]*n[a-zA-Z]*$/)

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Package registries and GitHub show text that strangers wrote. Versions, hashes, dates and states are no such text.
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { inspect } from '../src/inspect'
 import { EXEC } from '../src/toolmap'
-import { sourcesOf } from '../src/trust'
+import { site, sourcesOf } from '../src/trust'
 
 const brings = (command: string): boolean => Boolean(inspect({ tool: 'Bash', args: { command }, cwd: process.cwd() }, EXEC.action, () => false).brings)
 
@@ -22,5 +26,30 @@ it('names npm as the source, unless the command names another registry', () => {
   const from = (command: string) => sourcesOf('none', { tool: 'Bash', args: { command } })
   expect(from('npm view left-pad readme')).toEqual(['https://registry.npmjs.org'])
   expect(from('npm view left-pad --registry https://r.example')).toEqual(['?'])
-  expect(from('gh repo view a/b')).toEqual(['https://github.com'])
+  expect([from('gh repo view a/b'), from('gh run view 1')]).toEqual([['github a'], ['https://github.com']])
+})
+
+it('reads releases and the runs of its own pushes in the project\'s own repository like its code', () => {
+  const git = (dir: string, ...a: string[]): unknown => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore' })
+  const [mine, fork] = [mkdtempSync(join(tmpdir(), 'gh-own-')), mkdtempSync(join(tmpdir(), 'gh-fork-'))]
+  for (const d of [mine, fork]) git(d, 'init', '-q')
+  for (const d of [mine, fork]) git(d, 'remote', 'add', 'origin', 'https://github.com/me/app.git')
+  git(fork, 'remote', 'add', 'upstream', 'https://github.com/them/app.git')
+  const from = (command: string, cwd = mine) => sourcesOf('none', { tool: 'Bash', args: { command }, cwd })
+  for (const c of ['gh release list', 'gh release view v1', 'gh repo view', 'gh workflow list', 'gh run list --event push --limit 5', 'gh run list -R me/other -e push', 'gh repo view me/app']) expect(from(c), c).toEqual(['about:blank'])
+  for (const c of ['gh run list', 'gh run view 1', 'gh run list --event pull_request', 'gh run list --event push --event issues', 'gh run list --event=push', 'gh pr list', 'gh issue view 1', 'cd ../x && gh release list', 'gh release list -R them/app -R me/app', 'gh release list -Rthem/app']) expect(from(c), c).toEqual(['https://github.com'])
+  expect(from('gh release view v1 -R them/app')).toEqual(['github them'])
+  expect(from('gh release list', fork)).toEqual(['https://github.com'])
+  git(mine, 'config', 'remote.origin.gh-resolved', 'them/app')
+  expect(from('gh release list')).toEqual(['https://github.com'])
+})
+
+it('counts numbers from npm as no text, and nothing else there', () => {
+  const from = (command: string) => sourcesOf('none', { tool: 'Bash', args: { command } })
+  for (const u of ['https://api.npmjs.org/downloads/point/last-week/left-pad', 'https://registry.npmjs.org/-/package/@a/b/dist-tags']) expect(from(`curl -s ${u}`), u).toEqual(['about:blank'])
+  for (const u of ['https://registry.npmjs.org/left-pad', 'https://registry.npmjs.org/-/package/left-pad', 'https://registry.npmjs.org/-/package/../left-pad/dist-tags', 'https://registry.npmjs.org/-/v1/search?text=x']) expect(from(`curl -s ${u}`), u).toEqual(['https://registry.npmjs.org'])
+})
+
+it('counts the part of a documentation site where visitors share code as another place', () => {
+  expect(['https://go.dev/doc/', 'https://go.dev/play/p/abc', 'https://go.dev//PLAY/p/abc', 'https://go.dev/%70lay/p/abc', 'https://svelte.dev/playground/1', 'https://react.dev/learn'].map(site)).toEqual(['https://go.dev', 'https://go.dev/play', 'https://go.dev/play', 'https://go.dev/play', 'https://svelte.dev/playground', 'https://react.dev'])
 })

@@ -66,6 +66,10 @@ Use it together with the operating system's own permissions, not in place of the
 
 These are documented, and not vulnerabilities by themselves. A new way to make one of them worse is in scope.
 
+- AirLock guards against your agent, not against someone who uses your unlocked computer. Lock your screen when you step away.
+- AirLock reads a command before it runs. Since 0.1.24 it also reads commands hidden in Base64 or hex, and texts that a program puts together from pieces. A program that works out while it runs which file it
+  changes can still get past that. [The benchmark](benchmarks/README.md) says which ways we know. Only a sandbox closes this.
+
 - A program that runs as you can edit or delete AirLock's files, unsealed receipts, rules and approvals, and can make its own signing
   keys. Signing keys are made for the purpose and thrown away: they show that a record was not changed, not who made it. To hold the
   record against that person too, copy it to a collector that someone else runs, with `audit connect`.
@@ -88,9 +92,9 @@ These are documented, and not vulnerabilities by themselves. A new way to make o
   list of sites where anyone can post is not complete. If such a site is broken into, its text can do the same.
 - Since 0.1.17, web tools can open pages from your own computer (`localhost`) without locking the session, as `curl` already could. If such a page shows text from outside,
   such as a stranger's comment in your development database, AirLock does not notice.
-- Since 0.1.17 you can add a passkey. An approval then needs its signature over that exact call, which such a program cannot make. But
-  the list of your passkeys is a file that you can change, so a program that runs as you can delete the list or put its own passkey
-  in it, unless you lock the list with `airlock passkey lock`: then only an administrator can change it. The lock does not protect
+- Since 0.1.24 every approval needs the signature of a passkey over that exact call, which a program cannot make. Before that, a person without a passkey typed a code, and a program could type it too. But
+  the list of your passkeys is a file that you can change. Since 0.1.24 AirLock refuses a list that was deleted, emptied or replaced, and that catches a program that does not know how AirLock keeps it. One that
+  does can still put its own passkey in, unless you lock the list with `airlock passkey lock`: then only an administrator can change it. The lock does not protect
   AirLock's other files, such as the record of what a session has read, or your agent's settings. Such a program could also show you a page that looks like AirLock's. A passkey that your password manager copies between devices is as safe as that account.
 - Since 0.1.21 you can allow a refused call from a paired phone. The phone's passkey signs that exact call and its folder, and the gate checks the signature. What the phone shows comes from your computer, so a
   program that runs as you could show it something else, as on the computer's own page. The refused calls, with their arguments, travel through the address you chose: whoever runs it
@@ -115,6 +119,9 @@ These are documented, and not vulnerabilities by themselves. A new way to make o
 - Since 0.1.23, while `airlock phone` runs, AirLock notes each agent's steps in its own folder for the phone's page: commands, file names and web addresses without their query, but no file contents. They are
   not encrypted, and a program running as you can read them. AirLock takes out what looks like a password or a key, but can miss one. The notes are deleted when `phone` stops, or within a day if it
   ended without a word and your agent still runs. Whoever has the phone's cookie can read them, and can stop any agent on the page, but not start one again.
+- Since 0.1.24, a paired phone can read your receipts: the tool, the decision, the reason, the agent and the time of the newest ones, and no commands. Whoever has the phone unlocked and signed in can read them,
+  until you remove its passkey. Your computer checks the record, so a program that controls your computer could show the phone a false result.
+- Since 0.1.24, `airlock phone` keeps the computer awake while it runs. The screen can still lock, and you should lock it: a computer that is awake and unlocked is open to whoever walks by.
 - Since 0.1.23, a paired phone can answer a question that Claude Code asks with fixed choices. Its passkey signs this one asking of the question, all of its text and the chosen answer, for two minutes. AirLock's hook
   checks that signature again, and the number it covers exists only while the question waits, so an answer cannot be used twice. It is another kind of signature than an approval, and neither passes for the other. The receipt says
   that a person answered from their phone, not what was asked or chosen. Your agent wrote the question, so a page it has read may have shaped the wording, and your answer can steer what it does next. While it waits, the question is in the

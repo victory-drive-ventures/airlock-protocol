@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openAsk, runApprove, runWeb, show } from '../src/approve'
 import { runTrust } from '../src/trust'
+import { dispatch } from '../src/main'
+import { atDesk } from './desk'
 import { buildPackage, run, tempDir } from './helpers'
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -30,30 +31,8 @@ function world() {
 }
 const codeIn = (text: string) => /airlock-mcp approve ([0-9a-f]{8})/.exec(text)![1]!
 
-/** Runs a command in this process as if a person sat at a terminal and typed `answers`. */
-async function person(dir: string, command: () => Promise<number>, ...answers: string[]): Promise<{ code: number; text: string }> {
-  const before = { stdin: Object.getOwnPropertyDescriptor(process, 'stdin')!, out: process.stdout.isTTY, dir: process.env.AIRLOCK_STATE_DIR }
-  const input = Object.assign(new PassThrough(), { isTTY: true })
-  let text = ''
-  // The command's own text goes straight to the file descriptor; the questions come through here.
-  const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
-    text += String(chunk)
-    if (/type [^\n]*: $|to read them: $/i.test(String(chunk)) && answers.length) setImmediate(() => input.write(`${answers.shift()}\n`))
-    return true
-  })
-  Object.defineProperty(process, 'stdin', { value: input, configurable: true })
-  process.stdout.isTTY = true
-  process.env.AIRLOCK_STATE_DIR = dir
-  try {
-    return { code: await command(), text }
-  } finally {
-    write.mockRestore()
-    Object.defineProperty(process, 'stdin', before.stdin)
-    process.stdout.isTTY = before.out
-    if (before.dir === undefined) delete process.env.AIRLOCK_STATE_DIR
-    else process.env.AIRLOCK_STATE_DIR = before.dir
-  }
-}
+/** Runs a command in this process for a person who says yes on the page, or `no`. */
+const person = (dir: string, command: () => Promise<number>, says: 'yes' | 'no' = 'yes') => atDesk(dir, command, says === 'yes')
 afterEach(() => vi.restoreAllMocks())
 
 describe('a code that was used', () => {
@@ -63,24 +42,27 @@ describe('a code that was used', () => {
     expect((await w.gate('WebFetch', page)).code).toBe(0)
     const secret = 'echo kept-nowhere > y'
     const id = codeIn((await w.gate('Bash', { command: secret })).stderr)
-    expect((await person(w.dir, () => command([id]), id)).code).toBe(0)
+    expect((await person(w.dir, () => command([id]))).code).toBe(0)
     expect((await w.gate('Bash', { command: secret })).code).toBe(0)
     // The arguments are gone, and only the session is left.
     expect(readFileSync(join(w.dir, 'asks', `${id}.json`), 'utf8')).not.toContain('kept-nowhere')
-    for (const again of [runApprove, runTrust]) expect((await person(w.dir, () => again([id]), id)).code).toBe(1)
+    for (const again of [runApprove, runTrust]) expect((await person(w.dir, () => again([id]))).code).toBe(1)
     await person(w.dir, async () => {
       expect(() => openAsk(id)).toThrow(/has been used already.*session reset/)
       expect(() => openAsk('00000000')).toThrow(/no refused call.*try again/)
       return 0
     })
-    const done = await w.cli('session', 'reset', id)
-    expect([done.code, done.stdout]).toEqual([0, expect.stringContaining('Unlocked')])
+    // Not without a person, and not without their passkey.
+    expect((await w.cli('session', 'reset', id)).stderr).toContain('in a terminal')
+    expect(await atDesk(w.dir, () => dispatch(['session', 'reset', id]), false)).toEqual({ code: 1, pages: 1 })
+    if (command === runApprove) expect((await w.gate('Bash', { command: 'echo other > z' })).code).toBe(2)
+    expect(await atDesk(w.dir, () => dispatch(['session', 'reset', id]))).toEqual({ code: 0, pages: 1 })
     expect((await w.gate('Bash', { command: 'echo other > z' })).code).toBe(0)
     // Refused again, the same call can be answered again.
     expect((await w.gate('WebFetch', page)).code).toBe(0)
     if (command === runApprove) {
       expect(codeIn((await w.gate('Bash', { command: secret })).stderr)).toBe(id)
-      expect((await person(w.dir, () => runApprove([id]), id)).code).toBe(0)
+      expect((await person(w.dir, () => runApprove([id]))).code).toBe(0)
       expect((await w.gate('Bash', { command: secret })).code).toBe(0)
     }
   })
@@ -187,9 +169,9 @@ describe('airlock approve', () => {
     await lock(w)
     const deploy = { command: 'npm run deploy -- staging' }
     const code = codeIn((await w.gate('Bash', deploy)).stderr)
-    expect((await person(w.dir, () => runApprove([code]), 'yes')).code).toBe(1)
+    expect((await person(w.dir, () => runApprove([code]), 'no')).code).toBe(1)
     expect((await w.gate('Bash', deploy)).code).toBe(2)
-    expect((await person(w.dir, () => runApprove([code]), code)).code).toBe(0)
+    expect((await person(w.dir, () => runApprove([code]))).code).toBe(0)
     expect((await w.gate('Bash', { command: 'npm run deploy -- production' })).code).toBe(2)
     expect((await w.gate('Bash', deploy, { session_id: 'other' })).code).toBe(0) // a clean session needs no approval, and does not use it up
     expect((await w.gate('Bash', deploy)).code).toBe(0)
@@ -205,12 +187,12 @@ describe('airlock approve', () => {
     const w = world()
     await lock(w)
     const code = codeIn((await w.gate('Bash', { command: 'x' })).stderr)
-    await person(w.dir, () => runApprove([code]), code)
+    await person(w.dir, () => runApprove([code]))
     const twice = await Promise.all([1, 2].map(() => w.gate('Bash', { command: 'x' }, { tool_use_id: 'same' })))
     expect(twice.map((r) => r.code)).toEqual([0, 0])
     expect((await w.gate('Bash', { command: 'x' }, { tool_use_id: 'next' })).code).toBe(2)
     const again = codeIn((await w.gate('Bash', { command: 'y' })).stderr)
-    await person(w.dir, () => runApprove([again]), again)
+    await person(w.dir, () => runApprove([again]))
     const race = await Promise.all(Array.from({ length: 4 }, (_, i) => w.gate('Bash', { command: 'y' }, { tool_use_id: `r${i}` })))
     expect(race.filter((r) => r.code === 0)).toHaveLength(1)
   })
@@ -237,7 +219,7 @@ describe('airlock approve', () => {
     await lock(w)
     const edit = (file_path: string) => w.gate('Edit', { file_path, new_string: 'x' }, { cwd: project })
     const code = codeIn((await edit('src/a.ts')).stderr)
-    expect((await person(w.dir, () => runApprove([code, '--edits', '15']), code)).code).toBe(0)
+    expect((await person(w.dir, () => runApprove([code, '--edits', '15']))).code).toBe(0)
     for (const f of ['src/a.ts', 'src/new/b.ts', join(project, 'c.md')]) expect((await edit(f)).code, f).toBe(0)
     for (const f of ['.github/x.yml', '.env', 'CLAUDE.md', 'docs/AGENTS.md', '../x', 'link/x', join(outside, 'x')]) expect((await edit(f)).code, f).toBe(2)
     expect((await w.gate('Bash', { command: 'npm test' }, { cwd: project })).code).toBe(2)
@@ -259,14 +241,14 @@ describe('airlock approve', () => {
     const first = await w.gate('Bash', wipe)
     expect([first.code, first.stderr]).toEqual([2, expect.stringMatching(/CHALLENGE_REQUIRED: This can .*destroy work.*approve/)])
     const code = codeIn(first.stderr)
-    expect((await person(w.dir, () => runApprove([code]), code)).code).toBe(0)
+    expect((await person(w.dir, () => runApprove([code]))).code).toBe(0)
     expect((await w.gate('Bash', wipe)).code).toBe(0)
     expect((await w.gate('Bash', wipe)).code).toBe(2)
     // After outside content the same command is refused for both reasons, and one approval covers it.
     await lock(w)
     const again = await w.gate('Bash', wipe)
     expect(again.stderr).toContain('DENY')
-    await person(w.dir, () => runApprove([codeIn(again.stderr)]), codeIn(again.stderr))
+    await person(w.dir, () => runApprove([codeIn(again.stderr)]))
     expect((await w.gate('Bash', wipe)).code).toBe(0)
     const all = await w.entries()
     expect(all[0].receipt.decision).toMatchObject({ status: 'ALLOW', blast_radius: 'MEDIUM', reason: expect.stringContaining('did not judge the command') })
@@ -280,7 +262,7 @@ describe('airlock approve', () => {
     const w = world()
     const both = { command: 'curl https://e.com > x; rm -rf ~' }
     const code = codeIn((await w.gate('Bash', both)).stderr)
-    await person(w.dir, () => runApprove([code]), code)
+    await person(w.dir, () => runApprove([code]))
     expect((await w.gate('Bash', both)).code).toBe(0)
     expect((await w.gate('Bash', { command: 'ls' })).code).toBe(2)
   })
@@ -295,7 +277,7 @@ describe('airlock approve', () => {
       const r = await w.gate(tool, {}, {}, ['--map', map])
       expect([r.code, r.stderr.includes('approve')], tool).toEqual([2, false])
     }
-    expect((await person(w.dir, () => runApprove(['00000000']), '00000000')).code).toBe(1)
+    expect((await person(w.dir, () => runApprove(['00000000']))).code).toBe(1)
     for (const bad of [[], ['zz'], ['00000000', '--edits', '61'], ['00000000', '--edits']]) expect((await w.cli('approve', ...bad)).code).toBe(2)
   })
 
@@ -309,7 +291,7 @@ describe('airlock web', () => {
   it('opens any address on a host a person allowed, over https only', async () => {
     const w = world()
     expect((await w.gate('WebFetch', { url: 'https://a.com' })).code).toBe(0)
-    expect((await person(w.dir, () => runWeb(['allow', 'docs.python.org']), 'docs.python.org')).code).toBe(0)
+    expect((await person(w.dir, () => runWeb(['allow', 'docs.python.org']))).code).toBe(0)
     expect((await w.gate('WebFetch', { url: 'https://docs.python.org/3/?q=x' })).code).toBe(0)
     for (const url of ['http://docs.python.org/', 'https://docs.python.org.evil.com/', 'https://u:p@docs.python.org/', 'https://docs.python.org:8443/']) expect((await w.gate('WebFetch', { url })).code, url).toBe(2)
     expect((await w.cli('web', 'list')).stdout).toBe('docs.python.org\n')

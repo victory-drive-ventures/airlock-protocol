@@ -474,6 +474,18 @@ const phonesFile = (): string => join(stateDir(), 'phones.json')
 export const readPhones = (): Phone[] => (existsSync(phonesFile()) ? (JSON.parse(readFileSync(phonesFile(), 'utf8')) as Phone[]) : [])
 export const writePhones = (phones: readonly Phone[]): void => writeNew(stateDir(), 'phones.json', JSON.stringify(phones, null, 2) + '\n')
 
+/** Official documentation is read without a lock unless the person switched that off. A file that cannot be read counts as off. */
+const docsFile = (): string => join(stateDir(), 'official-docs.json')
+export function docsOn(): boolean {
+  if (!existsSync(docsFile())) return true
+  try {
+    return (JSON.parse(readFileSync(docsFile(), 'utf8')) as { on?: unknown } | null)?.on === true
+  } catch {
+    return false
+  }
+}
+export const writeDocsOn = (on: boolean): void => writeNew(stateDir(), 'official-docs.json', JSON.stringify({ on }) + '\n')
+
 const hostsFile = (): string => join(stateDir(), 'web-hosts.json')
 export function readHosts(): string[] {
   if (!existsSync(hostsFile())) return []

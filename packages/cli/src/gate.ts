@@ -23,8 +23,8 @@ import { canTrust } from './sites'
 import { saveWork } from './saved'
 import { noteStop, often } from './stops'
 import { causeOf, leavesPage, lockedBy, sourcesOf, trustHint, UNKNOWN, untrusted } from './trust'
-import { hasPasskeys, hasPhone } from './passkey'
-import { alwaysRefused, riskOf, serviceFor } from './unlisted'
+import { hasPhone } from './passkey'
+import { alwaysRefused, serviceFor } from './unlisted'
 import { addClones, addLinks, addSources, addTaint, callKey, changedSince, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, markTouched, noteBrought, OTHER, readClones, readHosts, readTaint, restrictive, rootOf, stoppedBy, wasTouched, writeAsk, watchFiles, writePending } from './state'
 import { readOnly } from './readonly'
 import { BUILTIN, BY_ID, EXEC, loadToolMap, READ, toPolicyInput, WEB } from './toolmap'
@@ -229,13 +229,9 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   else if (!decision.allow && unlisted && options.remember && !lease?.refused) {
     const service = serviceFor(call.tool)
     const rules = service ? `${BY_ID.test(call.tool) ? 'This looks like a service that AirLock has rules for' : 'AirLock has rules for this service'}. A person can add them, for all sessions: npx @victorydriveventures/airlock-mcp service add ${service}.` : 'AirLock has no rule for this tool.'
-    const risky = riskOf(call.tool) === 'high'
-    if (risky && !hasPasskeys()) hint = `${rules} By its name it can delete, pay, publish, run code or change access, so allowing one call takes a passkey: npx @victorydriveventures/airlock-mcp passkey add <name>.`
-    else {
-      approval = await approvedBy({ ...seen, key: call.facts?.key })
-      if (approval) decision = { allow: true, status: 'ALLOW', reason: APPROVED.unlisted, reason_code: 'airlock.approval.unlisted', blast_radius: 'HIGH', output_taint_lineage: input.taint_lineage }
-      else hint = [rules, offer(seen, ['unlisted', ...(extra.includes(OUTSIDE) ? ['outside' as const] : [])])].filter(Boolean).join(' ')
-    }
+    approval = await approvedBy({ ...seen, key: call.facts?.key })
+    if (approval) decision = { allow: true, status: 'ALLOW', reason: APPROVED.unlisted, reason_code: 'airlock.approval.unlisted', blast_radius: 'HIGH', output_taint_lineage: input.taint_lineage }
+    else hint = [rules, offer(seen, ['unlisted', ...(extra.includes(OUTSIDE) ? ['outside' as const] : [])])].filter(Boolean).join(' ')
   }
   // Trusted from the phone together with this call. The yes is used up here, and answers Claude Code's own question as well.
   else if (decision.allow && options.remember && marked.includes(OUTSIDE) && !doubt.length && hasPhone()) approval = await approvedBy({ ...seen, key: call.facts?.key })

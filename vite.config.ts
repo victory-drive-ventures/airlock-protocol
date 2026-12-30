@@ -21,5 +21,5 @@ export default defineConfig({
     minify: 'esbuild',
   },
   // tests/e2e holds Playwright specs (run by `npm run test:e2e`), not vitest suites.
-  test: { exclude: [...configDefaults.exclude, 'tests/e2e/**'] },
+  test: { exclude: [...configDefaults.exclude, 'tests/e2e/**'], setupFiles: ['packages/cli/tests/no-agent.ts'] },
 })

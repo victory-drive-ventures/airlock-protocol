@@ -2,9 +2,11 @@
 // Pages of a repository on GitHub that only its owners write: its commits, tags, releases, the runs of its own pushes and the
 // files on its main branch. In the project's own repository that text is as trusted as its code, so reading it does not lock a session. For
 // another owner a person can say so. Everything a stranger can write there still locks: issues, pull requests, comments, and commits of a fork, which GitHub also shows under this name.
+import { readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { gitAt } from './git'
 import { clonedFrom, fromOutside } from './localfile'
+import { owners, projectOf } from './sites'
 
 const MAIN = '(?:main|master|HEAD)'
 const PAGES = new RegExp(`^(?:|/(?:commits|releases|releases/latest|tags|branches|languages|actions/workflows|actions/runs|private-vulnerability-reporting)|/contents(?:/[\\w.-]+)*/?|/commits/${MAIN}(?:/check-runs|/status)?|/branches/${MAIN})$`)
@@ -73,8 +75,43 @@ function onMain(commit: string, folder: unknown): boolean {
   })
 }
 
+/** The number of downloads and the versions behind each tag of a package on npm: no room there for a sentence. */
+const NPM_NUMBERS = /^https:\/\/(?:api\.npmjs\.org\/downloads\/(?:point|range)\/[\w:.-]+|registry\.npmjs\.org\/-\/package)\/(?:@[\w.-]+(?:\/|%2[fF]))?[\w.-]+(?:\/dist-tags)?$/
+const npmNumbers = (address: string): boolean => NPM_NUMBERS.test(address) && !/\/\.{1,2}(?:\/|$)/.test(address) && (address.startsWith('https://api.') || address.endsWith('/dist-tags'))
+
+/**
+ * The same for `gh`: releases, what the repository says about itself, its workflows, and the runs of its own pushes. Other runs show the
+ * title of a pull request. Without a name, `gh` takes the repository of the folder, so that has to have one owner and the command may not leave it.
+ */
+export function ghSource(rest: readonly string[], command: string, folder: unknown, none: string): string | undefined {
+  const [what, verb, ...more] = rest
+  const kind = `${what} ${verb}`
+  if (!/^(?:release (?:list|view)|repo view|workflow list|run list)$/.test(kind) || rest.some((w) => /[$`]|^--(?:web|repo=|event=)|^-[Re]./.test(w))) return
+  const after = (...names: string[]): string[] => more.flatMap((w, i) => (names.includes(w) ? [more[i + 1] ?? ''] : []))
+  const [events, repos] = [after('--event', '-e'), after('--repo', '-R')]
+  if (kind === 'run list' && !(events.length === 1 && events[0] === 'push')) return
+  const named = kind === 'repo view' && more[0] !== undefined && !more[0].startsWith('-') ? [more[0]] : repos
+  if (named.length > 1) return
+  if (named.length === 1) {
+    const [, owner, name] = /^([\w-]+)\/([\w.-]+)$/.exec(named[0]!) ?? []
+    return owner && name ? (isOwn(owner, name, folder) ? none : `github ${owner.toLowerCase()}`) : undefined
+  }
+  if (/\b(?:cd|pushd|popd|chdir|GIT_\w+|GH_\w+)\b|Set-Location/i.test(command)) return
+  try {
+    const repo = projectOf(folder)
+    // `gh repo set-default` can name another repository.
+    if (repo === undefined || /gh-resolved\s*=\s*(?!base\s*$)/m.test(readFileSync(join(repo, 'config'), 'utf8'))) return
+    const all = [...(owners(repo) ?? [])]
+    const owner = all.length === 1 ? /^github\.com\/([\w-]+)$/.exec(all[0]!)?.[1] : undefined
+    return owner && isOwn(owner, 'x', folder) ? none : undefined
+  } catch {
+    return
+  }
+}
+
 /** What a session has read there: nothing from outside when it is the project's own, or else the pages of this owner. */
 export function ownerSource(address: string, folder: unknown, none: string): string | undefined {
+  if (npmNumbers(address)) return none
   const page = ownerPage(address)
   if (page?.commit && !(isOwn(page.owner, page.name, folder) && onMain(page.commit, folder))) return
   return page && (isOwn(page.owner, page.name, folder) ? none : `github ${page.owner}`)

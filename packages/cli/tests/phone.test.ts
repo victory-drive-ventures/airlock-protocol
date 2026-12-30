@@ -12,6 +12,7 @@ import { browser, runPasskey } from '../src/passkey'
 import { dispatch } from '../src/main'
 import { net, pace, runPhone } from '../src/phone'
 import { icon } from '../src/phonepage'
+import { awake } from '../src/awake'
 import { world } from '../src/setup'
 import { buildPackage, run, tempDir } from './helpers'
 
@@ -110,6 +111,7 @@ async function pair(name = 'phone', k = phone): Promise<number> {
   if (code !== 0) process.emitWarning(`pairing ended with ${code}: ${said.text}`)
   return code
 }
+const slept: string[] = []
 let stop: AbortController | undefined
 let serving: Promise<number> | undefined
 async function serve(): Promise<void> {
@@ -137,6 +139,8 @@ beforeEach(async () => {
   process.stdin.isTTY = process.stdout.isTTY = true
   // The tunnel: it is on unless a test turns it off.
   tunnel = true
+  vi.spyOn(awake, 'start').mockImplementation(async () => () => void slept.push('may sleep'))
+  slept.length = 0
   vi.spyOn(net, 'get').mockImplementation(async (url) => {
     if (!tunnel) return
     // Like the real one, it never throws: the page may close while it is asked.
@@ -711,7 +715,7 @@ describe('approvals from a phone', () => {
       const { make } = await json(post('/pair', { code: m[1]! + m[2]! }))
       cookie = (await post('/pair', { made: made(phone, make.challenge) })).cookie!.split(';')[0]!
       // The setup's first line has Ctrl+C in it too, long before the page with the calls is there.
-      await until(/stay awake\. Ctrl\+C/)
+      await until(/on your phone\. Ctrl\+C/)
       expect(changed()).toEqual([`serve --bg ${phonePort}`])
       // The passkey that was just made is proof enough: one look at the computer, not two.
       expect(browser.open).toHaveBeenCalledTimes(1)
@@ -748,6 +752,39 @@ describe('approvals from a phone', () => {
       expect([steps.length, asked.length, changed()]).toEqual([0, 1, []])
     })
 
+    it('names what is wrong, one thing to do first, and changes nothing', async () => {
+      const check = async () => {
+        said.text = ''
+        return [await runPhone(['check']), /Do this first: (.*)/.exec(said.text)?.[1]]
+      }
+      expect(await check()).toEqual([1, expect.stringContaining('airlock-mcp phone')])
+      expect(said.text).toContain('x No phone is paired.')
+      await pair()
+      ts.served = mine()
+      expect(await check()).toEqual([1, expect.stringContaining('leave it running')])
+      expect(said.text).toMatch(/✓ Tailscale is connected on your phone\.\n✓ Your private address is on[^]*x The page does not run/)
+      await serve()
+      expect(await check()).toEqual([1, expect.stringContaining('Turn on alerts')])
+      expect(said.text).toContain('✓ The page runs, and your address leads to it.')
+      vi.spyOn(push, 'send').mockResolvedValue(201)
+      expect((await json(post('/push', { address: 'https://fcm.googleapis.com/fcm/send/x' }))).done).toBe(true)
+      expect(await check()).toEqual([0, undefined])
+      const good = { ...ts }
+      for (const [change, words, fix] of [
+        [{ file: undefined }, 'not installed', /download/], [{ state: 'NeedsLogin' }, 'signed out', /sign in/], [{ state: 'Stopped' }, 'turned off on this computer', /press Connect/], [{ phones: [] }, 'not in your Tailscale network', /same account/],
+        [{ phones: [{ OS: 'iOS', Online: false }] }, 'turned off on your phone', /turn it on/], [{ served: {} }, 'private address is off', /serve --bg/], [{ served: { ...mine(), AllowFunnel: { [`${HOST}:443`]: true } } }, 'public', /funnel/],
+      ] as const) {
+        ts = { ...good, ...change } as typeof ts
+        expect(await check(), words).toEqual([1, expect.stringMatching(fix)])
+        expect(said.text).toContain(words)
+      }
+      ts = good
+      tunnel = false
+      expect(await check()).toEqual([1, expect.stringContaining('serve --bg')])
+      expect(changed()).toEqual([])
+      expect((await gate('npx @victorydriveventures/airlock-mcp phone check')).code).toBe(0)
+    })
+
     it('changes nothing when the address is public, in use, or Tailscale says no', async () => {
       const cases: [object, RegExp][] = [
         [{ ...mine(), AllowFunnel: { [`${HOST}:443`]: true } }, /Funnel makes .* public/],
@@ -766,6 +803,39 @@ describe('approvals from a phone', () => {
       expect(existsSync(join(dir, 'phones.json'))).toBe(false)
       expect(await runPhone(['setup', 'a b'])).toBe(2)
     })
+  })
+
+  it('shows the receipts, whether they check out, and never a command', async () => {
+    await pair()
+    await serve()
+    const look = () => json(get('/receipts'))
+    expect(await look()).toMatchObject({ count: 0, ok: true, all: [] })
+    await gate('echo hunter2')
+    await gate(RISKY)
+    await end('s')
+    const seen = await look()
+    expect(seen).toMatchObject({ count: 2, signed: 2, ok: true, stopped: [{ what: 'Run a command', tool: 'Bash', how: 'stopped', signed: true, app: 'claude-code' }] })
+    expect(seen.all.map((r: { how: string }) => r.how).sort()).toEqual(['allowed', 'stopped'])
+    expect(JSON.stringify(seen)).not.toMatch(/hunter2|terraform/)
+    const mine = cookie
+    cookie = ''
+    expect((await get('/receipts')).status).toBe(404)
+    cookie = mine
+    const file = join(dir, 'ledger/airlock-ledger.ndjson')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"allow":false', '"allow":true'))
+    expect(await look()).toMatchObject({ ok: false, problem: expect.stringMatching(/ledger/) })
+  })
+
+  it('keeps the computer awake only while the page runs, and says so when it cannot', async () => {
+    await pair()
+    await serve()
+    expect([said.text, slept]).toEqual([expect.stringContaining('Lock your screen. Your agent keeps working. You keep control.'), []])
+    stop!.abort()
+    await serving
+    expect(slept).toEqual(['may sleep'])
+    vi.mocked(awake.start).mockResolvedValue(undefined)
+    await serve()
+    expect(said.text).toContain('could not keep this computer awake')
   })
 
   it('stops one agent, until the person unlocks it at the computer', async () => {

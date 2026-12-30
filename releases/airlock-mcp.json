@@ -214,6 +214,14 @@
       "policy_sha256": "4c5f93d38fea207a69779085f59bfe1325e55b358e7a492cbb8b1d2973bf90a7",
       "contents_sha256": "e7d99ae0593604c377c645e5a019b929a189e5eba73d09dd5e29f7d8c1f65ee3",
       "opa": "1.23.2"
+    },
+    "0.1.24": {
+      "airlock": "airlock-mcp-v0.1.24",
+      "tarmac": "airlock-mcp-v0.1.12",
+      "integrity": "sha512-ejdx3SvHx1kio83DrlSc7gXKiQDvxvmqchaDYXJ/WDqVw8OxbVXMcbDByYRA+PCoLF3oJk8F6yqFmw4eIQSMaQ==",
+      "policy_sha256": "4c5f93d38fea207a69779085f59bfe1325e55b358e7a492cbb8b1d2973bf90a7",
+      "contents_sha256": "a7854b2af586f9d73dbf1ef53753d111811107e559a0a4fcf1ca2c6fbb026f43",
+      "opa": "1.23.2"
     }
   }
 }

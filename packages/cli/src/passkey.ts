@@ -9,6 +9,7 @@ import { createPublicKey, randomBytes, createHash } from 'node:crypto'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createStepUpChallenge, jwkThumbprint, verifyCounterSignature, verifyStepUp, type StepUpChallenge, type StepUpCounterSignature, type WebAuthnAssertion } from '@airlock/tarmac'
 import { err, GateError, oneLine, out } from './io'
+import { terminal } from './person'
 import { visible } from './pin'
 import { PAGE, type PasskeyPage, type Picks } from './passkeypage'
 import { acceptList, ADMIN_WINDOW, adminCommand, fingerprint, isLocked, ownPasskeys, readPasskeys, removeLock, writeCount, writePasskeys } from './passkeylock'
@@ -110,6 +111,7 @@ async function serve<T>(shown: Omit<PasskeyPage, 'from' | 'names'> & { adds?: bo
       const up = (): void => {
         if (++ready < 2 || over) return
         out(`Opening ${here}${path} in your browser. Waiting up to ${seconds / 60} minutes ...\n`)
+        if (process.env.SSH_CONNECTION) out(`You are connected over SSH. On the computer in front of you, run ssh -L ${port()}:localhost:${port()} with this machine's name, and open the address there.\n`)
         browser.open(here + path)
       }
       s.on('error', (e: NodeJS.ErrnoException) => (e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT' ? up() : end(new Error(e.code === 'EADDRINUSE' ? `another program is using port ${port()} on this computer; close it, or set AIRLOCK_PASSKEY_PORT` : e.message))))
@@ -138,8 +140,16 @@ export const hasPhone = (): boolean => phoneKeys().length > 0
 /** What a person agrees to: the exact text, or named facts and what they mean. */
 export type What = string | { facts: readonly (readonly [string, string])[]; means?: string }
 export const inWords = (what: What): string => (typeof what === 'string' ? what : [what.facts.map(([k, v]) => `${k}: ${v}`).join('\n'), ...(what.means ? [what.means] : [])].join('\n\n'))
+/** A person's first yes makes their passkey first. A code typed in a terminal does not count since 0.1.24: a program can type it too. */
+async function firstPasskey(): Promise<void> {
+  if (localKeys().length) return
+  out('Approving takes a passkey, and you have none on this computer yet. Making one takes a moment, once: your fingerprint, your face or your PIN.\n')
+  if ((await runPasskey(['add', 'this-computer'])) !== 0) throw new Error('there is no passkey on this computer yet, so nothing was allowed. Run this again to try once more')
+  out('Now confirm what you came for.\n')
+}
 /** Asks the person to sign `action`. The page shows all of `what`. */
 export async function confirmed(action: object, title: string, what: What): Promise<StepUpCounterSignature> {
+  await firstPasskey()
   const facts = typeof what === 'string' ? {} : { facts: what.facts.map(([k, v]) => [k, visible(v)] as const), ...(what.means && { means: visible(what.means) }) }
   const challenge = await challengeFor(action)
   return serve<StepUpCounterSignature>({ title, lead: 'This is exactly what you agree to.', text: visible(inWords(what)), ...facts, button: 'Allow with my passkey', sign: signing(challenge) }, async (b, end) => {
@@ -210,7 +220,7 @@ async function add(name: string): Promise<void> {
   // Whoever adds a passkey can approve from then on, so one that is there already has to agree.
   const old = keys.length ? await challengeFor({ v: 1, kind: 'passkey.add', name, challenge }) : undefined
   let agreed = old === undefined
-  const lead = old ? 'First confirm with a passkey you already have. Then you create the new one.' : 'A passkey proves that it is you, and not a program, who approves something. From then on, approvals need it.'
+  const lead = old ? 'First confirm with a passkey you already have. Then you create the new one.' : 'A passkey proves that it is you, and not a program, who approves something. Approvals need it.'
   const { key, keeper } = await serve<{ key: Passkey; keeper: string }>({ title: old ? 'Add another passkey' : 'Create your first passkey', adds: true, lead, text: `Name: ${name}`, facts: [['Name in AirLock', name], ['It can', 'Approve what AirLock stops, on this computer']], button: old ? 'Confirm with my passkey' : 'Create the passkey', ...(old ? { sign: signing(old) } : { make }) }, async (b, end) => {
     if (!agreed) {
       await check(old!, b.signed)
@@ -256,12 +266,12 @@ export async function runPasskey(args: readonly string[]): Promise<number> {
     if (!(accept || unlock || ((verb === 'list' || verb === 'lock') && args.length === 1) || ((verb === 'add' || verb === 'remove') && args.length === 2 && /^[\w.-]{1,40}$/.test(name)))) throw new GateError('usage', USAGE)
     if (verb === 'list') {
       const keys = readPasskeys()
-      if (!keys.length) out('No passkeys. Approvals ask for a code typed in a terminal.\n')
+      if (!keys.length) out('No passkeys yet. Your first approval makes one.\n')
       for (const k of keys) out(`${k.name.padEnd(24)} ${k.synced ? 'can be copied to other devices' : 'stays on its device           '}  added ${k.added.slice(0, 10)}  ${(await jwkThumbprint(k.publicKeyJwk)).slice(0, 16)}${k.address ? '  on a phone' : ''}\n`)
       if (isLocked()) out('Locked: only an administrator can change this list.\n')
       return 0
     }
-    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('a person has to run this in a terminal')
+    if (!terminal()) throw new Error('a person has to run this in a terminal')
     if (accept) acceptList(who, list, file)
     else if (unlock) removeLock(who)
     else if (verb === 'lock') await lock()
@@ -271,7 +281,7 @@ export async function runPasskey(args: readonly string[]): Promise<number> {
       if (!key) throw new Error(`there is no passkey called ${name}`)
       const last = readPasskeys().length === 1
       if (key.address === undefined && !last && localKeys().length === 1) throw new Error('this is your last passkey on this computer, and a phone cannot take its place. Remove your phones first: npx @victorydriveventures/airlock-mcp phone list')
-      await confirmed({ v: 1, kind: 'passkey.remove', id: key.id }, 'Remove this passkey?', { facts: [['Name', name], ['Added', key.added.slice(0, 10)]], means: last ? 'This is your last one. After that, approvals ask for a typed code again.' : 'It can then no longer approve anything in AirLock.' })
+      await confirmed({ v: 1, kind: 'passkey.remove', id: key.id }, 'Remove this passkey?', { facts: [['Name', name], ['Added', key.added.slice(0, 10)]], means: last ? 'This is your last one. The next approval asks you to make a new one first.' : 'It can then no longer approve anything in AirLock.' })
       writePasskeys(readPasskeys().filter((k) => k.id !== key.id))
       out(`Removed ${name}. The passkey itself is still in your password manager or on your key.\n`)
       handOver()

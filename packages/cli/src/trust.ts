@@ -5,17 +5,19 @@
 // a program can fetch from anywhere. Commands that can destroy work still wait, and nothing here covers AirLock's own controls.
 import type { StepUpCounterSignature } from '@airlock/tarmac'
 import { randomBytes } from 'node:crypto'
-import { openAsk, show, signedCall, terminal, typed } from './approve'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { openAsk, show, signedCall, terminal } from './approve'
 import { buildReceipt } from '../../../src/wire/index'
 import { SERVICES, toolPrefixes } from '../../../src/lib/services'
-import { addressesIn, chromeAddresses, fetches, isLocal, isPageScript, opensFirst, pageScriptUrls, SHELLS } from './inspect'
+import { addressesIn, chromeAddresses, fetches, isLocal, isPageScript, opensFirst, pageScriptUrls, script, SHELLS } from './inspect'
 import { err, GateError, oneLine, out } from './io'
-import { ownerSource, ownsHere, webPage } from './ownrepo'
-import { confirmed, hasPasskeys, inWords, signedBy, type What } from './passkey'
+import { ghSource, ownerSource, ownsHere, webPage } from './ownrepo'
+import { confirmed, inWords, signedBy, type What } from './passkey'
 import { runTrustSetup } from './trustsetup'
-import { DOCS, isContext7, mayTrust, runSites, trustedSites } from './sites'
+import { DOCS, isContext7, mayTrust, runSites, trustedSites, visitorsPart } from './sites'
 import { BY_ID } from './toolmap'
-import { answeredAsk, dropNameless, pageMark, readCauses, readPages, readReads, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
+import { answeredAsk, docsOn, dropNameless, pageMark, readCauses, readPages, readReads, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
 
 export const UNKNOWN = '?'
 const HOURS = 12
@@ -40,6 +42,8 @@ export function site(address: string): string {
   // A bare number, or a name in letters that may only look familiar, does not tell a person whose site it is.
   if (!isLocal(url.href) && /^\[|^\d+(?:\.\d+){3}$|(?:^|\.)xn--/.test(url.hostname)) return UNKNOWN
   if (url.protocol === 'file:') return isLocal(text) ? 'file://' : UNKNOWN
+  const visitors = visitorsPart(url)
+  if (visitors) return visitors
   return url.protocol === 'https:' || (url.protocol === 'http:' && isLocal(url.href)) ? url.origin : UNKNOWN
 }
 
@@ -52,15 +56,20 @@ function shownPage(address: string): string {
 /** Options of curl, Invoke-RestMethod and Invoke-WebRequest that add no address: alone, and with a value. */
 const FLAG = /^(?:-[sSfIivgL#]+|--(?:silent|show-error|fail|head|include|compressed|location|globoff|retry-all-errors)|-(?:UseBasicParsing|SkipHttpErrorCheck))$/i
 const VALUE = /^(?:-[sSfIivgL]*[oHwAmDC]|--(?:request|data|data-raw|json|output|dump-header|continue-at|header|write-out|user-agent|max-time|connect-timeout|retry|retry-delay)|-(?:Headers|TimeoutSec|UserAgent|OutFile|ErrorAction|Method|Uri))$/i
+/** Whether curl's own settings on this computer lead somewhere else. */
+const ownCurlrc = (): boolean => ['.curlrc', '_curlrc', '.config/curlrc'].some((f) => /^\s*-{0,2}(?:url|proxy|preproxy|socks\w*|connect-to|resolve|config|next)\b|^\s*-[xK]/im.test(script(join(homedir(), f)) ?? ''))
 /** Where a command gets its outside text, when it names every address. A site that sends the request on to another one answers for it. */
 function fromCommand(args: unknown, hidden: boolean, folder: unknown): string[] {
   // It downloads in a script that it runs, which this does not read.
   if (hidden) return [UNKNOWN]
+  // An alias, or settings from another place, can send the same words to another site.
+  const said = JSON.stringify(args)
+  if (/\balias\b|\b(?:set|new)-alias\b|curlrc|\b(?:HOME|CURL_HOME|XDG_CONFIG_HOME|(?:https?|all)_proxy)=/i.test(said) || ownCurlrc()) return [UNKNOWN]
   const all: string[] = []
   for (const { name, rest } of fetches(args)) {
     // Only this form: any other option could change what it asks, or whom.
     const page = name === 'gh' && rest[0] === 'api' && /^\/?repos\//.test(rest[1] ?? '') && (rest.length === 2 || (rest.length === 4 && /^(?:-q|--jq)$/.test(rest[2]!))) ? `https://api.github.com/${rest[1]!.replace(/^\//, '')}` : undefined
-    const whose = page && !/GH_(?:HOST|REPO|CONFIG)/.test(JSON.stringify(args)) ? ownerSource(page, folder, BLANK) : undefined
+    const whose = page && !/GH_(?:HOST|REPO|CONFIG)/.test(JSON.stringify(args)) ? ownerSource(page, folder, BLANK) : name === 'gh' ? ghSource(rest, JSON.stringify(args), folder, BLANK) : undefined
     if (whose) {
       all.push(whose)
       continue
@@ -234,11 +243,10 @@ export interface Trust {
 const signed = (session: string, { id, sources, until, marks, call }: Trust): object => (call ? signedCall(session, call.mac, call.id, call.until, { sources, until, marks }) : { v: 1, kind: 'session.trust', session, id, sources, until })
 
 async function trusted(session: string): Promise<{ sources: Set<string>; marks: Set<string> }> {
-  const need = hasPasskeys()
   const [sources, marks] = [new Set<string>(), new Set<string>()]
   for (const t of readTrusts<Trust>(session)) {
     // Nothing but a signature can answer for what has no name.
-    if (Date.now() >= t.until || (t.marks && (!need || !t.call)) || (need && !(await signedBy(signed(session, t), t.proof)))) continue
+    if (Date.now() >= t.until || (t.marks && !t.call) || !(await signedBy(signed(session, t), t.proof))) continue
     for (const s of t.sources) sources.add(s)
     for (const m of t.marks ?? []) marks.add(m)
   }
@@ -255,6 +263,7 @@ export async function untrusted(session: string, folder?: unknown): Promise<stri
   if (!reads.length) return [UNKNOWN]
   const { sources, marks } = readTrusts<Trust>(session).length ? await trusted(session) : { sources: new Set<string>(), marks: new Set<string>() }
   for (const s of await trustedSites(folder)) sources.add(s)
+  if (docsOn()) for (const s of DOCS) sources.add(s)
   // A browser shows the pages of the project's own owner, which curl reads without a lock too.
   for (const { source } of reads) if (source.startsWith('github ') && !sources.has(source) && ownsHere(source.slice(7), folder)) sources.add(source)
   const moving = lost(session).some((b) => !marks.has(pageMark(session, b)))
@@ -332,13 +341,8 @@ export async function runTrust(args: readonly string[]): Promise<number> {
     const text = `${inWords(what)}\n`
     out(`${text}\nThe call that was refused:\n\n${show(ask).slice(0, 4000)}\n\n`)
     const trust: Trust = { id: randomBytes(4).toString('hex'), sources, until }
-    let proof
-    if (hasPasskeys()) proof = await confirmed(signed(ask.session, trust), 'Trust these for this session?', what)
-    else if (!(await typed(`To trust them, type ${id}: `, id))) {
-      out('Not trusted. Nothing changed.\n')
-      return 1
-    }
-    keepTrust(ask.session, { ...trust, ...(proof && { proof }) }, HOURS)
+    const proof = await confirmed(signed(ask.session, trust), 'Trust these for this session?', what)
+    keepTrust(ask.session, { ...trust, proof }, HOURS)
     answeredAsk(ask)
     out('Trusted. Tell your agent to try again. To end it: npx @victorydriveventures/airlock-mcp approve revoke\n')
     const docs = sources.filter((s) => DOCS.includes(s))
@@ -346,7 +350,7 @@ export async function runTrust(args: readonly string[]): Promise<number> {
     if (sources.some(isContext7)) out(`\nContext7 can be trusted in one project, with a passkey: npx @victorydriveventures/airlock-mcp trust service context7\n`)
     for (const s of sources.filter((x) => x.startsWith('github '))) out(`\nThe commits, releases and main branch of one owner on GitHub can be trusted in a project, with a passkey: npx @victorydriveventures/airlock-mcp trust ${s}\n`)
     const own = sources.filter((s) => mayTrust(s) && !docs.includes(s))
-    if (own.length) out(`\nIf you run one of these sites, or trust its owner, you can trust it in one project, with a passkey${hasPasskeys() ? '' : `. You have none yet, so first run npx @victorydriveventures/airlock-mcp passkey add <name>, and then`}: npx @victorydriveventures/airlock-mcp trust site <site>\n${own.map((s) => `  ${shown(s)}`).join('\n')}\n`)
+    if (own.length) out(`\nIf you run one of these sites, or trust its owner, you can trust it in one project, with a passkey: npx @victorydriveventures/airlock-mcp trust site <site>\n${own.map((s) => `  ${shown(s)}`).join('\n')}\n`)
     return 0
   } catch (e) {
     err(`airlock trust: ${oneLine((e as Error).message)}\n`)

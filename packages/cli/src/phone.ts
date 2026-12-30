@@ -19,7 +19,9 @@ import { readPasskeys, writePasskeys } from './passkeylock'
 import { icon, PAGE } from './phonepage'
 import { signedAnswer } from './question'
 import { drawn } from './qr'
-import { privateAddress, TICK } from './setup'
+import { awake, sleeps } from './awake'
+import { receipts } from './receipts'
+import { lookAround, privateAddress, TICK, type Found } from './setup'
 import { keepTrust, nameable, shown, unlockable } from './trust'
 import { answeredAsk, readAsk, readAsks, readPhones, readTaint, stoppedBy, stopSession, writeAsk, writeGrant, writePhones, type Ask, type Phone } from './state'
 
@@ -71,6 +73,14 @@ export const net = {
       return r.ok ? await r.text() : undefined
     } catch {
       return
+    }
+  },
+  /** Whether anything answers there, whatever it says. */
+  async answers(url: string): Promise<boolean> {
+    try {
+      return (await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(4000) })).status > 0
+    } catch {
+      return false
     }
   },
 }
@@ -204,8 +214,10 @@ export interface Away {
   /** What the last alert to each browser was about. The alert itself has no content, so the phone asks for this. */
   readonly news: Map<string, News>
   readonly live: ReturnType<typeof reader>
+  /** When this computer was asleep, and the phone could not reach it. */
+  readonly slept: { from: number; to: number }[]
 }
-export const newAway = (): Away => ({ since: Date.now(), answers: [], news: new Map(), live: reader() })
+export const newAway = (): Away => ({ since: Date.now(), answers: [], news: new Map(), live: reader(), slept: [] })
 const readLive = (away: Away): Promise<Live> => {
   const open = new Set(waiting().map((a) => a.session))
   return away.live.read((session) => open.has(session))
@@ -259,11 +271,12 @@ export function approvals(site: Site, looked = new Map<string, number>(), away =
       return me ? { key: publicKey(), alerts: Boolean(me.push), done: Boolean(me.done) } : phoneKeys(site).length ? { signin: true } : undefined
     },
     get: (path, cookie) => {
-      const me = path === '/calls' || path === '/live' || path === '/news' ? browserOf(cookie, site) : undefined
+      const me = path === '/calls' || path === '/live' || path === '/news' || path === '/receipts' ? browserOf(cookie, site) : undefined
       if (!me) return
       // The phone's own worker asks this, with the page closed.
       if (path === '/news') return Promise.resolve({ ...(away.news.get(me.token) ?? { news: 'asks' }) })
-      if (path === '/live') return readLive(away).then((live) => ({ since: away.since, ...live, answers: past.slice(0, 30), answered: past.length }))
+      if (path === '/receipts') return receipts().then((r) => ({ ...r }))
+      if (path === '/live') return readLive(away).then((live) => ({ since: away.since, slept: away.slept, ...live, answers: past.slice(0, 30), answered: past.length }))
       looked.set(me.token, Date.now())
       const card = async (a: Ask): Promise<object> => {
         const [why, trust, free] = [a.why ?? ['outside'], await trustable(a), await unlock(a)]
@@ -401,6 +414,7 @@ export function approvals(site: Site, looked = new Map<string, number>(), away =
   }
 }
 
+const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const EVERY_MS = 2000
 /** The page asks every 3 seconds while someone has it open. */
 const LOOKING_MS = 7000
@@ -413,8 +427,14 @@ async function alertPhones(site: Site, server: Server, looked: ReadonlyMap<strin
   const failed = new Map<string, number>()
   /** The last finished turn of each session that this loop has seen. */
   let ends = new Map<string, number>()
+  const asleep = sleeps(EVERY_MS)
   while (server.listening) {
     try {
+      const nap = asleep()
+      if (nap) {
+        away.slept.push(nap)
+        out(`\nThis computer was asleep from ${clock(nap.from)} to ${clock(nap.to)}. Your phone could not reach it then, and your agents stood still. Keep it plugged in, with the lid open.\n`)
+      }
       keepLive()
       const now = away.live.finished()
       const finished = [...now].some(([s, at]) => ends.get(s) !== at)
@@ -514,7 +534,6 @@ async function add(name: string, site: Site, guided = false, sure = false): Prom
   handOver()
 }
 
-const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 /** The same as the phone's page, for the person who is back at the computer. */
 async function summary(away: Away): Promise<string> {
   const { agents, ran, stopped } = await readLive(away)
@@ -534,7 +553,8 @@ async function serve(signal?: AbortSignal, guided = false): Promise<void> {
   // Only once the port is ours: another page may still run.
   startLive()
   void alertPhones(site, server, looked, away)
-  out(`${guided ? '' : tunnel()}\nOpen ${site.origin} on your phone. This computer has to stay awake. Ctrl+C stops it.\n`)
+  const letSleep = await awake.start()
+  out(`${guided ? '' : tunnel()}\nOpen ${site.origin} on your phone. Ctrl+C stops it.\n${letSleep ? 'Lock your screen. Your agent keeps working. You keep control.\nThis computer stays awake while this runs. Keep it plugged in, with the lid open.' : 'AirLock could not keep this computer awake. Turn off sleep in its settings while you are away.'}\n`)
   let end = (): void => undefined
   try {
     await new Promise<void>((ok) => {
@@ -546,6 +566,7 @@ async function serve(signal?: AbortSignal, guided = false): Promise<void> {
     await close(server)
     out(await summary(away))
   } finally {
+    letSleep?.()
     process.off('SIGINT', end).off('SIGTERM', end)
     endLive()
   }
@@ -573,19 +594,43 @@ async function setup(name: string, signal?: AbortSignal): Promise<void> {
   await serve(signal, true)
 }
 
-const USAGE = 'expected: npx @victorydriveventures/airlock-mcp phone [setup [name] | add <name> --address <https address> | serve | list], with a name of up to 40 letters, digits, dots, dashes and underscores'
+/** Says what works, and what to do about the first thing that does not. */
+async function look(): Promise<number> {
+  const keys = phoneKeys()
+  const found: Found[] = [localKeys().length ? { ok: true, what: 'This computer has a passkey.' } : { ok: false, what: 'This computer has no passkey.', fix: 'npx @victorydriveventures/airlock-mcp phone' }]
+  found.push(keys.length ? { ok: true, what: `Paired: ${keys.map((k) => k.name).join(', ')}.` } : { ok: false, what: 'No phone is paired.', fix: 'npx @victorydriveventures/airlock-mcp phone' })
+  const address = keys[0]?.address
+  const road = lookAround(address, port())
+  found.push(...road)
+  // Any answer from the address with AirLock's own policy comes from this page.
+  if (address && road.every((f) => f.ok)) {
+    const here = await net.answers(`http://127.0.0.1:${port()}/`)
+    const there = await net.get(`${address}/app.webmanifest`)
+    if (there === MANIFEST) found.push({ ok: true, what: 'The page runs, and your address leads to it.' })
+    else if (!here) found.push({ ok: false, what: 'The page does not run.', fix: 'Start it before you step away, and leave it running: npx @victorydriveventures/airlock-mcp phone' })
+    else found.push({ ok: false, what: 'The page runs, but your address does not lead to it.', fix: `tailscale serve --bg ${port()}` })
+  }
+  const told = readPhones().filter((p) => p.push).map((p) => p.id)
+  for (const k of keys) found.push(told.includes(k.id) ? { ok: true, what: `Alerts are on for ${k.name}.` } : { ok: false, what: `Alerts are off for ${k.name}.`, fix: 'Open the page on the phone and press Turn on alerts. On an iPhone, first add the page to the Home Screen and open it from there.' })
+  const first = found.find((f) => !f.ok)
+  out(`${found.map((f) => `${f.ok ? TICK : 'x'} ${f.what}\n`).join('')}\n${first ? `Do this first: ${first.fix}\nThen run this again: npx @victorydriveventures/airlock-mcp phone check\n` : 'Everything works. If your phone still cannot open the page, turn Tailscale off and on again on the phone.\n'}`)
+  return first ? 1 : 0
+}
+
+const USAGE = 'expected: npx @victorydriveventures/airlock-mcp phone [setup [name] | check | add <name> --address <https address> | serve | list], with a name of up to 40 letters, digits, dots, dashes and underscores'
 export async function runPhone(args: readonly string[], signal?: AbortSignal): Promise<number> {
   try {
     // Alone, it does what is needed: the setup once, and from then on the page.
     const [verb = phoneKeys().length ? 'serve' : 'setup', name = '', flag, address = ''] = args
     const adds = verb === 'add' && args.length === 4 && flag === '--address' && /^[\w.-]{1,40}$/.test(name)
     const sets = verb === 'setup' && args.length <= 2 && (args.length < 2 || /^[\w.-]{1,40}$/.test(name))
-    if (!(adds || sets || ((verb === 'serve' || verb === 'list') && args.length <= 1))) throw new GateError('usage', USAGE)
+    if (!(adds || sets || ((verb === 'serve' || verb === 'list' || verb === 'check') && args.length <= 1))) throw new GateError('usage', USAGE)
     if (verb === 'list') {
       const keys = phoneKeys()
       out(keys.length ? keys.map((k) => `${k.name.padEnd(24)} ${visible(k.address!)}  added ${k.added.slice(0, 10)}\n`).join('') : 'No phone is paired.\n')
       return 0
     }
+    if (verb === 'check') return await look()
     const site = adds ? siteOf(address) : undefined
     if (!terminal()) throw new Error('a person has to run this in a terminal')
     await (sets ? setup(name || 'my-phone', signal) : site ? add(name, site) : serve(signal))

@@ -158,8 +158,9 @@ describe('approvals with a passkey', () => {
       expect((await hook('WebFetch', { url, prompt: 'p' })).code).toBe(0)
       return (await hook('Bash', { command: 'echo x > y' })).code
     }
-    const none = await person(() => trust('site', 'docs.example.com'), async () => undefined)
-    expect([none.code, none.text]).toEqual([1, expect.stringMatching(/takes a passkey.*npx @victorydriveventures\/airlock-mcp passkey add <name>\nNothing was saved/s)])
+    const none = await person(() => trust('site', 'docs.example.com'), async (d, post) => { expect(d.make).toBeDefined(); await post({ cancel: true }) })
+    // Someone without a passkey is asked to make one first.
+    expect([none.code, none.pages, none.text]).toEqual([1, 1, expect.stringMatching(/you have none on this computer yet.*Nothing was saved/s)])
     const k = newKey()
     await enroll(k)
     for (const h of ['github.com', 'gist.github.com', 'context7.com', 'netlify.app', 'xn--pple-43d.com']) expect((await person(() => trust('site', h), async () => undefined)).code, h).toBe(1)
@@ -202,6 +203,19 @@ describe('approvals with a passkey', () => {
     expect((await run(entry, ['service', 'add', 'context7'], '', {})).code).toBe(0)
     const k = newKey()
     await enroll(k)
+    // Read without a lock from the start, until the person switches it off. The part where visitors share code is not covered.
+    const node = 'https://nodejs.org/api/fs.html'
+    expect([await page(node), await page('https://go.dev/play/p/x'), await page('https://evil.example/')]).toEqual([0, 2, 2])
+    said.text = ''
+    expect([await trust('docs'), said.text]).toEqual([0, expect.stringContaining('Nothing to do')])
+    expect(await trust('docs', 'off')).toBe(0)
+    expect(await page(node)).toBe(2)
+    // Switching it on again takes a person at a terminal, and the passkey.
+    expect([await trust('docs', 'on'), await page(node)]).toEqual([1, 2])
+    expect((await person(() => trust('docs', 'on'), async (d, post) => { expect(d.text).toContain('nodejs.org'); await post(signed(k, d.sign!.challenge)) })).code).toBe(0)
+    expect(await page(node)).toBe(0)
+    writeFileSync(join(dir, 'official-docs.json'), '{')
+    expect(await page(node)).toBe(2)
     for (const a of [['service', 'github'], ['service'], ['docs', '--days', '91'], ['docs', 'x']]) expect((await person(() => trust(...a), async () => undefined)).code, a.join(' ')).toBe(2)
     expect([await page('https://nodejs.org/api/fs.html'), await lookup()]).toEqual([2, 2])
     let shown = ''
@@ -227,6 +241,7 @@ describe('approvals with a passkey', () => {
     said.text = ''
     await trust('list')
     expect(said.text).toMatch(/^docs  until .*\ncontext7  until .*\ngithub:me  until /)
+    expect(said.text).toContain('trust docs on')
     expect(await trust('remove', 'github:me')).toBe(0)
     expect(await gh('me/app/commits')).toBe(2)
     expect([await trust('remove', 'docs'), await trust('remove', 'context7')]).toEqual([0, 0])
@@ -259,6 +274,8 @@ describe('approvals with a passkey', () => {
         execFileSync('git', ['-C', d, 'remote', 'add', 'origin', `https://github.com/${owner}/x.git`])
       }
       writeFileSync(join(settings, '.claude.json'), JSON.stringify({ projects: { [api]: {}, [join(settings, 'gone')]: {} } }))
+      // The list is offered here only while the person has switched off reading it everywhere.
+      writeFileSync(join(dir, 'official-docs.json'), '{"on":false}')
       writeFileSync(join(settings, 'config.toml'), `[projects.'${stranger}']\ntrust_level = "trusted"\n[other]\n`)
       await enroll(k)
     })
@@ -430,6 +447,7 @@ describe('approvals with a passkey', () => {
     expect((await person(() => runSites(['site', 'docs.example.com'], mine), approveWith(k))).code).toBe(0)
     expect(await all({ outer, mine, deep, same })).toEqual({ outer: 2, mine: 0, deep: 0, same: 2 })
     // The list of official documentation reaches as far as a site does.
+    writeFileSync(join(dir, 'official-docs.json'), '{"on":false}')
     const node = 'https://nodejs.org/api/fs.html'
     expect((await person(() => runSites(['docs'], outer), approveWith(k))).code).toBe(0)
     expect(await Promise.all([outer, mine, not.theirs, not.beside].map((at) => after(at, node)))).toEqual([0, 0, 2, 2])

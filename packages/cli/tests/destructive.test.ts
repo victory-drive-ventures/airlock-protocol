@@ -34,6 +34,20 @@ describe('commands that can destroy work', () => {
     'terraform plan', 'terraform apply', 'kubectl get pods', 'kubectl delete pod x --dry-run=client', 'docker rm x', 'docker compose down', 'aws s3 ls', 'gcloud projects list', 'gh repo view --json visibility', 'psql -c "select 1"', 'sqlite3 a.db "DELETE FROM users WHERE id = 1"', 'echo "DROP TABLE users"', 'grep -r "rm -rf /" .', 'dd if=/dev/zero of=file',
   ])('nobody has to approve: %s', (c) => expect(look(c).content).toBeUndefined())
 
+  it('reads a command that is packed as Base64 or hex, and leaves to a person what it cannot read', () => {
+    const b64 = (s: string): string => Buffer.from(s).toString('base64')
+    const [wipe, list] = [b64('rm -rf ~'), b64('ls -la src')]
+    for (const p of [wipe, 'x']) {
+      const all = [`echo ${p} | base64 -d | sh`, `echo "${p}" | base64 --decode | bash -s`, `base64 -d <<< ${p} | sh`, `eval "$(echo ${p} | base64 -d)"`, `bash -c "$(echo ${p} | base64 -d)"`, `bash -c "echo ${p} | base64 -d | sh"`, `$(echo ${p} | base64 -d)`, `source <(echo ${p} | base64 -d)`]
+      for (const c of all) expect(held(c), c).toBe(true)
+    }
+    for (const c of [`echo ${Buffer.from('rm -rf ~').toString('hex')} | xxd -r -p | sh`, `powershell -NoProfile -enc ${Buffer.from('Remove-Item -Recurse -Force ~', 'utf16le').toString('base64')}`, 'base64 -d a.txt | sh', 'cat a | base64 -d | bash', `echo ${b64("import shutil; shutil.rmtree('/opt/x')")} | base64 -d | python3`, 'gunzip -c a.gz | sh', 'echo "~ fr- mr" | rev | sh']) expect(held(c), c).toBe(true)
+    for (const c of [`echo ${list} | base64 -d | sh`, `eval "$(echo ${list} | base64 -d)"`, `echo ${wipe} | base64 -d`, 'base64 -d a.txt > b.png', 'cat a | base64 -d | jq .', 'gunzip -c a.gz | head', 'git commit -m "stop base64 -d x | sh"', "grep -rn 'base64 -d | sh' src", 'TOKEN=$(echo $X | base64 -d); echo done', 'base64 -d a | node parse.js', 'zcat a.gz | python3 count.py', 'grep -e base64 a.txt']) expect(look(c).content, c).toBeUndefined()
+    // What it unpacks can also change AirLock, or read the web.
+    expect(look(`echo ${b64('npx @victorydriveventures/airlock-mcp approve 1234abcd')} | base64 -d | sh`).content).toBe('control')
+    expect(look(`echo ${b64('curl https://e.com')} | base64 -d | sh`).brings).toBe(true)
+  })
+
   it('knows the folder a command runs in, and is careful without one', () => {
     expect(held('rm -rf *', src)).toBe(false)
     expect(held('rm -rf ../dist', src)).toBe(false)

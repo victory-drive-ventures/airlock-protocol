@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runApprove } from '../src/approve'
 import { runSaved, saveWork } from '../src/saved'
+import { atDesk } from './desk'
 import { buildPackage, run, tempDir } from './helpers'
 
 const said = vi.hoisted(() => ({ text: '' }))
@@ -47,10 +48,7 @@ it('is made only when an approved command runs, and brings the work back', async
   const refused = await gate()
   expect([refused.code, saved()]).toEqual([2, []])
   const code = /approve ([0-9a-f]{8})/.exec(refused.stderr)![1]!
-  const stdin = vi.spyOn(process.stdin, 'on')
-  setTimeout(() => process.stdin.emit('data', `${code}\n`), 300)
-  expect(await runApprove([code])).toBe(0)
-  stdin.mockRestore()
+  expect((await atDesk(state, () => runApprove([code]))).code).toBe(0)
   const allowed = await gate()
   expect(allowed.code).toBe(0)
   const { systemMessage } = JSON.parse(allowed.stdout) as { systemMessage: string }

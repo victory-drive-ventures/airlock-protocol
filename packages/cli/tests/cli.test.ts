@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { canonicalStringify, createSigningIdentity, signText } from '@airlock/tarmac'
 import { createMlDsaIdentity, mlDsaSupported, signHorizonText } from '@airlock/tarmac/internal/cove'
 import { canonicalCall } from '../src/context'
+import { dispatch } from '../src/main'
+import { atDesk } from './desk'
 import { ROOT, buildPackage, run, tempDir } from './helpers'
 
 const GATE = ['gate', '--hook', 'pre-tool-use', '--fail-closed']
@@ -165,7 +167,7 @@ describe('airlock gate: exit codes', () => {
     for (const r of [await root('root'), await sub('child', 'root', 'Bash'), await sub('sibling', 'root', 'Bash')]) expect([r.code, r.stderr]).toEqual([2, expect.stringContaining('shell_and_deploy_gate.deny')])
     expect((await root('other')).code).toBe(0)
     // A reset by either id clears the shared record and keeps the link.
-    expect((await w.cli(['session', 'reset', '--session', 'grandchild'])).code).toBe(0)
+    expect((await atDesk(w.dir, () => dispatch(['session', 'reset', '--session', 'grandchild']))).code).toBe(0)
     expect((await root('root')).code).toBe(0)
     expect((await sub('grandchild', 'child', 'WebFetch')).code).toBe(0)
     expect((await root('root')).code).toBe(2)
@@ -285,7 +287,7 @@ describe('airlock gate: taint', () => {
     expect((await w.gate(call('Bash'))).code).toBe(2)
     expect((await w.gate(call('Read'))).code).toBe(0)
     expect((await w.gate(call('Bash', { session_id: 'other' }))).code).toBe(0)
-    expect((await w.cli(['session', 'reset', '--session', 's1'])).code).toBe(0)
+    expect((await atDesk(w.dir, () => dispatch(['session', 'reset', '--session', 's1']))).code).toBe(0)
     expect((await w.gate(call('Bash'))).code).toBe(0)
   })
 

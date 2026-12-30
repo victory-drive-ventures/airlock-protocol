@@ -81,9 +81,9 @@ ol,ul{margin:.3rem 0 0;padding:0 0 0 1.25rem}li{margin:.35rem 0}
 @keyframes left{to{transform:translateX(-20px)}}@keyframes right{to{transform:translateX(20px)}}
 @keyframes right2{to{transform:translateX(11px)}}@keyframes left2{to{transform:translateX(-11px)}}
 @keyframes burst{0%{opacity:1;transform:scale(.88)}100%{opacity:0;transform:scale(1.13)}}
-.tabs{position:sticky;bottom:0;z-index:1;display:grid;grid-template-columns:repeat(3,1fr);gap:.25rem;margin:auto -1rem calc(-1*(env(safe-area-inset-bottom) + 1.5rem));padding:.5rem 1rem calc(env(safe-area-inset-bottom) + .5rem);background:var(--ink);border-top:1px solid var(--line)}
+.tabs{position:sticky;bottom:0;z-index:1;display:grid;grid-template-columns:repeat(4,1fr);gap:.2rem;margin:auto -1rem calc(-1*(env(safe-area-inset-bottom) + 1.5rem));padding:.5rem 1rem calc(env(safe-area-inset-bottom) + .5rem);background:var(--ink);border-top:1px solid var(--line)}
 .tabs[hidden]{display:none}time{white-space:nowrap;flex:none}
-.tabs button{min-height:52px;padding:.4rem .3rem;border-radius:14px;background:none;color:var(--soft);font-size:clamp(13.5px,4vw,15px);font-weight:500;white-space:nowrap}
+.tabs button{min-height:52px;padding:.4rem .2rem;border-radius:14px;background:none;color:var(--soft);font-size:clamp(13px,3.6vw,15px);font-weight:500;white-space:nowrap}
 .tabs button[aria-current]{background:var(--panel);color:var(--paper);box-shadow:inset 0 0 0 1px var(--line)}
 .tabs i{display:inline-block;min-width:1.35em;margin-left:.4em;padding:0 .35em;border-radius:1em;background:var(--coral);color:var(--ink);font-style:normal;font-weight:600;font-size:13px}
 .tabs i.calmly{background:#ffffff1f;color:var(--paper)}
@@ -128,6 +128,14 @@ fieldset{margin:1rem 0 0;padding:0;border:0;min-width:0}legend{padding:0;font-si
 .asks button{width:100%;margin-top:1rem;background:var(--haze);color:var(--ink)}.asks button:disabled{opacity:.45}
 .asks .note{color:var(--soft)}
 .lead{color:var(--soft);margin-top:.5rem}
+.seal{display:flex;gap:.8rem;align-items:center;background:var(--panel);border-radius:18px;padding:1rem;margin-top:1.1rem}.seal .mark{width:44px;height:44px;flex:none}.seal b{display:block;font-weight:600}.seal p{margin:0;color:var(--soft);font-size:15px}.seal.bad{box-shadow:inset 0 0 0 2px var(--coral)}
+.which{display:grid;grid-template-columns:1fr 1fr;gap:.3rem;margin:1rem 0 .2rem;padding:.25rem;border-radius:16px;background:var(--panel)}
+.which button{min-height:44px;padding:.3rem;border-radius:12px;background:none;color:var(--soft);font-size:15px;font-weight:500}.which button[aria-pressed=true]{background:#ffffff1a;color:var(--paper)}
+.slips{list-style:none;margin:0;padding:0}.slips li{margin:0;border-top:1px solid var(--line)}.slips li:first-child{border:0}
+.slips summary{display:grid;grid-template-columns:auto 1fr auto;gap:.1rem .7rem;align-items:baseline;min-height:48px;padding:.75rem 0;cursor:pointer;list-style:none}.slips summary::-webkit-details-marker{display:none}
+.slips summary::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--mint);align-self:center}.slips .stopped summary::before{background:var(--coral)}.slips .approved summary::before{background:none;box-shadow:inset 0 0 0 2px var(--mint)}
+.slips b{font-weight:600;overflow-wrap:anywhere;min-width:0}.slips time,.slips small{color:var(--soft);font-size:14px}.slips small{grid-column:2/-1}
+.slips dl{margin:0 0 .9rem;padding:.8rem .9rem;border-radius:14px;background:#ffffff0d;font-size:15px}.slips dt{color:var(--soft);font-size:13.5px}.slips dd{margin:0 0 .55rem;overflow-wrap:anywhere}.slips dd:last-child{margin:0}.slips code{font:13.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--mint)}
 @media (prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
 `
 
@@ -217,7 +225,10 @@ if (d.pair) {
   else if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) words('Alerts', 'This browser cannot show alerts. Leave this page open to see new requests.')
   else if (d.alerts && Notification.permission === 'granted') on('They never say which command.')
   else off()
-  let busy = false, acting = false, last = '', known = '', tab = location.hash === '#away' ? 'away' : location.hash === '#live' ? 'live' : 'asks'
+  let busy = false, acting = false, last = '', known = '', tab = ['away', 'live', 'receipts'].find((t) => location.hash === '#' + t) || 'asks'
+  // What the computer said last, so that another tab shows at once.
+  let seen, slips, stoppedOnly = false
+  const openSlips = new Set()
   const opened = new Set()
   /** The doors say what happened, before the words do. */
   const moment = async (yes, plain, slanted) => {
@@ -318,7 +329,7 @@ if (d.pair) {
   const step = (s) => box('li', s.how, box('div', '', el('b', s.project ? s.what + ' in ' + s.project : HOW[s.how] ? HOW[s.how] + ': ' + s.what : s.what), time(s.at)), ...(s.text ? [el('code', s.text)] : []), ...(s.why ? [el('p', s.why)] : []))
   const go = (to) => {
     if (acting) return
-    busy = false; tab = to; last = ''; history.replaceState(null, '', to === 'asks' ? '/' : '/#' + to); say(''); look(); scrollTo(0, 0)
+    busy = false; tab = to; last = ''; history.replaceState(null, '', to === 'asks' ? '/' : '/#' + to); say(''); if (seen) draw(...seen); look(); scrollTo(0, 0)
   }
   const agent = (a) => {
     const b = box('section', 'agent', box('div', 'from', is(a), time(a.at)), el('h2', a.project), el('p', app(a) + ', ' + many(a.ran, 'step') + (a.refused ? ', ' + a.refused + ' stopped' : ''), { className: 'where' }))
@@ -357,30 +368,55 @@ if (d.pair) {
     return [box('div', 'count', title('h1', 'While you', 'were away.'), el('p', 'Since ' + clock(l.since) + ', when you started this.', { className: 'lead' })),
       box('dl', 'sums', sum(l.ran, l.ran === 1 ? 'step ran' : 'steps ran'), sum(l.stopped, 'stopped by AirLock'), sum(l.answered, l.answered === 1 ? 'answer from you' : 'answers from you')),
       ...(n ? [need] : l.agents.length ? [el('p', 'Nothing needs you now.', { className: 'lead' })] : []),
+      ...(l.slept || []).map((s) => el('p', 'Your computer was asleep from ' + clock(s.from) + ' to ' + clock(s.to) + '. Your agents stood still then. Keep it plugged in, with the lid open.', { className: 'lead' })),
       ...list('Your agents', 'rows', l.agents.map(row)),
       ...list('What AirLock stopped', 'steps', l.refused.map((r) => step({ ...r, how: 'refused' }))),
       ...(l.answers.length ? [answers('What you answered', l.answers)] : []),
       ...(l.agents.length || l.answers.length ? [] : [el('p', 'Nothing has happened yet.', { className: 'lead' })])]
   }
   const answers = (h, xs) => box('section', 'panel past', el('h3', h), box('ul', '', ...xs.map((p) => box('li', p.yes ? 'yes' : 'no', el('b', p.say), el('span', p.what), time(p.at)))))
+  const SLIP = { allowed: 'Allowed', stopped: 'Stopped', approved: 'You approved it' }
+  const slip = (r) => {
+    const facts = [['Decision', SLIP[r.how]], ['Why', r.why], ['Tool', r.tool], ['When', new Date(r.at).toLocaleString()], ...(r.outside ? [['Outside content', 'This session had read some.']] : []), ['Signed', r.signed ? 'Yes, by the key on your computer.' : 'Not yet. That happens when the agent ends its turn.']]
+    const list = el('dl', ''); for (const [k, v] of facts) list.append(el('dt', k), el('dd', v))
+    const code = el('dd', ''); code.append(el('code', r.hash)); list.append(el('dt', 'Receipt ' + r.n), code)
+    const more = box('details', '', box('summary', '', el('b', r.what), time(r.at), el('small', SLIP[r.how] + ', ' + (APPS[r.app] || 'your agent'))), list)
+    more.open = openSlips.has(r.n); more.ontoggle = () => { more.open ? openSlips.add(r.n) : openSlips.delete(r.n) }
+    return box('li', r.how, more)
+  }
+  const paper = (r) => {
+    if (!r) return [calm('Checking', 'your receipts.', 'Your computer goes through all of them.')]
+    if (!r.count) return [calm('No receipts', 'yet.', 'They show up here when an agent ends its turn.')]
+    const pick = (words, only) => { const b = el('button', words); b.setAttribute('aria-pressed', stoppedOnly === only); b.onclick = () => { stoppedOnly = only; last = ''; draw(...seen) }; return b }
+    const xs = stoppedOnly ? r.stopped : r.all
+    return [box('div', 'count', title('h1', 'Every decision,', 'signed.'), el('p', 'Receipts never hold a command or its output.', { className: 'lead' })),
+      box('div', r.ok ? 'seal' : 'seal bad', mark(), box('div', '', el('b', r.ok ? 'All ' + r.count.toLocaleString() + ' receipts check out' : 'Something is wrong with your receipts'), el('p', r.ok ? 'Nothing was changed or removed. ' + (r.signed === r.count ? 'All are signed.' : r.signed.toLocaleString() + ' are signed.') : r.problem + '. Look into this at your computer.'))),
+      box('div', 'which', pick('Newest', false), pick('Stopped', true)),
+      xs.length ? box('ul', 'slips', ...xs.map(slip)) : el('p', 'AirLock has stopped nothing.', { className: 'lead' })]
+  }
   const tabs = (n, active) => {
     const t = (name, words, count, quiet) => { const b = el('button', words); if (count) b.append(el('i', String(count), { className: quiet ? 'calmly' : '' })); if (tab === name) b.setAttribute('aria-current', 'page'); b.onclick = () => go(name); return b }
     $('tabs').hidden = false
-    $('tabs').replaceChildren(t('asks', 'Needs you', n), t('live', 'Live', active, true), t('away', 'Away'))
+    $('tabs').replaceChildren(t('asks', 'Needs you', n), t('live', 'Live', active, true), t('away', 'Away'), t('receipts', 'Receipts'))
   }
   const look = async () => {
     if (busy || document.hidden) return
-    let a, l
+    let a, l, p = slips
     try {
-      const [r, v] = await Promise.all([fetch('/calls'), fetch('/live')])
+      const [r, v, q] = await Promise.all([fetch('/calls'), fetch('/live'), tab === 'receipts' && fetch('/receipts')])
       // The phone was removed, or this computer now shows another page.
       if (r.status === 404) return location.reload()
       ;[a, l] = [await r.json(), await v.json()]
-    } catch { online(false); say('Your computer does not answer. It may be asleep, or you have stopped AirLock there.'); last = ''; return }
+      if (q) p = await q.json()
+    } catch { online(false); say('Your computer does not answer. Is Tailscale on, on this phone? If so, the computer is asleep or offline, or AirLock was stopped there. At the computer, this names the reason: airlock-mcp phone check'); last = ''; return }
     if (busy || !a.calls || !l.agents) return
     if ($('link').className) { online(true); say('') }
     for (const t of document.querySelectorAll('time')) t.textContent = ago(t.at)
-    const now = JSON.stringify([tab, a, l])
+    slips = p; seen = [a, l]
+    draw(a, l)
+  }
+  const draw = (a, l) => {
+    const now = JSON.stringify([tab, a, l, tab === 'receipts' && slips])
     if (now === last) return
     const asks = a.asks || [], all = [...a.calls, ...asks]
     const ids = all.map((c) => c.id).join()
@@ -392,6 +428,7 @@ if (d.pair) {
     tabs(n, active)
     $('alerts').hidden = n > 0 || tab !== 'asks'
     if (tab === 'live') return $('body').replaceChildren(...live(l))
+    if (tab === 'receipts') return $('body').replaceChildren(...paper(slips))
     if (tab === 'away') return $('body').replaceChildren(...away(l, n))
     const past = a.past.length ? [answers('Your answers', a.past)] : []
     $('body').replaceChildren(...(n ? [box('div', 'count', title('h1', n === 1 ? 'One thing' : n + ' things', n === 1 ? 'needs you.' : 'need you.')), ...a.calls.map(card), ...asks.map(question)] : [calm('Nothing needs you.', 'Enjoy your coffee.', active ? (active === 1 ? 'One agent is' : active + ' agents are') + ' at work. Requests show up here by themselves.' : 'Requests from your agents show up here by themselves.'), ...past]))

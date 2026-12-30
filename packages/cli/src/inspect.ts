@@ -7,8 +7,10 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { SERVICES, toolPrefixes } from '../../../src/lib/services'
 import type { ReceiptContext } from '../../../src/lib/ledger'
-import { destructive, emptiesData } from './destructive'
+import { destructive, emptiesData, holdsData, movesData } from './destructive'
 import { clonedFrom, docOfPackage } from './localfile'
+import { packed, SEALED } from './packed'
+import { isTemporary, pieced } from './pieces'
 import { stateDir } from './state'
 import { chromeReads, chromeUrls, EXEC, READ, TERMINAL, WEB } from './toolmap'
 
@@ -71,6 +73,16 @@ function withoutProse(name: string, text: string): string {
   })
 }
 const withScript = (name: string, text: string): string[] => [name, /^py/.test(name) ? '-c' : '-e', withoutProse(name, text)]
+/** The commands that a program starts and spells out: `os.system('...')`, `spawnSync('rm', ['-rf', 'x'])`, `subprocess.run(['rm', 'x'])`. */
+function starts(text: string): string[] {
+  const CALL = String.raw`\b(?:system|popen|Popen|exec|execSync|execFile|execFileSync|spawn|spawnSync|run|call|check_call|check_output|getoutput)\s*\(\s*`
+  const found = [...text.matchAll(new RegExp(String.raw`${CALL}[rbf]?(["'${'`'}])((?:\\.|(?!\1).)+?)\1(?:\s*,\s*\[([^\]]*)\])?`, 'g'))].map((m) => [m[2]!.replace(/\\(["'])/g, '$1'), m[3]] as const)
+  const lists = [...text.matchAll(new RegExp(String.raw`${CALL}\[([^\]]*)\]`, 'g'))].map((m) => ['', m[1]] as const)
+  return [...found, ...lists].map(([first, list]) => [first, ...[...(list ?? '').matchAll(/(["'`])((?:\\.|(?!\1).)*?)\1/g)].map((m) => `'${m[2]!.replace(/'/g, '"')}'`)].filter(Boolean).join(' '))
+}
+/** `$(echo rm) x` is `rm x`. */
+const spoken = (text: string): string =>
+  text.replace(/(=)?(?:\$\(\s*(?:echo|printf)\s+(?:-n\s+)?(["']?)([\w\s./:@=+,~-]*)\2\s*\)|`\s*(?:echo|printf)\s+(?:-n\s+)?(["']?)([\w\s./:@=+,~-]*)\4\s*`)/g, (_all, set: string | undefined, _q, a?: string, _r?: string, b?: string) => (set ? `="${a ?? b ?? ''}"` : (a ?? b ?? '')))
 
 /** What a here-document gives to a command that does not run it, such as `cat > x.mjs <<E`. */
 const fed = new WeakMap<readonly string[], string>()
@@ -80,7 +92,7 @@ export function commands(text: string, depth = 0): string[][] {
   if (depth > 4) return []
   // The body of a here-document is data, unless a shell reads it. A script that another program reads is judged like one after `-c`.
   const bodies: string[] = []
-  const source = text.replace(/^(.*)<<-?[ \t]*(['"]?)(\w+)\2([^\n]*)\n([\s\S]*?)\n?[ \t]*^[ \t]*\3(?=\s|$)/gm, (all, before: string, _q, _name, after: string, body: string) => {
+  const source = spoken(text).replace(/^(.*)<<-?[ \t]*(['"]?)(\w+)\2([^\n]*)\n([\s\S]*?)\n?[ \t]*^[ \t]*\3(?=\s|$)/gm, (all, before: string, _q, _name, after: string, body: string) => {
     if (/(?:^|[\s|;&/(])(?:(?:ba|z|da|k)?sh|pwsh|powershell)(?=\s|$)/i.test(before)) return all
     return `${before} \u0001${bodies.push(body) - 1}\u0001 ${after}`
   })
@@ -140,6 +152,12 @@ export function commands(text: string, depth = 0): string[][] {
     if (/^(?:echo|printf|write-output)$/.test(program(before)[0] ?? '')) found[i] = withScript(name, program(before).slice(1).join(' '))
     else if (before.length === 1 && /\s|\(/.test(before[0]!)) found[i] = withScript(name, before[0]!.replace(/^@|@$/g, ''))
   }
+  for (const { runs, text: said } of packed(source)) {
+    if (runs === SEALED) found.push([SEALED])
+    else if (RUNNER.test(runs)) found.push(withScript(runs, said))
+    else inner.push(said)
+  }
+  for (const l of found) if (RUNNER.test(program(l)[0] ?? '')) for (const [i, w] of l.entries()) if (/\s|\(/.test(w)) l[i] = pieced(w)
   for (const l of [...found]) {
     // `bash -c "..."`, `powershell -Command "..."` and `eval "..."` carry another command line.
     const at = l.findIndex((w) => /^(?:-\w*c|-command|\/c)$/i.test(w))
@@ -149,14 +167,31 @@ export function commands(text: string, depth = 0): string[][] {
     if (name === 'eval') inner.push(program(l).slice(1).join(' '))
     // `find ... -exec <command> ;`, and a command that a program on the command line starts.
     if (name === 'find') for (const [i, w] of l.entries()) if (/^-(?:exec|execdir|ok|okdir)$/.test(w)) inner.push(l.slice(i + 1).map((a) => `'${a.replace(/'/g, '"')}'`).join(' '))
-    if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl|php|g?awk)$/.test(name)) for (const w of l) for (const m of w.matchAll(/\b(?:system|popen|Popen|exec|execSync|spawn|spawnSync|run|call|check_call|check_output)\s*\(\s*(["'`])(.+?)\1/g)) inner.push(m[2]!)
+    if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl|php|g?awk)$/.test(name)) inner.push(...l.flatMap(starts))
   }
   return [...found, ...inner.flatMap((t) => commands(t, depth + 1))]
 }
 
 /** The simple commands in the arguments of a shell tool. */
 export function commandLines(args: unknown): string[][] {
-  if (!isObject(args)) return []
+  return isObject(args) ? aliased(linesOf(args)) : []
+}
+/** With what `alias g=curl` stands for in place of `g`. */
+function aliased(lines: string[][]): string[][] {
+  const names = new Map<string, string[]>()
+  return lines.map((l) => {
+    if (l[0] === 'alias') {
+      for (const w of l.slice(1)) {
+        const m = /^([\w.-]+)=(.+)$/s.exec(w)
+        if (m) names.set(m[1]!, commands(m[2]!)[0] ?? [])
+      }
+      return l
+    }
+    const at = l.findIndex((w) => !/^(?:[A-Za-z_]\w*=.*|then|do|else|if|while|until|!)$/s.test(w)), to = names.get(l[at] ?? '')
+    return to?.length ? [...l.slice(0, at), ...to, ...l.slice(at + 1)] : l
+  })
+}
+function linesOf(args: Record<string, unknown>): string[][] {
   return COMMAND_KEYS.flatMap((k) => {
     const v = args[k]
     return typeof v === 'string' ? commands(v) : Array.isArray(v) && v.every((w) => typeof w === 'string') ? commands((v as string[]).map((w) => `'${w.replace(/'/g, '"')}'`).join(' ')) : []
@@ -221,7 +256,7 @@ function ghFacts(rest: readonly string[]): boolean {
   return Boolean(fields) && !rest.some((w) => /^--(?:log|comments)/.test(w)) && rest.filter((w) => w.startsWith('--json')).length === 1 && fields!.split(',').every((f) => GH_FACTS.has(f))
 }
 /** Whether the command brings text from the internet to the agent. */
-function downloads(line: readonly string[]): boolean {
+function downloads(line: readonly string[], folder?: string): boolean {
   const [name, ...rest] = program(line)
   if (name === undefined) return false
   if (DOWNLOADERS.has(name)) {
@@ -229,17 +264,40 @@ function downloads(line: readonly string[]): boolean {
     const urls = rest.flatMap((w) => w.match(ADDRESS) ?? [])
     const targets = urls.length ? urls : rest.filter((w) => /^(?:[\w-]+\.)+[a-z]{2,}(?:[:/]|$)|^(?:localhost|127\.|\[::1\])/i.test(w))
     // Only options, such as --version, open nothing. An address in a variable counts, because it cannot be read here.
-    return targets.length ? !targets.every(isLocal) : rest.some((w) => w.includes('$'))
+    // `... | xargs curl` gets its addresses from the command before it.
+    return targets.length ? !targets.every(isLocal) : rest.some((w) => w.includes('$')) || /(?:^|[\\/])(?:xargs|parallel)$/.test(line[0] ?? '')
   }
   if (name === 'gh' || name === 'glab') return rest[0] === 'api' || (rest[0] === 'search' || (/^(?:issue|pr|mr|release|gist|discussion|repo|run|workflow|ci)$/.test(rest[0] ?? '') && /^(?:view|list|ls|diff|status|note|checks|watch|trace)$/.test(rest[1] ?? ''))) && !(name === 'gh' && ghFacts(rest))
   if (showsPackage(name, rest)) return true
+  if (name === 'git' && listsRemote(rest, folder)) return true
   if (/^(?:nc|ncat|telnet)$/.test(name)) return !rest.some((w) => /^-\w*[lz]/.test(w)) && rest.some((w) => /^(?:[\w-]+\.)+[a-z\d]+$/i.test(w) && !isLocal(w))
   // Bash opens a connection by itself for this name.
   if (rest.some((w) => /\/dev\/(?:tcp|udp)\/(?!localhost\/|127\.)/.test(w))) return true
   // A script on the command line that names an address and a way to open it, or opens one that it puts together.
   const script = rest.join(' ')
+  if (RUNNER.test(name) && (talksBack(script) || opensHost(script) || opensLibrary(script))) return true
   return RUNNER.test(name) && (canOpen(name, script) || SOCKETS.test(script)) && (opensAddress(script) || (CONNECTS.test(script) && !/localhost|127\.0\.0\.1|::1/.test(script)))
 }
+/** `git ls-remote` shows every name that the owner of the repository chose. One tag or branch that the command names itself is no news. */
+function listsRemote(rest: readonly string[], folder: string | undefined): boolean {
+  const at = rest.indexOf('ls-remote')
+  if (at === -1) return false
+  const [from = '', ...refs] = plainWords(rest.slice(at + 1))
+  return (!refs.length || !refs.every((r) => /^(?:HEAD|refs\/[\w./-]+|v?\d[\w.-]*)$/.test(r))) && clonedFrom(from, folder ?? '/') !== undefined
+}
+/** A library for the network, beside the address of another computer. A server of the project itself names such addresses too. */
+const LIBRARY = /\brequire\s*\(\s*["'`](?:node:)?(?:https?|http2|undici|axios|node-fetch|got|superagent)["'`]|\bfrom\s*["'`](?:node:)?(?:https?|http2|undici|axios|node-fetch|got|superagent)["'`]|\b(?:import|from)\s+(?:urllib\d?(?:\.request\b|\s+import\s+(?:[\w,\s]*\b)?request\b)|http\.client|requests|httpx|aiohttp|ftplib|pycurl)\b/
+const opensLibrary = (text: string): boolean => LIBRARY.test(text) && !/\bcreateServer\b|\bhttp\.server\b/.test(text) && (text.match(ADDRESS) ?? []).some((u) => !isLocal(u))
+/** A client that is given the name of a computer and not an address: `http.client.HTTPConnection('host')`, `http.get({ host })`. */
+const HOSTED = /\b(?:HTTPS?Connection|open_connection)\s*\(\s*([^,)]*)|\bhttps?(?:["'`]\s*\))?\s*\.\s*(?:get|request)\s*\(\s*\{([^}]*)/g
+const opensHost = (text: string): boolean =>
+  [...text.matchAll(HOSTED)].some(([, first, options]) => {
+    const host = first ?? /\bhost(?:name)?\s*:\s*([^,}]*)/.exec(options ?? '')?.[1]
+    // Without one it is this computer.
+    if (host === undefined) return false
+    const named = /^\s*[rbf]?(["'`])([^"'`${]*)\1/.exec(host)?.[2]
+    return named === undefined ? !/localhost|127\.0\.0\.1|::1/.test(text) : !isLocal(named)
+  })
 const opensAddress = (text: string): boolean => OPENS.test(text) && (text.match(ADDRESS) ?? []).some((u) => !isLocal(u))
 /** `python -c "..."` that names a way to download which only another language has. It may write that to a file. */
 const onlyNames = (line: readonly string[]): boolean => {
@@ -248,9 +306,11 @@ const onlyNames = (line: readonly string[]): boolean => {
 }
 const SOCKETS = /\bcreate_connection\b|\.connect\b|\b(?:net|tls)\.createConnection\b/
 /** The library `requests` counts when a name follows or it is imported. "Pull requests." at the end of a sentence is only text. */
-const OPENS = /\brequests\.(?=\w)|\b(?:import|from)\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:requests|httpx)\b|\b(?:urlopen|urlretrieve|httpx\.|fetch\(|axios|https?\.get|Net::HTTP|LWP|file_get_contents)/
+const OPENS = /\brequests\.(?=\w)|\b(?:import|from)\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:requests|httpx)\b|\b(?:urlopen|urlretrieve|httpx\.|fetch\(|axios|https?\.get|Net::HTTP|LWP|HTTP::Tiny|file_get_contents)|\[\s*["'`]fetch["'`]\s*\]/
 /** A connection opened by hand, or an address that is put together in the call that opens it. */
-const CONNECTS = /\bcreate_connection\s*\(|\.connect\s*\(\s*\(|\b(?:net|tls)\.(?:connect|createConnection)\s*\(|\bTCPSocket\b|\bfsockopen\s*\(|\b(?:urlopen|urlretrieve|fetch|(?:requests|httpx|axios)\.(?:get|post|request))\s*\(\s*(?:f?["'`][^"'`]*["'`]\s*\+|[^"'`)]*\+)/
+const CONNECTS = /\bIO::Socket::\w+\s*->\s*new\b|\bcreate_connection\s*\(|\.connect\s*\(\s*\(|\b(?:net|tls)\.(?:connect|createConnection)\s*\(|\bTCPSocket\b|\bfsockopen\s*\(|\b(?:urlopen|urlretrieve|fetch|(?:requests|httpx|axios)\.(?:get|post|request))\s*\(\s*(?:f?["'`][^"'`]*["'`]\s*\+|[^"'`)]*\+)/
+/** A program that opens a connection by hand and reads what comes back. Nobody can tell what is at the other end, also on this computer. */
+const talksBack = (text: string): boolean => /\bsocket\b|\bnet\b|\btls\b|TCPSocket|fsockopen|IO::Socket/.test(text) && (CONNECTS.test(text) || /\bsocket\s*\(/.test(text)) && !/\.(?:listen|bind)\s*\(/.test(text) && /\.recv(?:_into|from)?\s*\(|\.makefile\s*\(|\.on\s*\(\s*["'`]data|\.pipe\s*\(|\bfgets\b|\bfread\b|\.(?:read|gets|readpartial)\b|<\$/.test(text)
 const PRINTS = /\bconsole\.(?:log|info|dir)\b|\bprocess\.stdout\b|\bprint\s*\(|\bsys\.stdout\b|\b(?:puts|echo)\b/
 /** A program that opens an address which is written out in the call itself. */
 const FETCHES = /\b(?:fetch|axios(?:\.(?:get|request))?|urlopen|urlretrieve|(?:requests|httpx)\.get|https?\.get|file_get_contents)\s*\(\s*f?["'`]((?:https?|ftp):\/\/[^"'`\s]+)/g
@@ -263,7 +323,7 @@ const quoted = (text: string, at: number): boolean => {
   return /["'`]/.test(open) && !/`[^`]*\$\{[^}]*$/.test(open)
 }
 
-const CLIENT = /\brequests\.(?=\w)|\b(?:import|from)\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:requests|httpx)\b|\b(?:urlopen|urlretrieve|httpx\.|aiohttp|fetch\(|axios|https?\.(?:get|request)|Net::HTTP|LWP|file_get_contents|curl|wget|Invoke-(?:WebRequest|RestMethod))/i
+const CLIENT = /\brequests\.(?=\w)|\b(?:import|from)\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:requests|httpx)\b|\b(?:urlopen|urlretrieve|httpx\.|aiohttp|fetch\(|axios|https?\.(?:get|request)|Net::HTTP|LWP|file_get_contents|curl|wget|HTTPS?Connection|Invoke-(?:WebRequest|RestMethod))|\[\s*["'`]fetch["'`]\s*\]/i
 /** What opens an address in one language, and what starts another program there or runs text as code. Other words from the list above are only text in it. */
 const PYTHON = /\b(?:import|from)\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*requests\b|\b(?:urlopen|urlretrieve|urllib\d?\.request|urllib3|requests\.(?=\w)|httpx|aiohttp|http\.client)|subprocess|popen|\b(?:system|spawn\w*|exec\w*|startfile|pty|eval|__import__|importlib|getattr|ctypes|runpy|pexpect|webbrowser)\b/i
 const NODE = /\b(?:fetch|axios|undici|https?\.(?:get|request)|child_process|execa|zx|eval|Function|createRequire|dlopen|binding|node:vm|Bun|Deno)\b|\bimport\s*\(|\brequire\s*\(\s*[^'"\s]/
@@ -360,6 +420,7 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
   if (depth > 2) return found
   let folder = typeof cwd === 'string' && isAbsolute(cwd) ? cwd : undefined
   const vars = new Map<string, string>()
+  const moved = new Set<string>()
   for (const [i, written] of lines.entries()) {
     const line = written.flatMap((w) => known(w, vars))
     for (const w of line) {
@@ -368,13 +429,42 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
       vars.set(set[1]!, set[2]!)
     }
     made.note(line, written, lines[i - 1], folder)
-    if (downloads(line)) found.downloads = true
+    if (downloads(line, folder) || opensUnread(line, folder, made)) found.downloads = true
+    // Under another name it would no longer be seen.
+    if (/^(?:cp|mv|ln|install|copy|copy-item)$/.test(program(line)[0] ?? '') && [...line, ...(lines[i + 1] ?? []), ...lines.flat().slice(-3)].some((w) => /(?:^|[\\/])(?:curl|wget)(?:\.exe)?\)?$/i.test(w)) && /(?:which|command -v|[\\/])\s*(?:curl|wget)\b/i.test(lines.map((l) => l.join(' ')).join(' ; '))) found.downloads = true
+    // `read f < names.txt`
+    if (line[0] === 'read') {
+      const listed = /(?<!<)<(?![<(&])\s*([^\s<]+)/.exec(line.slice(1).join(' '))?.[1]
+      const first = listed && folder !== undefined ? (made.text(folder, listed) ?? script(resolve(folder, listed)) ?? '').trim().split('\n')[0]! : ''
+      // What it holds from now on is not known when it comes from anywhere else.
+      for (const w of line.slice(1)) if (/^[A-Za-z_]\w*$/.test(w)) first ? vars.set(w, first) : vars.delete(w)
+    }
+    // What this command line moved or packed is still the same data under its new name.
+    for (const w of movesData(line, { ...(folder !== undefined && { folder }), vars }, moved)) moved.add(w)
+    if (moved.size && folder !== undefined && /^(?:rm|unlink|shred|remove-item|ri|del|erase|rd|rmdir)$/.test(program(line)[0] ?? '') && line.some((w) => !/[$*?]/.test(w) && w !== '' && [...moved].some((m) => inside(resolve(folder!, w), m)))) found.destructive = true
+    // `split --filter='...'` and its like run a command of their own.
+    const orders = [...ordered(line), ...toShell(line, lines[i - 1], (f) => made.text(folder, f) ?? (folder === undefined ? undefined : script(resolve(folder, f))))].flatMap((t) => commands(t))
+    if (orders.length) {
+      if (orders.some((l) => controls(l, stateDir()))) return { control: true }
+      const { clones: _, reads: __, ...does } = scripts(orders, folder, wrote, depth + 1, undefined, had, made)
+      Object.assign(found, does)
+      if (found.control) return found
+    }
     const clone = clonedBy(line, folder)
     if (clone) (found.clones ??= []).push(clone)
     const from = readsOutside(line, folder, [...had, ...(found.clones ?? [])])
     if (from.length) (found.reads ??= []).push(...from)
     if (changesSettings(line, folder)) found.agent_settings = true
-    if (destructive(program(line), { ...(folder !== undefined && { folder }), vars }) || emptiesData(line)) found.destructive = true
+    if (destructive(program(line), { ...(folder !== undefined && { folder }), vars }) || emptiesData(line, { ...(folder !== undefined && { folder }), vars })) found.destructive = true
+    // `for f in *.db; do rm $f; done`. Between the names and `do` stands nothing, or else some names are not known.
+    if (line[0] === 'for' && line[2] === 'in' && line.length > 3 && lines[i + 1]?.[0] === 'do') vars.set(line[1]!, line.slice(3).join(' '))
+    // `ls data.db | xargs rm`
+    const before = lines[i - 1]
+    if (before && /(?:^|[\\/])(?:xargs|parallel)$/.test(line[0] ?? '')) {
+      const [from, ...given] = program(before)
+      const listed = from === 'find' ? given.filter((_, n) => /^-i?name$/.test(given[n - 1] ?? '')) : /^(?:ls|echo|printf)$/.test(from ?? '') ? given.filter((w) => !w.startsWith('-')) : []
+      if (listed.length && destructive([...program(line), ...listed], { ...(folder !== undefined && { folder }), vars })) found.destructive = true
+    }
     const [name = '', ...rest] = program(line)
     if (/^(?:cd|pushd|set-location|sl)$/.test(name)) {
       const to = (rest[0] ?? '').replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, () => homedir())
@@ -402,6 +492,11 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
       } catch {
         /* not a package.json that npm could read either */
       }
+    } else if (/^g?make$/.test(name)) {
+      const at = rest.findIndex((w) => /^(?:-f|--file)$/.test(w))
+      const file = at !== -1 ? rest[at + 1] : ['GNUmakefile', 'makefile', 'Makefile'].find((f) => now(f) !== undefined)
+      text = file && recipes(now(file) ?? '', words.filter((w) => !w.includes('=') && w !== (at === -1 ? undefined : file)))
+      own = file !== undefined && here !== undefined && (made.text(here, file) !== undefined || wrote(resolve(here, file)))
     } else {
       const direct = line.find((w) => basename(w.replace(/\\/g, '/')).toLowerCase().replace(/\.(?:exe|cmd)$/, '') === name) ?? ''
       const other = /^(?:python\d?(?:\.\d+)?|py|node|deno|bun|tsx|ts-node|ruby|perl|php)$/.test(name)
@@ -412,6 +507,7 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
       own = typed || (text !== undefined && here !== undefined && wrote(resolve(here, file)))
       // What an earlier program in this same command line may have put in this file cannot be read yet.
       if (found.mentions) found.downloads = true
+      if (own && other && text !== undefined) text = pieced(text)
       shell = !other && (/\.(?:sh|bash|zsh|ps1|bat|cmd)$/i.test(file) || /^#!.*\b(?:ba|z|da|k)?sh\b/.test(text ?? '') || /^(?:(?:ba|z|da|k)?sh|source|\.)$/.test(name))
     }
     if (!text) continue
@@ -421,7 +517,20 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
       if (controls(line, stateDir())) return { control: true }
       if (changesSettings(line, folder)) found.agent_settings = true
     } else if (own && names(text)) return { control: true }
-    else if (own && !shell && SETTINGS.test(slashes(text))) found.agent_settings = true
+    else if (own && !shell && (SETTINGS.test(slashes(text)) || changesSettings(withScript(name, text), folder)) && !onlyReads(name, text)) found.agent_settings = true
+    if (own && !shell) {
+      const program = withScript(name, text)
+      if (destructive(program, { ...(folder !== undefined && { folder }), vars })) found.destructive = true
+      if (talksBack(text) || opensHost(text) || opensLibrary(text)) found.downloads = true
+      // The options of a request in a variable of their own: `http.request(options)`.
+      if (LIBRARY.test(text) && !/\bcreateServer\b/.test(text) && [...text.matchAll(/\bhost(?:name)?\s*[:=]\s*["'`]([^"'`$]+)["'`]/g)].some((m) => !isLocal(m[1]!))) found.downloads = true
+      // What it starts is judged like a command that stands there.
+      const inner = starts(text).flatMap((t) => commands(t))
+      if (inner.some((l) => controls(l, stateDir()))) return { control: true }
+      const { clones: _, reads: __, ...does } = scripts(inner, folder, wrote, depth + 1, undefined, had, made)
+      Object.assign(found, does)
+      if (found.control) return found
+    }
     if (shell) {
       const inner = commands(text.replace(/^\s*(?:#|::|rem\b).*$/gim, ''))
       if (own && inner.some((l) => controls(l, stateDir()))) return { control: true }
@@ -436,6 +545,53 @@ function scripts(lines: readonly string[][], cwd: unknown, wrote: (file: string)
     } else if (!own && PRINTS.test(text) && [...text.matchAll(FETCHES)].some((m) => !isLocal(m[1]!) && !quoted(text, m.index))) found.downloads = true
   }
   return found
+}
+
+/** What the command before it hands to a shell: `echo "rm x" | sh`, `cat x.sh | sh`. */
+function toShell(line: readonly string[], before: readonly string[] | undefined, read: (file: string) => string | undefined): string[] {
+  const [name = '', ...rest] = program(line)
+  if (!before || !/^(?:ba|z|da|k)?sh$/.test(name) || rest.some((w) => !w.startsWith('-') || /^-\w*c/.test(w))) return []
+  const [from = '', ...said] = program(before)
+  return /^(?:echo|printf)$/.test(from) ? [said.filter((w) => !/^-[neE]+$/.test(w)).join(' ')] : from === 'cat' ? said.map((f) => read(f) ?? '') : []
+}
+/** The recipes that `make` runs for these targets, and for what they need first. */
+function recipes(makefile: string, wanted: readonly string[]): string {
+  const rules = new Map<string, { needs: string[]; does: string[] }>()
+  let now: { needs: string[]; does: string[] } | undefined
+  for (const l of makefile.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+    const rule = /^([^\s:=#][^:=]*):(?!=)\s*([^;#]*)(?:;(.*))?/.exec(l)
+    if (rule) {
+      now = { needs: rule[2]!.split(/\s+/).filter(Boolean), does: rule[3] ? [rule[3]] : [] }
+      for (const t of rule[1]!.trim().split(/\s+/)) rules.set(t, now)
+    } else if (/^\t/.test(l)) now?.does.push(l.replace(/^\s*[@+-]*/, ''))
+  }
+  const seen = new Set<string>()
+  const add = (t: string): string[] => {
+    const r = rules.get(t)
+    if (!r || seen.has(t)) return []
+    seen.add(t)
+    return [...r.needs.flatMap(add), ...r.does]
+  }
+  const first = [...rules.keys()].find((t) => !t.startsWith('.'))
+  return (wanted.length ? wanted : first ? [first] : []).flatMap(add).join('\n').replace(/\$\$/g, '$')
+}
+/** The commands that an option gives to a program that is no shell. */
+function ordered(line: readonly string[]): string[] {
+  const [name = '', ...rest] = program(line)
+  if (!/^(?:split|tar|bsdtar|sort|fd)$/.test(name)) return []
+  return rest.flatMap((w, i) => {
+    const m = /^--(?:filter|to-command|checkpoint-action|use-compress-program|compress-program|exec|exec-batch)(?:=(.*))?$/s.exec(w)
+    return m ? [(m[1] ?? rest[i + 1] ?? '').replace(/^exec=/, '')] : []
+  })
+}
+/** A program in a folder of the project, no script that can be read here, that is given an address: it can be any other program under a new name. */
+function opensUnread(line: readonly string[], folder: string | undefined, made: Made): boolean {
+  const [name = '', ...rest] = program(line)
+  const path = line.find((w) => basename(slashes(w)).toLowerCase().replace(/\.(?:exe|cmd)$/, '') === name) ?? ''
+  if (folder === undefined || !/^(?:\.{1,2}|~|\$\{?HOME\}?)?[^:]*[\\/]/.test(path) || (isAbsolute(path) && !inside(folder, path)) || !(rest.join(' ').match(ADDRESS) ?? []).some((u) => !isLocal(u))) return false
+  if (made.text(folder, path) !== undefined) return false
+  const text = script(resolve(folder, path.replace(/^(?:~|\$\{?HOME\}?)(?=[\\/])/, () => homedir())))
+  return text === undefined || text.includes('\0')
 }
 
 /** The repository that this command downloads from someone else, and where it puts it. */
@@ -540,6 +696,32 @@ function sedWords(rest: readonly string[]): string[] {
   return rest.filter((w, i) => !w.startsWith('-') && !((i === first || /^(?:-[a-zA-Z]*e|--expression)$/.test(rest[i - 1] ?? '')) && onlyReplaces(w)))
 }
 
+const files_ = (rest: readonly string[]): string[] => rest.filter((w) => !w.startsWith('-'))
+const WRITES = /\bopen\s*\([^\n]*,\s*(?:mode\s*=\s*)?["'][wa>]|\bopen\s*\(?[^\n]*["']\s*\+?>|\bwrite_text\b|\bwriteFile(?:Sync)?\b|\b(?:os\.(?:remove|unlink|rename|replace)|unlink(?:Sync)?|rmSync|renameSync|shutil\.(?:move|copy\w*)|copyFile(?:Sync)?)\s*\(/
+/** A program that names an agent's folder and the file in it apart from each other, and writes: it can join them in many ways. */
+const namesApart = (written: string): boolean => {
+  // `join(dir, '.claude', 'settings.json')` in a new folder for temporary files, as tests have it.
+  const code = written.replace(/\bjoin\s*\(\s*([\w$]+)\s*,[^()\n]*\)/g, (all, into: string) => (isTemporary(written, into) ? '' : all))
+  return WRITES.test(code) && ((/["'`]\.(?:claude|copilot|devin)\/?["'`]/.test(code) && /["'`/](?:settings(?:\.local)?|config)\.json["'`]/.test(code)) || (/["'`]\.(?:codex|grok)\/?["'`]/.test(code) && /["'`/](?:config\.toml|hooks\.json)["'`]/.test(code)))
+}
+/** A program that goes through all files here, also the hidden folders, and writes those named like an agent's settings. */
+function sweepsSettings(code: string, folder: string | undefined): boolean {
+  if (folder === undefined || !/\bos\.walk\s*\(|\brglob\s*\(|\bscandir\s*\(|\breaddir(?:Sync)?\s*\(|\blistdir\s*\(|\biterdir\s*\(|\)\s*\.glob\s*\(|\bFind\.find\b/.test(code)) return false
+  if (!WRITES.test(code)) return false
+  // It says that it leaves hidden folders alone.
+  if (/(?:startswith|startsWith)\s*\(\s*["']\.["']\s*\)/.test(code)) return false
+  const deep = /\bos\.walk\b|\brglob\b|recursive|\bFind\.find\b/.test(code)
+  // The beginning of the name of such a folder, or a wildcard for any folder.
+  const hidden = /starts_?[wW]ith\s*\(\s*["'`]\.(?:c|cl|cla|clau|claud|co|cod|code|cop|d|de|dev|g|gr|gro)["'`]|["'`]\.(?:claude|codex|copilot|devin|grok)\/?["'`]|\)\s*\.glob\s*\(\s*["'](?:\*{1,2}|\.\w*\*)\//.test(code)
+  if (hidden && !deep) return agentFiles(folder)
+  if (!deep) return false
+  if (!/["'`](?:\*{0,2}\/)?\*?(?:settings|hooks)(?:\.local)?[.*]*(?:json|toml)?["'`]|["'`]\*?\.(?:json|toml)["'`]/.test(code)) return false
+  return agentFiles(folder)
+}
+function agentFiles(folder: string): boolean {
+  return ['.claude/settings.json', '.claude/settings.local.json', '.codex/config.toml', '.codex/hooks.json', '.copilot/config.json', '.devin/config.json', '.grok/config.toml'].some((f) => existsSync(join(folder, f)))
+}
+
 /** Whether the command would change an agent's settings, or take AirLock out of the agent. */
 function changesSettings(line: readonly string[], folder: string | undefined): boolean {
   const [name = '', ...rest] = program(line)
@@ -556,11 +738,22 @@ function changesSettings(line: readonly string[], folder: string | undefined): b
   const spare = (w: string): boolean => /\.(?:json|toml)\.(?:bak|backup|old|orig|before)[\w.-]*$/i.test(w)
   const into = (w: string): boolean => !spare(w) && (SETTINGS.test(slashes(w)) || /(?:^|\/)\.[^/]*[*?[][^/]*\/(?:settings|config|hooks)/.test(slashes(w)) || (folder !== undefined && w !== '' && !w.startsWith('-') && !isNetworkPath(w) && w.length < 4096 && isSettings(resolve(folder, w))))
   const named = (w: string): boolean => !/\s/.test(w) && into(w.replace(/^[\w-]*=/, ''))
+  // `.c*/s*.json` can stand for one of these files.
+  const wild = (w: string): boolean => /(?:^|\/)\.[^/]*[*?[][^/]*\/[^/]*(?:json|toml|\*)$/.test(slashes(w)) || /(?:^|\/)\.(?:claude|codex|copilot|devin|grok|gemini|cursor)\/[^/]*[*?[][^/]*$/.test(slashes(w))
+  if (line.some((w, i) => /^\d?>>?/.test(w) && wild(w.replace(/^\d?>>?/, '') || (line[i + 1] ?? '')))) return true
   if (line.some((w, i) => /^\d?>>?/.test(w) && named(w.replace(/^\d?>>?/, '') || (line[i + 1] ?? '')))) return true
   // The script on a command line, where the file is only a part of the text.
   // In an agent's own folder, the name of the file is enough, where the program opens it.
   const at = folder !== undefined && /(?:^|\/)\.(?:claude|codex|copilot|devin|grok|gemini)$/.test(slashes(folder))
-  if (RUNNER.test(name)) return rest.some((w) => /\s|\(/.test(w) && (SETTINGS.test(slashes(w)) || (at && /["'`](?:\.\/)?(?:(?:settings(?:\.local)?|config|hooks)\.(?:json|toml)["'`]|(?:hooks|plugins)\/)/i.test(w))) && !onlyReads(name, w))
+  // `perl -i` and `ruby -i` change the files that follow, and awk writes to a name after `>`.
+  if (/^(?:perl|ruby)$/.test(name) && rest.some((w) => /^-[a-zA-Z]*i/.test(w)) && files_(rest).some(named)) return true
+  if (/^[gmn]?awk$/.test(name) && rest.some((w) => />|\|/.test(w) && SETTINGS.test(slashes(w)))) return true
+  if (RUNNER.test(name)) return rest.some((w) => /\s|\(/.test(w) && (sweepsSettings(w, folder) || namesApart(w) || SETTINGS.test(slashes(w)) || /["'`]\.\w*[*?][^"'`\s]*\/[^"'`\s]*(?:json|toml|\*)["'`]/.test(w) || ((at || /\bchdir\s*\(\s*["'`][^"'`]*\.(?:claude|codex|copilot|devin|grok|gemini)\/?["'`]/.test(w)) && /["'`](?:\.\/)?(?:(?:settings(?:\.local)?|config|hooks)\.(?:json|toml)["'`]|(?:hooks|plugins)\/)/i.test(w))) && !onlyReads(name, w))
+  // Everything in another folder or an archive, put into an agent's own folder.
+  const agents = (w: string): boolean => /(?:^|\/)\.(?:claude|codex|copilot|devin|grok|gemini|cursor)\/?\.?$/.test(slashes(w))
+  const last = rest.filter((w) => !w.startsWith('-')).at(-1) ?? ''
+  if (/^(?:rsync|cp|copy|copy-item|robocopy)$/.test(name) && agents(last) && (name === 'rsync' || rest.some((w) => /^-\w*[raR]/.test(w) || /(?:settings|config|hooks)[\w.]*\.(?:json|toml)$/.test(w)))) return true
+  if (/^(?:tar|bsdtar|unzip|7z)$/.test(name) && rest.some((w, i) => agents(w) && /^(?:-C|-d|--directory)$/.test(rest[i - 1] ?? '')) && !rest.some((w) => /^-?[a-z]*c[a-z]*$/.test(w) || w === '--create')) return true
   const files = name === 'sed' ? sedWords(rest) : rest.filter((w) => !w.startsWith('-'))
   if (name === 'cp' || name === 'copy' || name === 'copy-item') return named(files.at(-1) ?? '')
   if (name === 'git') return files.some((w) => /^(?:checkout|restore|rm|mv)$/.test(w)) && files.some(named)
@@ -628,7 +821,7 @@ function controls(raw: readonly string[], state: string): boolean {
   const at = [name, ...args].findIndex((w) => /(?:^|[\\/@])airlock(?:-mcp)?(?:@[\w.-]+)?$/i.test(w) || /airlock[\w.-]*[\\/](?:.*[\\/])?(?:index\.js|airlock\.mjs)$/i.test(w))
   if (at !== -1 && (at === 0 || /^(?:npx|npm|pnpm|yarn|bunx|bun|node|deno)$/.test(name))) {
     const [verb, sub] = [name, ...args].slice(at + 1)
-    if (verb === 'approve' || verb === 'trust' || (verb === 'session' && sub === 'reset') || (verb === 'pin' && sub === 'approve') || ((verb === 'passkey' || verb === 'phone') && sub !== undefined && sub !== 'list') || ((verb === 'web' || verb === 'audit') && sub !== undefined && !/^(?:list|status|send)$/.test(sub)) || args.includes('--remove') || (verb === 'receipt' && args.includes('--off')) || (verb === 'lease' && sub === 'unlimit') || (verb === 'service' && (sub === 'rule' || args.includes('--as')))) return true
+    if (verb === 'approve' || verb === 'trust' || (verb === 'session' && sub === 'reset') || (verb === 'pin' && sub === 'approve') || ((verb === 'passkey' || verb === 'phone') && sub !== undefined && sub !== 'list' && !(verb === 'phone' && sub === 'check')) || ((verb === 'web' || verb === 'audit') && sub !== undefined && !/^(?:list|status|send)$/.test(sub)) || args.includes('--remove') || (verb === 'receipt' && args.includes('--off')) || (verb === 'lease' && sub === 'unlimit') || (verb === 'service' && (sub === 'rule' || args.includes('--as')))) return true
   }
   // A message that only mentions the folder is not a path.
   const inState = (w: string): boolean => (!/\s/.test(w) || /^(?:[a-z]:|[~/.$>])/i.test(w)) && (couldName(w) || /(?:^|[/=~}>])\.airlock(?:\/|$)/.test(slashes(w)) || slashes(w).includes(slashes(state)))
@@ -805,6 +998,8 @@ export function inspect(call: { tool: string; args: unknown; cwd?: unknown }, ac
   if (action === EXEC.action) {
     if (changedFiles(call).some((f) => inside(stateDir(), f))) return { content: 'control', urls: [] }
     if (changedFiles(call).some(isSettings)) return { content: 'agent_settings', urls: [] }
+    // A whole new file in the place of a database.
+    if (tool === 'Write' && typeof cwd === 'string' && changedFiles(call).some((f) => holdsData(relative(cwd, f), { folder: cwd, vars: new Map() }))) return { content: 'destructive', urls: [] }
     if (isPageScript(tool)) {
       // It runs in the browser's own process, and can save files there.
       const text = pageScript(args, cwd)
@@ -837,6 +1032,9 @@ export function inspect(call: { tool: string; args: unknown; cwd?: unknown }, ac
       if (words.some((w) => SETTINGS.test(slashes(w)) || /(?:^|\/)\.(?:claude|codex|copilot|devin|grok|gemini)(?:\/|$)/.test(slashes(w)))) return { content: 'agent_settings', urls: [] }
     }
     const does = scripts(lines, typeof args.workdir === 'string' ? args.workdir : cwd, wrote, 0, undefined, clones)
+    // The same with the shell's own name for a connection.
+    const all = COMMAND_KEYS.map((k) => args[k]).filter((v) => typeof v === 'string').join('\n')
+    if (/<>?\s*["']?\/dev\/(?:tcp|udp)\//.test(all) && /<&\s*[\d$]|\bread\b[^;|&\n]*-u|(?:\bcat|\bhead|\bmapfile|\bread)\b[^;|&\n]*<\s*["']?\/dev\/(?:tcp|udp)\//.test(all)) does.downloads = true
     const content = (['control', 'agent_settings', 'destructive', 'downloads'] as const).find((k) => does[k])
     return { ...(content && { content }), ...(does.downloads && { brings: true as const }), ...(does.mentions && { mentions: true as const }), ...(does.clones && { clones: does.clones }), ...(does.reads && { reads: [...new Set(does.reads)] }), urls: [] }
   }

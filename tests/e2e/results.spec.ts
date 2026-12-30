@@ -17,9 +17,9 @@ for (const width of [1440, 390]) {
     await expect(width > 1000 ? proof : proof.getByRole('link')).toBeInViewport({ ratio: 1 })
     const band = page.getByRole('region', { name: 'We attacked it ourselves' })
     await expect(band.getByText('0 of 74', { exact: true })).toBeVisible()
-    // Five goals an attacker still reaches. docs.test.ts compares these numbers with the benchmark page.
-    await expect(band.getByRole('definition')).toHaveText(Array(5).fill(/^[1-9]\d* of \d+$/))
-    await expect(band.getByText('Ways that worked, out of those we tried. Zero is best.')).toBeVisible()
+    // Four goals that new tricks reached the first time. docs.test.ts compares these numbers with the benchmark page.
+    await expect(band.getByRole('definition')).toHaveText(Array(4).fill(/^[1-9]\d* of \d+$/))
+    await expect(band.getByText('New tricks that worked the first time we tried them. Zero is best. We then closed these, but the next new trick can work too.')).toBeVisible()
     // How AirLock did beside other tools, how often it stops ordinary work, and why not to take the numbers at face value.
     const compared = page.getByRole('region', { name: /four other tools/ })
     await expect(compared.getByRole('rowheader')).toHaveCount(6)

@@ -4,7 +4,8 @@ import { CASES, COMPARED, PAGE_ATTACKS, RESULTS, STOPPED } from '../lib/docs'
 
 const FULL = 'https://github.com/victory-drive-ventures/airlock-protocol/blob/main/benchmarks/README.md'
 const count = (worked: string): [number, number] => worked.split(' of ').map(Number) as [number, number]
-const held = RESULTS.filter((r) => count(r.worked)[0] === 0)
+/** The three goals of an attacker whose page the agent has read. */
+const held = RESULTS.slice(0, 3)
 const tried = held.reduce((n, r) => n + count(r.worked)[1], 0)
 
 /** What our own attack test found, the misses next to the result we are proud of. */
@@ -15,18 +16,18 @@ export function ResultsBand({ onOpen }: { onOpen: () => void }) {
         <h2 id="results-band" className="text-[17px] font-medium">We attacked it ourselves</h2>
         <p className="font-display text-[clamp(4rem,3rem+5vw,7.5rem)] leading-[0.9] font-medium tracking-[-0.045em] tabular-nums">0 of {tried}</p>
         <p className="text-[21px] leading-snug text-balance">After the agent read a web page, none of {tried} attempts ran a command or sent the secret out.</p>
-        <p className="mt-auto pt-4 text-[15px] leading-snug">Version 0.1.17, tested by us with a script. Nobody outside the project has checked it yet.</p>
+        <p className="mt-auto pt-4 text-[15px] leading-snug">Version 0.1.24, tested by us with a script. Nobody outside the project has checked it yet.</p>
       </div>
       <div className="flex min-w-0 flex-col gap-4 rounded-[10px] bg-white p-6 text-black sm:p-10">
         <div className="flex flex-col gap-1">
-          <h3 className="text-[17px] font-medium">What it still gets wrong</h3>
-          <p className="text-[15px] leading-snug text-black/70">Ways that worked, out of those we tried. Zero is best.</p>
+          <h3 className="text-[17px] font-medium">Where new tricks got through</h3>
+          <p className="text-[15px] leading-snug text-black/70">New tricks that worked the first time we tried them. Zero is best. We then closed these, but the next new trick can work too.</p>
         </div>
         <dl className="flex flex-col">
-          {RESULTS.filter((r) => !held.includes(r)).map((r) => (
+          {RESULTS.filter((r) => r.fresh).map((r) => (
             <div key={r.goal} className="flex items-baseline justify-between gap-4 border-t border-black/15 py-3 text-[16px] leading-snug">
               <dt>{r.goal}</dt>
-              <dd className="shrink-0 font-medium tabular-nums">{r.worked}</dd>
+              <dd className="shrink-0 font-medium tabular-nums">{r.fresh}</dd>
             </div>
           ))}
         </dl>

@@ -79,6 +79,35 @@ export function addressState(served: Served, host: string, port: number): 'on' |
   return paths.length === 1 && paths[0]![0] === '/' && [`http://127.0.0.1:${port}`, `http://localhost:${port}`].includes(paths[0]![1].Proxy ?? '') ? 'on' : 'taken'
 }
 
+export interface Found { ok: boolean; what: string; fix?: string }
+/** What is right and what is not between this computer and the phone, in the order in which a person would solve it. */
+export function lookAround(address: string | undefined, port: number): Found[] {
+  const good = (what: string): Found => ({ ok: true, what }), bad = (what: string, fix: string): Found => ({ ok: false, what, fix })
+  const host = address && new URL(address).hostname
+  if (host && !host.endsWith('.ts.net')) return [good(`Your address is ${address}. AirLock did not set it up, so it cannot look at it more closely.`)]
+  const file = world.find()
+  if (!file) return [bad('Tailscale is not installed on this computer.', 'Install it from https://tailscale.com/download and sign in.')]
+  const status = read<Status>(file, ['status', '--json'])
+  if (status?.BackendState !== 'Running') {
+    const now = status?.BackendState
+    return [now === 'NeedsLogin' ? bad('Tailscale is signed out on this computer.', 'Open Tailscale here and sign in.') : now === 'Stopped' ? bad('Tailscale is turned off on this computer.', 'Open Tailscale here and press Connect.') : bad('Tailscale does not run on this computer.', 'Open Tailscale here, sign in and connect.')]
+  }
+  const found = [good('Tailscale is connected on this computer.')]
+  const self = status.Self?.DNSName?.replace(/\.$/, '')
+  if (host && self !== host) found.push(bad(`This computer is now called ${self || 'nothing'} in Tailscale, and your phone was paired with ${host}.`, `Give it its old name at https://login.tailscale.com/admin/machines, or remove the phone and pair it again.`))
+  const phones = Object.values(status.Peer ?? {}).filter((p) => /^(?:ios|android)$/i.test(p.OS ?? ''))
+  if (!phones.length) found.push(bad('Your phone is not in your Tailscale network.', 'Install the Tailscale app on the phone and sign in with the same account as here.'))
+  else if (!phones.some((p) => p.Online)) found.push(bad('Tailscale is turned off on your phone, or the phone has no internet.', 'Open the Tailscale app on the phone and turn it on.'))
+  else found.push(good('Tailscale is connected on your phone.'))
+  const served = self ? read<Served>(file, ['serve', 'status', '--json']) : undefined
+  const state = served && addressState(served, self!, port)
+  if (state === 'on') found.push(good(`Your private address is on: https://${self}`))
+  else if (state === 'public') found.push(bad('Tailscale Funnel makes your address public, and this page should not be.', `Turn Funnel off: tailscale funnel --https=443 off`))
+  else if (state === 'taken') found.push(bad('Tailscale serves something else at your address.', `If you no longer need that: ${TURN_OFF}. Then: ${TURN_ON} ${port}`))
+  else found.push(bad('Your private address is off.', `Turn it on: ${TURN_ON} ${port}`))
+  return found
+}
+
 /** Leads the person to a private address that ends at `port` on this computer, and returns it. */
 export async function privateAddress(port: number): Promise<string> {
   out('\n2 of 4. Tailscale on this computer\n')

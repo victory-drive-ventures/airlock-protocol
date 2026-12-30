@@ -4,6 +4,8 @@ MCP server for the AirLock policy, for protocol revision 2026-07-28 and older st
 
 Patent pending. Licensed under Apache-2.0. Documentation: <https://victorydriveventures.com/airlock/>
 
+One phone page for all your agents. AirLock stops the dangerous calls, and only you can approve them: your agent can't.
+
 **AirLock is a guardrail, not a sandbox.** It decides, and your agent's own program enforces the answer. Each decision is saved before the
 tool runs, and signed when the agent's turn ends.
 
@@ -22,6 +24,16 @@ npx -y @victorydriveventures/airlock-mcp@latest setup
 It finds the agents on your computer, asks once, and connects them for every project. Add `--check` to see whether AirLock is on,
 or `--remove` to disconnect it. On Windows, use Command Prompt: PowerShell can block `npx` on a new computer. You need Node.js 20.19
 or later. Claude Code, Codex, Copilot CLI and Antigravity CLI are covered. Devin and Grok Build are connected per project, below.
+
+**Your first five minutes:**
+
+1. Run `setup` above, then start your agent again.
+2. Ask it to run `terraform destroy` in an empty folder. AirLock refuses, and shows a code.
+3. In a terminal of your own, run `npx @victorydriveventures/airlock-mcp approve <code>`. Your browser opens, and the first time you make a passkey there: your fingerprint, your face or your PIN.
+4. Work as usual. AirLock speaks up when your agent wants to destroy something, change its own settings, or run commands after it has read text from strangers.
+
+**When AirLock says a session is locked,** the refusal names what was read. `approve <code>` allows that one call, `trust <code>` lets the session go on with the sources it names, and
+`session reset <code>` unlocks it. If it stopped something it should not have, [tell us](https://github.com/victory-drive-ventures/airlock-protocol/issues).
 
 **Step away from your computer:** you can [answer your agent from your phone](#answer-from-your-phone), and it is available now. Run `npx -y @victorydriveventures/airlock-mcp@latest phone`.
 
@@ -398,8 +410,9 @@ Also new in 0.1.17:
   all belong to the same owner as the project's own. Clones of other people's repositories and submodules are not covered, and the page lists what is. Trust you gave before 0.1.21
   keeps to its one project until you run the command again. It takes a passkey. Choose only sites where strangers can't post, such as your own documentation. AirLock refuses the best known ones where
   they can, such as GitHub, npm and Stack Overflow, but can't know them all. `trust list` and `trust remove` show and end it.
-- **Official documentation and Context7** (since 0.1.21). `trust docs` covers a fixed list of official documentation sites in one project, with one passkey, and shows
-  you the list first. `trust service context7` covers Context7. Anyone can publish there, so decide that for yourself. `trust github <owner>`
+- **Official documentation** (since 0.1.24) no longer locks a session: a fixed list of sites that their makers write, such as nodejs.org, docs.python.org and docs.github.com.
+  Parts where visitors share code still lock, and so does text that looks like instructions to your agent. If you want none of this: `trust docs off`.
+- **Context7 and owners on GitHub** (since 0.1.21). `trust service context7` covers Context7. Anyone can publish there, so decide that for yourself. `trust github <owner>`
   covers what one owner publishes on GitHub: commits, releases and the main branch, but no issues, pull requests or comments. Your project's own repository needs none of these.
   Since 0.1.22 that also holds for its pages on github.com that only the owner writes, in `WebFetch` or a browser: the front page, releases, main branch and commits.
 - **Messages between your sessions** (Claude Code). A session that has read outside content can still send a message to another session on the same computer. That session
@@ -423,19 +436,21 @@ Also new in 0.1.17:
 - **Your project's own checks**, such as `npm test`, `npm run lint` or `cargo test`, still run after outside content. Since 0.1.22 that includes scripts such as `test:unit` (but not `lint:fix`
   or `test:deploy`), one test file that Git knows, `opa test <folder>`, and `cd <folder> &&` before it, inside the same repository. They stop if the session has downloaded something with a command, cloned a repository, or changed anything since.
 
-### Ask for a passkey
+### Approvals ask for a passkey
 
-New in 0.1.17. A program can type a code into a terminal, but it cannot give your PIN, face or finger. Add a passkey, and approvals ask for that:
+A program can type a code into a terminal, but it cannot give your PIN, face or finger. So since 0.1.24 every approval asks for a passkey, and there are no typed codes any more.
+Your first approval makes one, which takes a moment. Or make it now:
 
 ```sh
 npx @victorydriveventures/airlock-mcp passkey add laptop
 ```
 
-`approve` then opens a page on your own computer. It shows the exact call, and your passkey signs that call only, for one use. `trust`,
+`approve` opens a page on your own computer. It shows the exact call, and your passkey signs that call only, for one use. `trust`,
 `service rule`, `web allow`, `pin approve` and `session reset` ask for it too. The receipt says which passkey approved the call.
 
 - **Add a second one as a spare.** Adding or removing a passkey needs one that you already have.
-- **It does not stop everything.** A program that runs as you can still delete or replace the list of your passkeys. [Known limits](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/SECURITY.md#known-limits).
+- **It does not stop everything.** A program that runs as you and knows AirLock's files can still replace the list of your passkeys, unless an administrator locks it: `passkey lock`. [Known limits](https://github.com/victory-drive-ventures/airlock-protocol/blob/main/SECURITY.md#known-limits).
+- **AirLock guards against your agent, not against someone who uses your unlocked computer.** Lock your screen when you step away.
 - It needs a browser on the same computer, and a passkey that makes ES256 signatures.
 
 ### Answer from your phone
@@ -462,9 +477,22 @@ Run it in a terminal of your own, because your agent cannot do this for you. It 
 
 Then press "Turn on alerts" on the page. On an iPhone or iPad, first add the page to the Home Screen (Share, then Add to Home Screen), open it from there and sign in.
 
-**After that, run the same command each time you step away.** Leave it running and the computer awake.
+**After that, run the same command each time you step away, and leave it running.** Lock your screen. Your agent keeps working. You keep control.
 
-**If the page does not open on your phone,** check that Tailscale is on and connected on both devices, with the same account, that the command still runs, and that the computer is awake.
+Since 0.1.24 the computer stays awake while `phone` runs, and its screen can still turn off and lock. Keep a laptop plugged in, with the lid open: a closed lid still puts it to sleep, and some laptops
+sleep on battery all the same. If it did sleep, `phone` and the page say from when to when. No setting of your computer is changed.
+
+**If something does not work,** run this at the computer. New in 0.1.24. It names what is wrong, such as Tailscale being off on your phone, and the one thing to do first:
+
+```sh
+npx @victorydriveventures/airlock-mcp phone check
+```
+
+**Lost your phone?** Its passkey needs your face, finger or PIN, so whoever finds it cannot approve anything. Do this anyway, from any computer for the first step:
+
+1. Remove the phone at [login.tailscale.com/admin/machines](https://login.tailscale.com/admin/machines). It can then no longer reach your computer.
+2. At your computer, run `npx @victorydriveventures/airlock-mcp passkey list`, and then `passkey remove <the phone's name>`. This signs it out, and what it trusted or unlocked ends.
+3. Pair your new phone: `npx @victorydriveventures/airlock-mcp phone setup`.
 
 If you have a private HTTPS address of your own that leads to port 47616 on this computer, use that instead: `phone add my-phone --address https://laptop.example.com`.
 
@@ -487,14 +515,16 @@ AirLock refuses the call at once, as always. Your agent then waits for your answ
 - **It answers your agent's questions.** New in 0.1.23, for Claude Code. When Claude asks you something with fixed choices, the page shows the question and its choices. Pick one and confirm with your passkey. The question also stays
   open at your computer: the first answer counts, and the other one goes away. The page says that your agent wrote it, and warns you when the session has read outside content. An answer is only an answer: a risky command
   still asks you by itself. You cannot type an answer of your own, and a question where you may pick more than one waits at your computer. So does a question that your agent just writes in its reply: AirLock does not see those.
-  We tried this on Windows with one iPhone, and with Claude Code 2.1.358 run the way the desktop app and VS Code run it. We have not tried it with Claude Code in a plain terminal.
+  We tried this on Windows with one iPhone, and with Claude Code 2.1.358 run the way the desktop app and VS Code run it. With Claude Code in a plain terminal we tried it on Windows, with a simulated phone.
 - **It can stop an agent,** any of them, also one that asked for nothing (since 0.1.23). "Stop this agent" refuses everything that session tries next, reading included, until you unlock it at your computer with
   `session reset <code>`. A command that already runs is not cut off.
 - **"While you were away" sums it up.** New in 0.1.23. It says how many steps ran, what AirLock stopped and why, what you answered, and what needs you now. When you are back, Ctrl+C prints a short version in the terminal.
-- **These two pages come from your computer only.** While `phone` runs, AirLock notes each step in its own folder: the command, the file name or the web address without what follows `?`, and never what a file holds. Your phone reads that
+- **It shows your receipts.** New in 0.1.24. "Receipts" lists the newest decisions, or only what was stopped: the tool, the reason, the agent, and the time. Your computer checks the whole signed record first, and
+  the page says whether anything in it was changed or removed. Receipts hold no commands, so none are shown. New ones appear when an agent ends its turn.
+- **"Live" and "While you were away" come from your computer only.** While `phone` runs, AirLock notes each step in its own folder: the command, the file name or the web address without what follows `?`, and never what a file holds. Your phone reads that
   from your computer. We get nothing, and the notes are deleted when `phone` stops. AirLock takes out what looks like a password or a key, but it goes by the look and can miss one. Your receipts still hold no commands.
 - **It can alert you.** Your computer sends each alert itself, through the push service of your phone's browser: Apple's, Google's, Mozilla's or Microsoft's. That service learns when your phone gets an
-  alert, and nothing about the call: the alert has no content. The computer has to stay awake, with `phone` running. Since 0.1.23 it can also tell you when an agent has finished its turn, if you
+  alert, and nothing about the call: the alert has no content. `phone` has to be running, and the computer awake: see above. Since 0.1.23 it can also tell you when an agent has finished its turn, if you
   choose that on the page. Not every agent says when it finishes.
   When Claude Code asks you a question, you get an alert once it has waited a minute without an answer. It says that your agent has a question and in which project, which your phone reads from your computer. The push service learns neither.
 - **Your agent needs AirLock's MCP server** for `airlock_wait`. Without it, tell the agent to try again when you are back. In Claude Code, AirLock's plugin has it, and Claude doesn't ask you

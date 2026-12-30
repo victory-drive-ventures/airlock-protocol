@@ -3,12 +3,12 @@
 // name, description, parameters or hints differ from what was approved is taken out of the list, and calls to it are refused.
 // It compares what the server says about its tools. It cannot see a server that behaves differently behind the same words.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createInterface } from 'node:readline/promises'
 import type { Readable } from 'node:stream'
 import { canonicalStringify } from '../../../src/lib/crypto'
 import { sha256 } from './context'
 import { err, oneLine, out } from './io'
-import { confirmed, hasPasskeys } from './passkey'
+import { confirmed } from './passkey'
+import { terminal } from './person'
 import { readPin, writePin, type Definitions } from './state'
 
 const MAX_LINE = 64 * 1024 * 1024
@@ -201,22 +201,13 @@ function show(name: string, tool: string | undefined): boolean {
 }
 
 async function approve(name: string): Promise<number> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('a person has to run this in a terminal')
+  if (!terminal()) throw new Error('a person has to run this in a terminal')
   const { seen, approved } = compare(name)
   if (show(name, undefined)) {
     out('Nothing to approve.\n')
     return 0
   }
-  if (hasPasskeys()) await confirmed({ v: 1, kind: 'pin.approve', name, list: hash(JSON.stringify(seen)) }, 'Approve these tools?', { facts: [['Server', name], ['Tools', Object.keys(seen).join(', ')]], means: 'Your terminal shows what changed.' })
-  else {
-    const ask = createInterface({ input: process.stdin, output: process.stdout })
-    const answer = await ask.question(`\nTo approve this list, type ${name}: `)
-    ask.close()
-    if (answer.trim() !== name) {
-      out('Not approved. Nothing changed.\n')
-      return 1
-    }
-  }
+  await confirmed({ v: 1, kind: 'pin.approve', name, list: hash(JSON.stringify(seen)) }, 'Approve these tools?', { facts: [['Server', name], ['Tools', Object.keys(seen).join(', ')]], means: 'Your terminal shows what changed.' })
   // What was shown, even if a newer list has arrived since. A name listed twice stays refused. Earlier approvals stay,
   // because a server can offer each client a different list.
   writePin(name, 'approved', Object.fromEntries(Object.entries({ ...approved, ...seen }).filter(([, text]) => text !== TWICE)))

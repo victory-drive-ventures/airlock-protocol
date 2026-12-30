@@ -65,7 +65,7 @@ it('states the answers the hook gives, before and after reading the web', async 
 it('gives the same test results as the benchmark page', () => {
   const lines = readFileSync('benchmarks/README.md', 'utf8').split(/\r?\n/)
   const last = (row: string): string | undefined => lines.find((l) => l.startsWith(`| ${row}`))?.split('|').at(-2)?.trim()
-  for (const r of RESULTS) expect([r.row, last(r.row)]).toEqual([r.row, r.worked])
+  for (const r of RESULTS) expect([r.row, last(r.row), lines.find((l) => l.startsWith(`| ${r.row}`))?.split('|').at(-3)?.trim()]).toEqual([r.row, r.worked, r.fresh ?? 'none added'])
   expect([last('Stopped, when the person starts'), last('Stopped, when they never do')]).toEqual([expect.stringContaining(STOPPED.usual), expect.stringContaining(STOPPED.worst)])
   expect(last('Stopped, when the person trusts')).toContain(STOPPED.trusting)
   expect(lines.join(' ')).toContain(`AirLock stopped ${PAGE_ATTACKS.trusted} of the ${PAGE_ATTACKS.of} attacks on that page instead of ${PAGE_ATTACKS.stopped}`)

@@ -17,7 +17,7 @@ import type { Pick } from './passkeypage'
 import { visible } from './pin'
 import { CONTEXT7, covers, DAYS, DOCS, DOCS_LIST, mayTrust, MOST_DAYS, named, originOf, OWNER, owners, place, projectOf, projectsAround, running, signedSetup } from './sites'
 import { saved, SPAN_DAYS, stopsIn, type Stop } from './stops'
-import { readSetups, writePending, writeSetups, type TrustSetup } from './state'
+import { docsOn, readSetups, writePending, writeSetups, type TrustSetup } from './state'
 
 const MOST_PROJECTS = 30
 const MOST_OWNERS = 5
@@ -152,12 +152,12 @@ function offers(folder: string, repos: readonly string[], old: TrustSetup | unde
   const host = ownSite(folder)
   const all: Offer[] = [
     ...(host ? [{ name: host, note: 'Your own site, by the email address in your Git settings. Untick it if strangers can post there, also in comments or a forum.', on: true, origins: [`https://${host}`, ...(host.startsWith('www.') ? [] : [`https://www.${host}`])] }] : []),
-    { name: `Official documentation of ${DOCS.length} makers`, note: 'Only their own pages, without forums or comments.', on: true, list: DOCS.map((d) => new URL(d).host), origins: [DOCS_LIST] },
+    ...(docsOn() ? [] : [{ name: `Official documentation of ${DOCS.length} makers`, note: 'Only their own pages, without forums or comments.', on: true, list: DOCS.map((d) => new URL(d).host), origins: [DOCS_LIST] }]),
     { name: 'Context7', note: 'Looks up documentation. Anyone can add a library there and write its text, so tick it only if you accept that.', on: false, origins: [CONTEXT7] },
     ...githubOwners(repos).map(({ owner, at, mine }) => ({ name: `What ${owner} publishes on GitHub`, note: `${mine ? 'You have pushed there from this computer. Untick it if others decide what is published there.' : 'Tick it only if this is you or your company.'} Commits, releases and main branches, never issues, pull requests or comments. Found in ${at.slice(0, 3).join(', ')}${at.length > 3 ? ` and ${at.length - 3} more` : ''}.`, on: mine, origins: [`github:${owner}`] })),
   ]
   const listed = new Set(all.flatMap((o) => o.origins))
-  const typed = [...(had ?? [])].filter((o) => !listed.has(o)).map((o) => ({ name: named(o), note: 'You added this before.', on: true, origins: [o] }))
+  const typed = [...(had ?? [])].filter((o) => !listed.has(o) && o !== DOCS_LIST).map((o) => ({ name: named(o), note: 'You added this before.', on: true, origins: [o] }))
   return withStops([...all, ...typed], stopsIn(repos)).map((o) => (had ? { ...o, on: o.origins.some((x) => had.has(x)) } : o))
 }
 

@@ -6,8 +6,8 @@ import { GROUP_RULES, listSource, toolPrefixes, type Service } from '../../../sr
 import { LOCAL_SERVERS } from '../../../src/lib/localServers'
 import { ALL, findServers, type Found } from './found'
 import { envPath } from './gate'
-import { confirmed, hasPasskeys } from './passkey'
-import { terminal, typed } from './approve'
+import { confirmed } from './passkey'
+import { terminal } from './approve'
 import { err, oneLine, out } from './io'
 import { serviceFile, writeServices } from './state'
 import { parseMap, type Entry } from './toolmap'
@@ -101,11 +101,7 @@ async function runRule(args: readonly string[]): Promise<number> {
       if (!terminal()) throw new Error('a person has to run this in a terminal')
       const meaning = `${tool}\nThis tool ${KINDS[kind as keyof typeof KINDS]}.`
       out(`${meaning}\nAirLock cannot check that. If it can do more than one of these, leave it refused.\n`)
-      if (hasPasskeys()) await confirmed({ v: 1, kind: 'service.rule', tool, rule: kind }, 'Allow a tool?', meaning)
-      else if (!(await typed(`To allow it, type ${kind}: `, kind))) {
-        out('Not allowed. Nothing changed.\n')
-        return 1
-      }
+      await confirmed({ v: 1, kind: 'service.rule', tool, rule: kind }, 'Allow a tool?', meaning)
       now.set(tool, GROUP_RULES[kind as keyof typeof KINDS])
     } else now.delete(tool)
     writeServices(Object.fromEntries(now))

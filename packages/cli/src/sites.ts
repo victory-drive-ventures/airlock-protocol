@@ -11,9 +11,9 @@ import { terminal } from './approve'
 import { repoName, repoOf } from './coverage'
 import { inside } from './inspect'
 import { err, GateError, oneLine, option, out } from './io'
-import { confirmed, hasPasskeys, inWords, signedBy, type What } from './passkey'
+import { confirmed, inWords, signedBy, type What } from './passkey'
 import { visible } from './pin'
-import { readSetups, readSites, writePending, writeSetups, writeSites, type SiteTrust, type TrustSetup } from './state'
+import { docsOn, readSetups, readSites, writeDocsOn, writePending, writeSetups, writeSites, type SiteTrust, type TrustSetup } from './state'
 
 export const DAYS = 30
 export const MOST_DAYS = 90
@@ -44,15 +44,29 @@ export function projectOf(folder: unknown): string | undefined {
 }
 /**
  * Documentation that its makers publish themselves, each under a name of its own. A site with a forum, comments, or answers from readers is
- * not here, and neither is one for the packages of others. Nothing here is trusted until a person trusts the list in a project.
+ * not here, and neither is one for the packages of others. Since 0.1.24 these are read without a lock, unless the person switches that off.
+ * Text on them that looks like instructions to an agent still locks the session.
  */
 export const DOCS: readonly string[] = [
   'code.claude.com platform.claude.com modelcontextprotocol.io docs.github.com docs.npmjs.com docs.docker.com',
   'nodejs.org docs.python.org go.dev doc.rust-lang.org www.typescriptlang.org docs.oracle.com',
   'react.dev nextjs.org vite.dev vitest.dev playwright.dev tailwindcss.com docs.astral.sh',
+  'developers.openai.com developer.mozilla.org angular.dev vuejs.org svelte.dev eslint.org docs.djangoproject.com docs.pydantic.dev reactnative.dev docs.expo.dev',
   'developers.cloudflare.com docs.aws.amazon.com docs.stripe.com kubernetes.io www.openpolicyagent.org developers.docusign.com docs.slack.dev',
   'www.w3.org www.rfc-editor.org csrc.nist.gov',
 ].flatMap((l) => l.split(' ')).map((h) => `https://${h}`)
+/** The parts of such a site that show what a visitor made, such as shared code. These count as another place. */
+const VISITORS = /^\/(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?(play|playground|community|forums?|discuss(?:ions)?|showcase|snippets?|repl)(?:\/|$)/i
+export function visitorsPart(url: URL): string | undefined {
+  let path = url.pathname
+  try {
+    path = decodeURIComponent(path)
+  } catch {
+    /* As it is. */
+  }
+  const part = DOCS.includes(url.origin) ? VISITORS.exec(path.replace(/\/{2,}/g, '/'))?.[1] : undefined
+  return part && `${url.origin}/${part.toLowerCase()}`
+}
 export const DOCS_LIST = 'docs:official'
 export const CONTEXT7 = 'service:context7'
 const context7 = toolPrefixes(SERVICES.find((s) => s.id === 'context7')!).map((p) => `service ${p.slice('mcp__'.length, -'__'.length)}`)
@@ -185,6 +199,7 @@ export async function runSites(args: readonly string[], folder = process.cwd()):
         ...readSetups().filter(running).map((s) => `${kept(s).map(named).join(', ')}  until ${day(s)}  in these projects, and your own repositories inside them:\n${s.projects.map((p) => `  ${visible(place(p))}`).join('\n')}`),
       ]
       out(lines.length ? `${lines.join('\n')}\n` : 'No sites are trusted in any project.\n')
+      out(docsOn() ? `Official documentation of ${DOCS.length} makers is read without a lock everywhere. To switch that off: npx @victorydriveventures/airlock-mcp trust docs off\n` : 'Reading official documentation locks a session, because you switched that on. To undo it: npx @victorydriveventures/airlock-mcp trust docs on\n')
       return 0
     }
     if (verb === 'remove' && args.length === 2) {
@@ -197,14 +212,31 @@ export async function runSites(args: readonly string[], folder = process.cwd()):
       out(`${oneLine(name)} is no longer trusted in any project.\n`)
       return 0
     }
+    if (verb === 'docs' && rest.length === 1 && rest[0] === 'off') {
+      writeDocsOn(false)
+      out('Reading official documentation locks a session again, like any other page.\n')
+      return 0
+    }
+    if (verb === 'docs' && rest.length === 1 && rest[0] === 'on') {
+      if (!terminal()) throw new Error('a person has to run this in a terminal')
+      const what: What = { facts: [['Official documentation', DOCS.map((d) => new URL(d).host).join('\n')], ['For', 'Every session, until you switch it off']], means: 'Sessions may run commands and change files after reading these sites. Text there that looks like instructions to your agent still locks the session.' }
+      out(`${visible(inWords(what))}\n\n`)
+      await confirmed({ v: 1, kind: 'docs.on', sites: DOCS }, 'Read official documentation without a lock?', what)
+      writeDocsOn(true)
+      out(`Official documentation of ${DOCS.length} makers is read without a lock.\n`)
+      return 0
+    }
+    if (verb === 'docs' && rest.length === 0 && docsOn()) {
+      out(`Nothing to do: official documentation of ${DOCS.length} makers is already read without a lock, in every project.\n`)
+      return 0
+    }
     const given = option(rest, '--days')
     const days = given === undefined ? DAYS : Number(given)
-    if (!(verb === 'site' || verb === 'docs' || (verb === 'service' && name === 'context7') || (verb === 'github' && OWNER.test(`github:${name.toLowerCase()}`))) || !name || !(rest.length === 0 || (rest.length === 2 && given !== undefined)) || !Number.isInteger(days) || days < 1 || days > MOST_DAYS) throw new GateError('usage', `expected: npx @victorydriveventures/airlock-mcp trust (site <host> | docs | service context7 | github <owner>) [--days 1 to ${MOST_DAYS}], trust list, or trust remove (<host> | docs | context7 | github:<owner>)`)
+    if (!(verb === 'site' || verb === 'docs' || (verb === 'service' && name === 'context7') || (verb === 'github' && OWNER.test(`github:${name.toLowerCase()}`))) || !name || !(rest.length === 0 || (rest.length === 2 && given !== undefined)) || !Number.isInteger(days) || days < 1 || days > MOST_DAYS) throw new GateError('usage', `expected: npx @victorydriveventures/airlock-mcp trust (site <host> | docs [on | off] | service context7 | github <owner>) [--days 1 to ${MOST_DAYS}], trust list, or trust remove (<host> | docs | context7 | github:<owner>)`)
     const origin = verb === 'docs' ? DOCS_LIST : verb === 'service' ? CONTEXT7 : verb === 'github' ? `github:${name.toLowerCase()}` : originOf(name)
     if (!terminal()) throw new Error('a person has to run this in a terminal')
     const project = projectOf(folder)
     if (!project) throw new Error('run this in the folder of a project that uses Git')
-    if (!hasPasskeys()) throw new Error('trusting a site for a whole project takes a passkey, and you have none yet. Add one, then run this again: npx @victorydriveventures/airlock-mcp passkey add <name>')
     const site: SiteTrust = { id: randomBytes(4).toString('hex'), origin, project, until: Date.now() + days * 86_400_000, inside: true, ...(verb === 'docs' && { sites: DOCS }) }
     const owner = name.toLowerCase()
     // What the person signs, in the words of each kind.

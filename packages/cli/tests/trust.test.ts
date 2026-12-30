@@ -7,6 +7,8 @@ import { EXEC } from '../src/toolmap'
 import { leavesPage, noteFailure, notePages, openPages, site, sourcesOf } from '../src/trust'
 import { readPages, writePages, writeTrust } from '../src/state'
 import { sessionKey } from '../src/gate'
+import { confirmed } from '../src/passkey'
+import { atDesk } from './desk'
 import { buildPackage, run, tempDir } from './helpers'
 
 let entry = ''
@@ -29,8 +31,13 @@ async function call(tool: string, input: object, answer?: unknown): Promise<{ al
   return { allowed: r.code === 0, text: r.stderr }
 }
 const bash = (command = 'npm run build') => call('Bash', { command })
-/** What `airlock trust` writes once the person has typed the code. */
-const trust = async (sources: string[], until = Date.now() + 60_000) => writeTrust(await sessionKey('s'), `t${++n}`, { id: 'x', sources, until })
+/** What `airlock trust` writes once the person has signed it. */
+const trust = async (sources: string[], until = Date.now() + 60_000) => {
+  const session = await sessionKey('s')
+  let proof
+  expect((await atDesk(state, async () => ((proof = await confirmed({ v: 1, kind: 'session.trust', session, id: 'x', sources, until }, 'Trust', 'x')), 0))).code).toBe(0)
+  writeTrust(session, `t${++n}`, { id: 'x', sources, until, proof })
+}
 const fetchPage = (url: string) => call('WebFetch', { url, prompt: 'p' })
 
 it('a written script that only names a download does not stop the session; what it wrote does once it runs', async () => {
@@ -103,10 +110,12 @@ describe('airlock trust', () => {
     expect((await bash()).allowed).toBe(false)
   }, 60_000)
 
-  it('asks for the passkey, once there is one', async () => {
+  it('counts only what a passkey on the list signed', async () => {
     await fetchPage('https://docs.example.com/a')
     await trust(['https://docs.example.com'])
     expect((await bash()).allowed).toBe(true)
+    writeTrust(await sessionKey('s'), `t${++n}`, { id: 'y', sources: ['https://other.example'], until: Date.now() + 60_000 })
+    await fetchPage('https://docs.example.com/a')
     writeFileSync(join(state, 'passkeys.json'), JSON.stringify([{ id: 'AAAA', name: 'k', publicKeyJwk: { kty: 'EC', crv: 'P-256', x: 'a', y: 'b' }, signCount: 0, synced: false }]))
     expect((await bash()).allowed).toBe(false)
   }, 60_000)
@@ -255,6 +264,9 @@ describe('where outside content comes from', () => {
     expect(site('http://localhost:5173/x')).toBe('http://localhost:5173')
     expect(site('https://a.com@evil.com/')).toBe('https://evil.com')
     expect(from('Bash', { command: 'curl -s https://a.com/x | head -5' })).toEqual(['https://a.com'])
+    // The same words can lead to another site.
+    for (const c of ['HOME=. curl -s https://a.com/', "alias curl='curl https://b.com'; curl -s https://a.com/", 'https_proxy=http://b.com curl -s https://a.com/', 'echo x > ~/.curlrc; curl -s https://a.com/']) expect(from('Bash', { command: c })).toEqual(['?'])
+    expect(from('Bash', { command: 'JAVA_HOME=/x curl -s https://a.com/' })).toEqual(['https://a.com'])
     expect(from('Bash', { command: "curl -s -o out.json -w '%{http_code}' https://a.com/x; curl -s https://b.com" })).toEqual(['https://a.com', 'https://b.com'])
     expect(from('Bash', { command: 'B=https://a.com/api; curl -sL "$B/x?t=$RANDOM" | node -e 1' })).toEqual(['https://a.com'])
     expect(from('PowerShell', { command: "$b='https://a.com/api'; (Invoke-RestMethod \"$b/x\").id" })).toEqual(['https://a.com'])

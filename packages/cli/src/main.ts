@@ -8,7 +8,8 @@ import { runGate, sessionKey } from './gate'
 import { err, out } from './io'
 import { runLease } from './lease'
 import { runObserve } from './observe'
-import { confirmed, hasPasskeys, runPasskey } from './passkey'
+import { confirmed, runPasskey } from './passkey'
+import { terminal } from './person'
 import { runPhone } from './phone'
 import { runPin } from './pin'
 import { runPolicy } from './policycheck'
@@ -41,11 +42,11 @@ export const USAGE = `Usage:
   airlock pin (run <name> -- <server command> | show <name> [tool] | approve <name>)
   airlock approve (<code> [--edits <minutes>] | revoke)
   airlock passkey (list | add <name> | remove <name> | lock | unlock --account <account>)
-  airlock phone [setup [name] | add <name> --address <https address> | serve | list]   (allow single calls from your phone)
+  airlock phone [setup [name] | check | add <name> --address <https address> | serve | list]   (allow single calls from your phone)
   airlock web (list | allow <host> | remove <host>)
   airlock trust [--days <n>]
   airlock trust <code>
-  airlock trust (site <host> | docs | service context7 | github <owner>) [--days <n>] | trust list | trust remove (<host> | docs | context7 | github:<owner>)
+  airlock trust (site <host> | docs [on | off] | service context7 | github <owner>) [--days <n>] | trust list | trust remove (<host> | docs | context7 | github:<owner>)
   airlock saved [list | restore <id>]   (work saved before a risky command you approved)
   airlock session reset <code>
   airlock session reset (--session <id> | --stateless)
@@ -76,22 +77,27 @@ export async function dispatch(args: readonly string[]): Promise<number | null> 
     const code = rest[0] === 'reset' && rest.length === 2 && /^[0-9a-f]{8}$/.test(rest[1]!) ? rest[1]! : undefined
     if (id === undefined && code === undefined && !(rest[0] === 'reset' && rest[1] === '--stateless' && rest.length === 2)) return null
     try {
+      if (!terminal()) throw new Error('a person has to run this in a terminal')
       // Also after it was approved: the person may first allow one call and then unlock the session.
       const ask = code === undefined ? undefined : askOf(code)
       const key = ask ? ask.session : rootOf(await sessionKey(id))
       const tags = readTaint(key)
       const stopped = stoppedBy(key) !== undefined
       const marked = tags.length > 0 || stopped
+      if (!marked) {
+        out('Nothing to clear: this session is not locked. If your agent is still refused, use the code at the end of the refusal: npx @victorydriveventures/airlock-mcp session reset <code>\n')
+        return 0
+      }
       const sources = readSources(key)
       const named = sources.filter((s) => s !== UNKNOWN).map(shown).sort()
       // Someone who has read a hundred sites does not read a hundred names.
       const list = [...named.slice(0, 8), ...(named.length > 8 ? [`${named.length - 8} more`] : []), ...(sources.includes(UNKNOWN) ? ['something whose source AirLock cannot name'] : [])].join(', ')
-      if (hasPasskeys()) await confirmed({ v: 1, kind: 'session.reset', session: key }, 'Unlock this session?', { facts: [['Session', id ?? (code ? `the one of the refused call ${code}` : 'calls without a session')], ...(list ? [['It read', list] as const] : [])], means: `${stopped ? 'You stopped it from your phone. It can then go on.\n' : ''}AirLock forgets that it has read outside content.` })
+      await confirmed({ v: 1, kind: 'session.reset', session: key }, 'Unlock this session?', { facts: [['Session', id ?? (code ? `the one of the refused call ${code}` : 'calls without a session')], ...(list ? [['It read', list] as const] : [])], means: `${stopped ? 'You stopped it from your phone. It can then go on.\n' : ''}AirLock forgets that it has read outside content.` })
       // Before the lock goes: an unlock that cannot be recorded does not happen.
-      if (marked) writePending(buildReceipt({ action: 'airlock.session.reset', taint_lineage: tags }, { allow: true, status: 'ALLOW', reason: `A person unlocked this session${stopped ? ', which they had stopped from their phone' : ''}${list && `${stopped ? ' and' : ','} which had read ${list}`}. Its earlier outside content no longer counts.`, reason_code: 'airlock.session.reset', blast_radius: 'HIGH', output_taint_lineage: [] }, 0, `cli-session:reset#${key.slice(0, 12)}-${randomBytes(4).toString('hex')}`))
+      writePending(buildReceipt({ action: 'airlock.session.reset', taint_lineage: tags }, { allow: true, status: 'ALLOW', reason: `A person unlocked this session${stopped ? ', which they had stopped from their phone' : ''}${list && `${stopped ? ' and' : ','} which had read ${list}`}. Its earlier outside content no longer counts.`, reason_code: 'airlock.session.reset', blast_radius: 'HIGH', output_taint_lineage: [] }, 0, `cli-session:reset#${key.slice(0, 12)}-${randomBytes(4).toString('hex')}`))
       clearTaint(key)
       if (readTaint(key).length) throw new Error('the session is still locked, because something marked it again meanwhile. Wait until your agent has stopped, then run this again')
-      out(marked ? `Unlocked${list && `. It had read: ${list}`}.\nIt locks again when it reads something new from outside, and the refusal then says when and why.\nAirLock forgot what this session has read, but your agent still has it in its conversation. Tell it to try again.\n` : 'Nothing to clear: this session is not locked. If your agent is still refused, use the code at the end of the refusal: npx @victorydriveventures/airlock-mcp session reset <code>\n')
+      out(`Unlocked${list && `. It had read: ${list}`}.\nIt locks again when it reads something new from outside, and the refusal then says when and why.\nAirLock forgot what this session has read, but your agent still has it in its conversation. Tell it to try again.\n`)
       return 0
     } catch (e) {
       err(`airlock session: ${(e as Error).message}\n`)

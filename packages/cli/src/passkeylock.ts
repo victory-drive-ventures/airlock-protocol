@@ -43,9 +43,47 @@ function parse(file: string): Passkey[] {
   if (!Array.isArray(d) || !d.every(good)) throw new GateError('config', `the list of your passkeys is damaged: ${file}`)
   return d as Passkey[]
 }
+/**
+ * Which list AirLock itself wrote last. Without it, a program could delete the list of passkeys, and approvals would ask for a typed code
+ * again, which that program can type. A program that knows about this file too can still change both: only a locked list stops that.
+ */
+const seenFile = (): string => join(stateDir(), 'passkeys-seen.json')
+const writeSeen = (...lists: string[]): void => writeNew(stateDir(), 'passkeys-seen.json', JSON.stringify({ v: 1, lists }) + '\n')
+function readSeen(): string[] | undefined {
+  let text
+  try {
+    text = readFileSync(seenFile(), 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw e
+  }
+  try {
+    const { lists } = JSON.parse(text) as { lists?: unknown }
+    if (Array.isArray(lists) && lists.every((l) => typeof l === 'string')) return lists as string[]
+  } catch {
+    /* Then it names no list, and none counts. */
+  }
+  return []
+}
 /** The person's own list, which counts only while there is no locked one. */
-export const ownPasskeys = (): Passkey[] => (existsSync(ownFile()) ? parse(ownFile()) : [])
-export const writePasskeys = (keys: readonly Passkey[]): void => writeNew(stateDir(), 'passkeys.json', JSON.stringify(keys, null, 2) + '\n')
+export function ownPasskeys(): Passkey[] {
+  const keys = existsSync(ownFile()) ? parse(ownFile()) : []
+  const seen = readSeen()
+  // From a version before 0.1.24.
+  if (seen === undefined) {
+    if (keys.length) writeSeen(fingerprint(keys))
+  } else if (!seen.includes(fingerprint(keys))) throw new GateError('config', 'your list of passkeys is gone, or something other than AirLock changed it, so nothing can be approved. What to do: see "If your list of passkeys is gone" in the README of AirLock')
+  return keys
+}
+export function writePasskeys(keys: readonly Passkey[]): void {
+  const next = fingerprint(keys)
+  const before = readSeen()
+  const same = before?.length === 1 && before[0] === next
+  // Both lists count while the files change, so that stopping in between locks nobody out.
+  if (!same) writeSeen(...new Set([...(before ?? []), next]))
+  writeNew(stateDir(), 'passkeys.json', JSON.stringify(keys, null, 2) + '\n')
+  if (!same) writeSeen(next)
+}
 
 /** The passkeys that count. */
 export function readPasskeys(): Passkey[] {
