@@ -573,7 +573,8 @@ describe('approvals from a phone', () => {
       expect(said.text).toMatch(/▀|▄|█/)
       const { make } = await json(post('/pair', { code: m[1]! + m[2]! }))
       cookie = (await post('/pair', { made: made(phone, make.challenge) })).cookie!.split(';')[0]!
-      await until(/Ctrl\+C/)
+      // The setup's first line has Ctrl+C in it too, long before the page with the calls is there.
+      await until(/stay awake\. Ctrl\+C/)
       expect(changed()).toEqual([`serve --bg ${phonePort}`])
       // The passkey that was just made is proof enough: one look at the computer, not two.
       expect(browser.open).toHaveBeenCalledTimes(1)
