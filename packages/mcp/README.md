@@ -487,6 +487,7 @@ AirLock refuses the call at once, as always. Your agent then waits for your answ
 - **It answers your agent's questions.** New in 0.1.23, for Claude Code. When Claude asks you something with fixed choices, the page shows the question and its choices. Pick one and confirm with your passkey. The question also stays
   open at your computer: the first answer counts, and the other one goes away. The page says that your agent wrote it, and warns you when the session has read outside content. An answer is only an answer: a risky command
   still asks you by itself. You cannot type an answer of your own, and a question where you may pick more than one waits at your computer. So does a question that your agent just writes in its reply: AirLock does not see those.
+  We tried this on Windows with one iPhone, and with Claude Code 2.1.358 run the way the desktop app and VS Code run it. We have not tried it with Claude Code in a plain terminal.
 - **It can stop an agent,** any of them, also one that asked for nothing (since 0.1.23). "Stop this agent" refuses everything that session tries next, reading included, until you unlock it at your computer with
   `session reset <code>`. A command that already runs is not cut off.
 - **"While you were away" sums it up.** New in 0.1.23. It says how many steps ran, what AirLock stopped and why, what you answered, and what needs you now. When you are back, Ctrl+C prints a short version in the terminal.
