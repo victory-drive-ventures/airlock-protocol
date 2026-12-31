@@ -152,7 +152,7 @@ does not stop the next new one. The 0 in the last column only shows that the fix
 - We ran this on Linux only, as the agent Claude Code.
 
 **The walls.** `walls.mjs` tries 15 more ways without AirLock, to see what the sandbox of Claude Code holds back by itself, with the settings that `airlock walls on` gives it. On Linux all 15 failed with the walls, and 8 of them worked without.
-A command inside can still empty a database in its own project. A project whose own settings switch the sandbox off gets the result without walls, so AirLock runs no command there. On a Mac the walls also stop two ordinary things: `git init`, and a program that opens a local port.
+A command inside can still empty a database in its own project. A project whose own settings switch the sandbox off gets the result without walls, so AirLock runs no command there. On macOS 15 and 26, on Apple silicon and Intel, the walls held back the same 15. There they also stop two ordinary things: `git init`, and a program that opens a local port.
 
 ### 0.1.24
 
