@@ -69,6 +69,9 @@ These are documented, and not vulnerabilities by themselves. A new way to make o
 - AirLock guards against your agent, not against someone who uses your unlocked computer. Lock your screen when you step away.
 - AirLock reads a command before it runs. Since 0.1.24 it also reads commands hidden in Base64 or hex, and texts that a program puts together from pieces. A program that works out while it runs which file it
   changes can still get past that. [The benchmark](benchmarks/README.md) says which ways we know. Only a sandbox closes this.
+- Since 0.1.25, `airlock walls on` turns on Claude Code's own sandbox for its commands, on a Mac, on Linux and in WSL 2. Commands can then still change their own project, read most files, and send data to a site
+  that is allowed. A package site is one of those, and takes uploads too. AirLock reads the settings files before each command. It cannot see settings given when Claude Code was started, or a session that
+  was open before the walls went up. A project that switches AirLock's hooks off also takes this check away: see `--managed`, below.
 
 - A program that runs as you can edit or delete AirLock's files, unsealed receipts, rules and approvals, and can make its own signing
   keys. Signing keys are made for the purpose and thrown away: they show that a record was not changed, not who made it. To hold the
@@ -111,6 +114,10 @@ These are documented, and not vulnerabilities by themselves. A new way to make o
   doesn't offer this when a source has no name, or when the call was refused for another reason as well. Instructions hidden in a trusted source are then no longer held back by the lock.
 - Since 0.1.21 a claude.ai connector that the Claude desktop app names only by its id can read by the rules of a service you added, when its tool has the same name as one of that
   service's reading tools. AirLock cannot check that it is that service. So the call always counts as outside content without a named source, and tools that change something get no rule.
+- Since 0.1.25 a paired phone can also trust one site, or one owner on GitHub, in one project for 30 days, but only what AirLock suggests after it stopped that project three times. Its passkey signs the site, the
+  project and the end. The gate refuses that signature for anything wider, such as a whole list, a connected service or a longer time. An agent can cause a suggestion by reading a site again and again, so the page asks whether
+  strangers can write there. Whoever has the phone's cookie can end trust and turn suggestions down, but not give trust.
+- Since 0.1.25 you can let AirLock copy the databases of your projects into its own folder. The copies are not encrypted and hold everything the databases hold.
 - Since 0.1.22 a paired phone can also unlock a session for 15 minutes, for what it had read until then, even when AirLock can't name all of that. In that time, instructions
   hidden in it are not held back: the session can run commands, change files and send data without asking. Destructive commands still ask, and outside content that is new and
   not on the list the person saw locks it again. AirLock doesn't offer this when something looked like instructions to the agent, but that check misses most careful attacks.

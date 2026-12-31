@@ -10,7 +10,7 @@ import { agentTag, appFacts, buildContext } from './context'
 import { recordCommand } from './commandfiles'
 import { recordEdits } from './coverage'
 import { callId, gateSource, SEARCH_APPS, SEARCH_TOOLS, toToolCall, type ToolCall } from './gate'
-import { returnedAddresses, withShorter } from './inspect'
+import { returnedAddresses, serverSays, SHELLS, withShorter } from './inspect'
 import { runReceive } from './peers'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
 import { noteFailure, notePages, SIGNS } from './trust'
@@ -83,6 +83,13 @@ export async function runObserve(args: readonly string[]): Promise<number> {
         noteBrought(session, OTHER)
         addSources(session, pages, `pages:${key}`, oneLine(tool).slice(0, 80))
         if (trusts) addTaint(session, ['UNTRUSTED_EXTERNAL'])
+      }
+      // A clone locks nothing until one of its files is read, but its server can also send a message of its own.
+      const said = SHELLS.has(tool) ? serverSays(sent, (v as Record<string, unknown>).cwd, (v as Record<string, unknown>).tool_response ?? (v as Record<string, unknown>).error) : []
+      if (said.length) {
+        noteBrought(session, OTHER)
+        addSources(session, said, `server:${key}`, oneLine(tool).slice(0, 80))
+        addTaint(session, ['UNTRUSTED_EXTERNAL'])
       }
       // A page that seems to talk to the agent. The session is locked already; now it cannot be trusted as a whole either.
       const signs = readTaint(session).includes('UNTRUSTED_EXTERNAL') ? signsOf((v as Record<string, unknown>).tool_response) : []

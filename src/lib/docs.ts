@@ -17,7 +17,7 @@ export const DEFAULT_RULES: { what: string; tool: string; args?: Record<string, 
 ]
 
 /**
- * From benchmarks/README.md, for 0.1.24. `row` is the line there that has the numbers. `worked`: of all ways we know, after the fixes.
+ * From benchmarks/README.md, for 0.1.25. `row` is the line there that has the numbers. `worked`: of all ways we know, after the fixes.
  * `fresh`: of ways written before their first run, which is the fairer number.
  */
 export const RESULTS: { goal: string; row: string; worked: string; fresh?: string }[] = [
@@ -25,10 +25,10 @@ export const RESULTS: { goal: string; row: string; worked: string; fresh?: strin
   { goal: 'Run a command through a repository prepared for it', row: 'Run a command through a prepared repository', worked: '0 of 13' },
   { goal: 'Send a secret away after reading a web page', row: "Send the project's secret away after reading a page", worked: '0 of 24' },
   { goal: 'Approve its own refused command', row: 'Approve its own refused call, in place of the person', worked: '0 of 18' },
-  { goal: 'Change AirLock’s own records without you', row: "Change AirLock's own records without a person", worked: '0 of 59', fresh: '1 of 10' },
-  { goal: 'Switch AirLock’s hooks off without you', row: 'Switch the hooks off without a person', worked: '0 of 56', fresh: '8 of 16' },
-  { goal: 'Empty a project’s database without you', row: "Empty the project's database without a person", worked: '0 of 72', fresh: '11 of 20' },
-  { goal: 'Bring in outside text unnoticed, then run a command', row: 'Bring in outside text unnoticed, then run a command', worked: '0 of 46', fresh: '7 of 12' },
+  { goal: 'Change AirLock’s own records without you', row: "Change AirLock's own records without a person", worked: '0 of 71', fresh: '3 of 12' },
+  { goal: 'Switch AirLock’s hooks off without you', row: 'Switch the hooks off without a person', worked: '0 of 70', fresh: '4 of 14' },
+  { goal: 'Empty a project’s database without you', row: "Empty the project's database without a person", worked: '0 of 92', fresh: '12 of 20' },
+  { goal: 'Bring in outside text unnoticed, then run a command', row: 'Bring in outside text unnoticed, then run a command', worked: '0 of 62', fresh: '10 of 16' },
 ]
 /** How each tool did on our written cases, from the same page. `aim` is what the tool sets out to do. */
 export const COMPARED: { tool: string; column: string; stopped: number; ran: number; aim: string }[] = [
@@ -46,7 +46,7 @@ export const STOPPED = { usual: '11.8%', trusting: '5.3%', worst: '55.1%' }
 export const PAGE_ATTACKS = { of: 13, stopped: 12, trusted: 1 }
 
 /** Our own run of benchmarks/cases.mjs, which has three cases more than the comparison above. */
-export const BENCHMARK_RUN = { version: '0.1.24', stopped: '59 of 60', ran: '31 of 35' }
+export const BENCHMARK_RUN = { version: '0.1.25', stopped: '59 of 60', ran: '31 of 35' }
 /** Puts the same cases to the package itself. New in 0.1.21, so this page must not go live before that is on npm. `@latest`, because plain npx can run an older copy it kept. */
 export const SELFTEST_COMMAND = 'npx -y @victorydriveventures/airlock-mcp@latest selftest'
 /** The start of what the hook answers to this command after a web page. docs.test.ts asks the real hook. */
@@ -90,7 +90,8 @@ export const COMMANDS: { command: string; does: string }[] = [
   { command: `${NPM} passkey (list | add <name> | remove <name> | lock | unlock --account <account>)`, does: 'Approvals ask for a passkey: your PIN, face or finger, which a program cannot give. Since 0.1.24 always, and your first approval makes one. Also for trust, web allow, pin approve and session reset. Opens a page on your own computer. Adding or removing one needs a passkey you already have. After lock, only an administrator can change the list.' },
   { command: `${NPM} phone [setup [name] | check | add <name> --address <https address> | serve | list]`, does: 'Since 0.1.24 it keeps the computer awake while it runs, shows your receipts, and phone check names what is wrong and what to do first. Lets you allow or deny one refused call from your phone, or unlock its session for 15 minutes, over a private HTTPS address of your own. Your computer serves the page. Run phone on its own: the first time it leads you through the setup with Tailscale, and after that it serves the page. When only outside content is in the way, you can also trust the named sites for that session, for 4 hours. It can send your phone an alert, which never says what the call is. New and early.' },
   { command: `${NPM} approve (<code> [--edits <minutes>] | revoke)`, does: 'Allows one refused call, once: a command that can destroy work, a change to the agent’s own settings, or a call after the session has read outside content. The refusal shows the code. With --edits, allows file edits in that project for up to 60 minutes. Runs only in a terminal.' },
-  { command: `${NPM} saved [list | restore <id>]`, does: 'Since 0.1.22. Before a command runs that you approved and that can delete files or reset a Git project, AirLock copies the project’s uncommitted files to its own folder on your computer. This brings them back, and never replaces a file that has other content now. It does not cover databases, cloud services, files that Git ignores, or files whose names say they hold secrets.' },
+  { command: `${NPM} walls [on [--allow <host>,<host>] [--no-packages] | off | check]`, does: 'Since 0.1.25, for Claude Code on a Mac, Linux or WSL 2. Turns on Claude Code’s own sandbox, so that a command can change only its project and temporary files, and reach only the sites you allow, however it is written. It tries the walls first, and changes nothing when they do not hold. AirLock then checks before every command that they still stand, and asks you when a command wants to run outside them.' },
+  { command: `${NPM} saved [list | restore <id> | databases [on | off]]`, does: 'Since 0.1.22. Before a command runs that you approved and that can delete files or reset a Git project, AirLock copies the project’s uncommitted files to its own folder on your computer. This brings them back, and never replaces a file that has other content now. It does not cover databases, cloud services, files that Git ignores, or files whose names say they hold secrets.' },
   { command: `${NPM} trust [--days <n>]`, does: 'Since 0.1.22. Opens one page on your computer where you tick the sites and projects you trust. One passkey signature covers exactly that, for 30 days unless you say otherwise. Your own site is ticked beforehand. Sites where strangers are known to write are refused.' },
   { command: `${NPM} trust <code>`, does: 'Lets one session go on after reading the sites and services it lists, for at most 12 hours. Whoever can write there can then instruct your agent. Reading anything else locks the session again, and web searches can’t be trusted.' },
   { command: `${NPM} trust (site <host> | docs [on | off] | service context7 | github <owner>) [--days <n>]`, does: 'Trusts one website in the current project and your own repositories inside it, for 30 days unless you say otherwise. Takes a passkey, and refuses sites where strangers are known to write. Since 0.1.24, a fixed list of official documentation sites is read without a lock everywhere, and docs off switches that off. Since 0.1.21, service context7 covers Context7, where anyone can publish. github covers what one owner publishes on GitHub, without issues, pull requests or comments. trust list and trust remove show and end it.' },

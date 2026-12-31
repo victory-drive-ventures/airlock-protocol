@@ -7,27 +7,29 @@ import { canonicalStringify, createWasmPolicy, sha256Hex } from '@airlock/tarmac
 import type { Decision, PolicyInput } from '../../../spec/airlock-pep'
 import type { ReceiptContext } from '../../../src/lib/ledger'
 import { buildReceipt, type WireReceipt } from '../../../src/wire/index'
-import { approvedBy, offer, type Approval } from './approve'
+import { approvedBy, offer, passOutside, type Approval } from './approve'
 import { agentTag, appFacts, buildContext, helperOf, type CallFacts } from './context'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
-import { changedFiles, CONTROL, EGRESS, hiddenFetch, inspect, normal, realPath } from './inspect'
+import { changedFiles, CONTROL, EGRESS, hiddenFetch, inspect, normal, realPath, SHELLS } from './inspect'
 import { planCommand } from './commandfiles'
 import { planEdits } from './coverage'
 import { checkLease } from './lease'
 import { noteStep } from './live'
 import { fromOutside, readPath } from './localfile'
-import { liftIfNeverRan, oneConnection } from './neverran'
+import { absentProgram, liftIfNeverRan, oneConnection } from './neverran'
 import { messageOf, noteMessage, watched } from './peers'
 import { shippedCheck } from './policycheck'
 import { canTrust } from './sites'
+import { keepDatabases } from './databases'
 import { saveWork } from './saved'
 import { noteStop, often } from './stops'
 import { causeOf, leavesPage, lockedBy, sourcesOf, trustHint, UNKNOWN, untrusted } from './trust'
 import { hasPhone } from './passkey'
 import { alwaysRefused, serviceFor } from './unlisted'
-import { addClones, addLinks, addSources, addTaint, callKey, changedSince, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, markTouched, noteBrought, OTHER, readClones, readHosts, readTaint, restrictive, rootOf, stoppedBy, wasTouched, writeAsk, watchFiles, writePending } from './state'
+import { addClones, addLinks, addSources, addTaint, callKey, changedSince, hasLink, hasLocal, keepCopies, linkParent, markCall, markLocal, markTouched, noteBrought, OTHER, readClones, readHosts, readTaint, restrictive, rootOf, stoppedBy, wasTouched, writeAsk, watchFiles, writeCallFile, writePending } from './state'
 import { readOnly } from './readonly'
 import { BUILTIN, BY_ID, EXEC, loadToolMap, READ, toPolicyInput, WEB } from './toolmap'
+import { wallsFor } from './walls'
 
 const ENTRYPOINT = 'airlock/authz/decision'
 const STATUSES = ['ALLOW', 'DENY', 'CHALLENGE_REQUIRED']
@@ -175,13 +177,17 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
   const listed = toPolicyInput(call.tool, call.args, call.profile, map.entries)
   const seen = { ...call, cwd: call.facts?.cwd, bash: call.facts?.bash, app: options.source.split('@')[1] }
   const wrote = (file: string): boolean => hasLink(call.session, written(file)) || changedSince(call.session, file)
-  const { content, brings, mentions, clones, reads, urls } = inspect(seen, listed.action, (address) => mayOpen(call.session, address), wrote, readClones(call.session))
+  const { content: kind, brings, mentions, clones, reads, urls } = inspect(seen, listed.action, (address) => mayOpen(call.session, address), wrote, readClones(call.session))
+  const walls = wallsFor(seen.app, call.tool, call.args, seen.cwd)
+  const outside = walls === 'outside' && kind !== 'control'
+  // The heavier reason is the one to name. The person reads both.
+  const content = outside && kind !== 'destructive' && kind !== 'agent_settings' ? 'outside_walls' : kind
   // Another computer's file is outside content, and AirLock's own controls belong to no action the policy allows.
   const plain = content === 'control' ? { action: CONTROL, taint_lineage: [] } : content === 'network_path' ? { ...WEB, taint_lineage: [...WEB.taint_lineage] } : listed
   const lease = await checkLease(call.session, call.facts?.helper, call.tool, call.args, plain.action, map)
   const ordinary = { ...plain, ...lease?.rights }
   // The policy's own step for what can destroy work: an amount over the limit needs a person.
-  const held = content === 'destructive' || content === 'agent_settings'
+  const held = content === 'destructive' || content === 'agent_settings' || content === 'outside_walls'
   const strict = held ? { ...ordinary, ...STEP_UP } : ordinary
   if (options.remember && call.facts?.record !== undefined && readTaint(call.session).includes(OUTSIDE)) liftIfNeverRan(call.session, call.facts.record)
   const marked = readTaint(call.session, call.facts?.key)
@@ -219,12 +225,13 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     hint = `To let it go on, the person runs this in their own terminal: npx @victorydriveventures/airlock-mcp session reset ${stopped}`
     // The person may come back after hours, and the code has to work then.
     if (options.remember) writeAsk({ id: stopped, session: call.session, mac: '', tool: call.tool, text: '', at: Date.now(), used: true, denied: true })
-  } else if (handoff) decision = { allow: true, status: 'ALLOW', reason: 'This session has read outside content, and the session that gets this message will count as having read it too.', reason_code: 'airlock.session.handoff', blast_radius: 'MEDIUM', output_taint_lineage: input.taint_lineage }
+  } else if (typeof walls === 'object') decision = { allow: false, status: 'DENY', reason: walls.down, reason_code: WALLS_DOWN, blast_radius: 'HIGH', output_taint_lineage: input.taint_lineage }
+  else if (handoff) decision = { allow: true, status: 'ALLOW', reason: 'This session has read outside content, and the session that gets this message will count as having read it too.', reason_code: 'airlock.session.handoff', blast_radius: 'MEDIUM', output_taint_lineage: input.taint_lineage }
   else if (!decision.allow && content === 'control') hint = CONTROL_HINT
   else if (!decision.allow && options.remember && !lease?.refused && APPROVABLE.includes(base.action) && personMayAllow(evaluate, ordinary, extra, held)) {
     approval = await approvedBy({ ...seen, key: call.facts?.key })
     if (approval) decision = { allow: true, status: 'ALLOW', reason: held ? APPROVED[content] : APPROVED[approval.scope], reason_code: `airlock.approval.${approval.scope}`, blast_radius: held ? 'HIGH' : 'MEDIUM', output_taint_lineage: input.taint_lineage }
-    else hint = [extra.includes(OUTSIDE) && (await lockedBy(call.session, doubt)), extra.includes(OUTSIDE) && often(seen.cwd, doubt, canTrust), input.action === EGRESS && EGRESS_HINT, message?.to !== undefined && MESSAGE_HINT, content === 'agent_settings' && SETTINGS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : [])], (id) => (held ? undefined : [call.labels.includes(OUTSIDE) ? undefined : trustHint(doubt, id), resetHint(id)].filter(Boolean).join('. ')))].filter(Boolean).join(' ') || undefined
+    else hint = [extra.includes(OUTSIDE) && (await lockedBy(call.session, doubt)), extra.includes(OUTSIDE) && often(seen.cwd, doubt, canTrust), input.action === EGRESS && EGRESS_HINT, message?.to !== undefined && MESSAGE_HINT, content === 'agent_settings' && SETTINGS_HINT, outside && WALLS_HINT, offer(seen, [...(extra.includes(OUTSIDE) ? ['outside' as const] : []), ...(held ? [content] : []), ...(outside && content !== 'outside_walls' ? ['outside_walls' as const] : [])], (id) => (held ? undefined : [call.labels.includes(OUTSIDE) ? undefined : trustHint(doubt, id), resetHint(id)].filter(Boolean).join('. ')))].filter(Boolean).join(' ') || undefined
   }
   else if (!decision.allow && unlisted && options.remember && !lease?.refused) {
     const service = serviceFor(call.tool)
@@ -249,6 +256,9 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     const opens = tags.includes(OUTSIDE) && (input.action === WEB.action || brings || answers || call.labels.includes(OUTSIDE) || (!reads && !input.taint_lineage.includes(OUTSIDE)))
     // If this one never reaches its site, nothing came in after all.
     if (brings && !reads && call.facts?.key && call.facts.record !== undefined && call.tool === 'Bash' && oneConnection((call.args as { command?: unknown } | null)?.command)) markCall(call.facts.key, 'single')
+    // Nor when its program is not on this computer.
+    const absent = brings && !reads && call.facts?.key && call.facts.record !== undefined && call.tool === 'Bash' ? absentProgram((call.args as { command?: unknown } | null)?.command) : undefined
+    if (absent !== undefined) writeCallFile(call.facts!.key!, 'absent', JSON.stringify([absent, (call.args as { command: string }).command]))
     // What the caller says it carries came in before this call.
     if (opens || (decision.allow && reads)) noteBrought(call.session, call.labels.includes(OUTSIDE) || !call.facts?.key ? OTHER : call.facts.key)
     if (opens)
@@ -271,6 +281,7 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
     planCommand(call.facts.key, seen)
   }
   keepCopies([[evaluate.sha256, evaluate.bytes], [map.hashes!.builtin_sha256, BUILTIN], ...(map.bytes ? [[map.hashes!.operator_sha256!, map.bytes] as const] : [])])
+  if (options.remember && decision.allow && outside && approval?.phone) passOutside(seen)
   if (options.remember && call.facts) noteStep({ ...seen, key: call.facts.key }, decision.allow, decision.reason, randomBytes(8).toString('hex'))
   const local = options.remember ? localTrial(call, input, decision, evaluate) : undefined
   const checked = shippedCheck(evaluate.sha256)
@@ -280,13 +291,15 @@ export async function decide(call: ToolCall, evaluate: Evaluate, options: GateOp
 
 const OUTSIDE = 'UNTRUSTED_EXTERNAL'
 export const STOPPED = 'airlock.session.stopped'
+export const WALLS_DOWN = 'airlock.walls.down'
 /** A file this session changed, kept as a keyed hash next to the addresses. No address starts like this. */
 const written = (file: string): string => `file ${process.platform === 'win32' ? realPath(file).toLowerCase() : realPath(file)}`
 const SENDS: readonly string[] = ['sends_address', 'sends_search', 'network_path']
 /** Never payments, customer data or anything else a map can name. */
 const APPROVABLE: readonly string[] = [EXEC.action, WEB.action]
-const APPROVED = { unlisted: 'A person approved this exact call to a tool that AirLock has no rule for.', agent_settings: 'A person approved this exact change to an agent\'s own settings, which can switch AirLock off.', destructive: 'A person approved this exact call, which can change production or destroy work that is hard to get back.', call: 'A person approved this exact call after the session had read outside content.', edits: 'A person approved file edits in this folder, for a limited time, after the session had read outside content.' }
+const APPROVED = { unlisted: 'A person approved this exact call to a tool that AirLock has no rule for.', agent_settings: 'A person approved this exact change to an agent\'s own settings, which can switch AirLock off.', outside_walls: 'A person approved this exact command, which runs outside the walls around Claude Code\'s commands.', destructive: 'A person approved this exact call, which can change production or destroy work that is hard to get back.', call: 'A person approved this exact call after the session had read outside content.', edits: 'A person approved file edits in this folder, for a limited time, after the session had read outside content.' }
 const CONTROL_HINT = 'This would change AirLock itself, which only a person may do, in their own terminal.'
+const WALLS_HINT = 'It asks to run outside the walls around your commands. If it can also run inside, run it again without dangerouslyDisableSandbox.'
 const SETTINGS_HINT = 'It would change an agent\'s own settings, which can switch AirLock off.'
 const resetHint = (id: string): string => `Or, to forget everything this session has read: npx @victorydriveventures/airlock-mcp session reset ${id}`
 const MESSAGE_HINT = 'After outside content, a message may only go to a session on this computer that AirLock also watches: one with the name that ListAgents shows, which has had a prompt in the last 24 hours.'
@@ -397,6 +410,8 @@ export async function runGate(args: readonly string[]): Promise<never> {
     const evaluate = await loadPolicy(option(args, '--policy') ?? envPath('AIRLOCK_POLICY_WASM'))
     const { decision, hint, phone, risky } = await decide(call, evaluate, { mapPath: option(args, '--map') ?? envPath('AIRLOCK_TOOL_MAP'), source, remember: true })
     const answer = !decision.allow || agent !== 'claude-code' ? undefined : onlyWaits(call) ? 'this only waits for your answer' : phone ? 'you allowed this exact call from your phone' : undefined
+    // Before any command, not only a risky one: what empties a database can look harmless.
+    if (decision.allow && !done && SHELLS.has(call.tool)) keepDatabases(call.facts?.cwd, risky === true)
     // The person has said yes to a command that can destroy work, and it is about to run.
     const kept = risky && !done ? saveWork(call.args, call.facts?.cwd) : undefined
     const say = { ...(kept && agent === 'claude-code' && { systemMessage: `AirLock: ${kept}` }), ...(answer && { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: `AirLock: ${answer}` } }) }

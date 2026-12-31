@@ -31,12 +31,29 @@ function put(to, data) {
   renameSync(`${to}.new`, to)
 }
 
+const parts = (v) => v.trim().split(/[.-]/).slice(0, 3).map(Number)
+/** Whether version `a` comes before version `b`. */
+function before(a, b) {
+  const differs = a.findIndex((n, i) => n !== b[i])
+  return differs >= 0 && a[differs] < b[differs]
+}
+
+/** The version npm gives for @latest, or undefined when npm does not answer. The home folder, so that no project's .npmrc decides. */
+function onNpm() {
+  const r = spawnSync('npm view @victorydriveventures/airlock-mcp@latest version --prefer-online --fetch-retries=0 --fetch-timeout=5000', { cwd: homedir(), shell: true, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 15_000 })
+  return r.status === 0 ? /^\d+\.\d+\.\d+/.exec(r.stdout.trim())?.[0] : undefined
+}
+
 /** Never puts an older AirLock over a newer one. */
 function notOlder(version, marker) {
-  const parts = (v) => v.trim().split(/[.-]/).slice(0, 3).map(Number)
   const [now, had] = [parts(version), existsSync(marker) ? parts(readFileSync(marker, 'utf8')) : [0, 0, 0]]
-  const differs = now.findIndex((n, i) => n !== had[i])
-  if (differs >= 0 && now[differs] < had[differs]) stop(`AirLock ${had.join('.')} is already installed, and this is the older ${now.join('.')}. Run: npx @victorydriveventures/airlock-mcp@latest connect ${name}${cloud ? ' --cloud' : managed ? ' --managed' : ''}`)
+  if (!before(now, had)) return
+  const again = `connect ${name}${cloud ? ' --cloud' : managed ? ' --managed' : ''}`
+  const older = `AirLock ${had.join('.')} is already installed, and this is the older ${now.join('.')}.`
+  // @latest helps only when npm has caught up. For someone on a build that is not on npm, it would end here again.
+  const latest = onNpm()
+  if (latest && !before(parts(latest), had)) stop(`${older} Run: npx @victorydriveventures/airlock-mcp@latest ${again}`)
+  stop(`${older} ${latest ? `The newest on npm is ${latest}, so @latest does not help yet.` : 'npm did not say which version is its newest.'} Run "${again}" from the build that installed ${had.join('.')}, or wait until npm has that version.`)
 }
 
 /** Keeps the package's plugins in a folder that stays. */
@@ -80,7 +97,7 @@ function run(command, args, { cwd, replace } = {}) {
   if (r.error?.code === 'ETIMEDOUT') stop(`"${line}" did not finish within 60 seconds.`)
   // Codex keeps running in the background after its window closes, with AirLock's MCP server inside the plugin folder,
   // and Windows does not replace a folder in use. Stopping it could interrupt someone's work, so that is theirs to do.
-  if (command === 'codex' && /plugin cache/i.test(said) && /denied|os error (5|32)\b/i.test(said)) stop(`Codex is still using the AirLock you have now, so it was not updated.\nClose Codex, run this, and then run connect again:\n  codex app-server daemon stop\nThat also stops any Codex work still running in the background.`)
+  if (command === 'codex' && /plugin cache/i.test(said) && /denied|os error (5|32)\b/i.test(said)) stop(`Codex is still using the AirLock you have now, so it was not updated.\nClose Codex everywhere, also in VS Code and IntelliJ (quit IntelliJ itself), run this, and then run connect again:\n  codex app-server daemon stop\nThat also stops any Codex work still running in the background.`)
   stop(/not recognized|not found/i.test(said) && said.length < 400 ? `the "${command}" command was not found. Install it, or open a new terminal, and try again.` : `"${line}" failed.\n${said}`)
 }
 
@@ -286,6 +303,13 @@ function closeCodexInput() {
 }
 let codexInputClosed = false
 
+/** Codex keeps the copy it has when the version number is the same, also when that copy is another build. */
+function codexKeptOld() {
+  const { version } = readJson(join(here, 'codex/.codex-plugin/plugin.json'))
+  const copy = join(process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'), 'plugins/cache/airlock-local/airlock', String(version), 'scripts/airlock.mjs')
+  return existsSync(copy) && !readFileSync(copy).equals(readFileSync(entry('codex')))
+}
+
 const AGENTS = {
   'claude-code': { folder: 'claude', project: true, next: 'Start Claude Code in that project.', connect(cwd) {
     const scope = everywhere ? 'user' : 'local'
@@ -295,6 +319,11 @@ const AGENTS = {
   codex: { folder: 'codex', next: 'Start Codex, type /hooks, approve all three AirLock hooks (PreToolUse, PostToolUse and Stop), and check that they are enabled. If /hooks lists fewer than three, close Codex and start it again. Do this again after every update: until then nothing is blocked.', connect() {
     run('codex', ['plugin', 'marketplace', 'add', here], { replace: ['plugin', 'marketplace', 'remove', 'airlock-local'] })
     run('codex', ['plugin', 'add', 'airlock@airlock-local'])
+    if (codexKeptOld()) {
+      run('codex', ['plugin', 'remove', 'airlock@airlock-local'])
+      run('codex', ['plugin', 'add', 'airlock@airlock-local'])
+      if (codexKeptOld()) stop('Codex still has another build of AirLock. Close Codex and run connect again.')
+    }
     codexInputClosed = closeCodexInput()
     if (codexInputClosed) console.log('  Codex can no longer type into a running program: AirLock cannot check what it types there.')
   }, warn() {

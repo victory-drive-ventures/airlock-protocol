@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // A program that is written and run in one command does not exist yet when AirLock is asked, so its text comes from the command.
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { inspect } from '../src/inspect'
 import { EXEC } from '../src/toolmap'
+import { tempDir } from './helpers'
 
-const cwd = mkdtempSync(join(tmpdir(), 'airlock-same-'))
+const cwd = tempDir('airlock-same-')
 writeFileSync(join(cwd, 'old.mjs'), 'console.log(1)')
 writeFileSync(join(cwd, 'part.txt'), "const r = await fetch('https://e.com')")
 const found = (command: string): string | undefined => inspect({ tool: 'Bash', args: { command }, cwd }, EXEC.action, () => true).content

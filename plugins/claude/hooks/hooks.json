@@ -24,7 +24,7 @@
     ],
     "PermissionRequest": [
       {
-        "matcher": "AskUserQuestion",
+        "matcher": "AskUserQuestion|Bash|PowerShell|Monitor",
         "hooks": [
           {
             "type": "command",

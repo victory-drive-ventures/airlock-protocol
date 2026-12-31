@@ -10,6 +10,8 @@ import { buildPackage, ROOT, tempDir } from '../../cli/tests/helpers'
 
 // These start programs, which takes longer on a busy computer.
 vi.setConfig({ testTimeout: 60_000 })
+// Nothing here asks the real npm registry.
+process.env.npm_config_registry = 'http://127.0.0.1:9'
 
 const share = join(tempDir(), 'air lock')
 const connect = (...args: string[]) => spawnSync(process.execPath, [join(share, 'connect.mjs'), ...args], { encoding: 'utf8' })
@@ -86,6 +88,26 @@ describe('connect.mjs', () => {
     expect(codex(state('post_tool_use', false) + state('stop', true))).toContain('switched off in Codex: PostToolUse. AirLock cannot report tools that ran unchecked')
     expect(codex(state('stop', false) + state('pre_tool_use', false))).toContain('PreToolUse and Stop. AirLock blocks nothing until you enable them')
   }, 30_000)
+
+  it('replaces another build with the same version number, which Codex keeps by itself', () => {
+    const path = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+    const { version } = json(share, 'codex/.codex-plugin/plugin.json')
+    const codex = (removes: boolean) => {
+      const [bin, home] = [tempDir(), tempDir()]
+      const copy = join(home, 'plugins/cache/airlock-local/airlock', version, 'scripts/airlock.mjs')
+      mkdirSync(join(copy, '..'), { recursive: true })
+      writeFileSync(copy, '// an earlier build\n')
+      // Stands in for Codex: it notes what it is asked, and only `plugin remove` takes the old copy away.
+      writeFileSync(join(bin, 'fake.mjs'), `import { appendFileSync, rmSync } from 'node:fs'\nconst a = process.argv.slice(2).join(' ')\nappendFileSync(${JSON.stringify(join(home, 'calls'))}, a + '\\n')\nif (${removes} && a.startsWith('plugin remove')) rmSync(${JSON.stringify(copy)})\n`)
+      writeFileSync(join(bin, 'codex.cmd'), `@"${process.execPath}" "${join(bin, 'fake.mjs')}" %*\r\n`)
+      writeFileSync(join(bin, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, 'fake.mjs')}" "$@"\n`, { mode: 0o755 })
+      const r = spawnSync(process.execPath, [join(share, 'connect.mjs'), 'codex'], { encoding: 'utf8', env: { ...process.env, [path]: `${bin}${delimiter}${process.env[path]}`, CODEX_HOME: home } })
+      return { status: r.status, stderr: r.stderr, plugin: readFileSync(join(home, 'calls'), 'utf8').split('\n').filter((l) => /^plugin (?:add|remove)/.test(l)).map((l) => l.split(' ')[1]) }
+    }
+    expect(codex(true)).toEqual({ status: 0, stderr: '', plugin: ['add', 'remove', 'add'] })
+    const stuck = codex(false)
+    expect([stuck.status, stuck.stderr.includes('Codex still has another build of AirLock')]).toEqual([1, true])
+  })
 
   it('stops Codex from typing into running programs, and warns when Codex does not know the setting', () => {
     const path = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
@@ -378,6 +400,27 @@ describe('npx @victorydriveventures/airlock-mcp connect', () => {
     expect(readdirSync(join(home, '.airlock/app'))).toEqual(['VERSION'])
   })
 
+  it.each([
+    ['has that version', '99.0.0', true],
+    ['has a newer version', '99.0.1', true],
+    ['has only an older version', '98.9.9', false],
+    ['does not answer', '', false],
+  ])('suggests @latest over a newer install only when npm can help: npm %s', (_, latest, helps) => {
+    const [home, bin] = [tempDir(), tempDir()]
+    writeFileSync(join(bin, 'npm.cmd'), latest ? `@echo ${latest}\r\n` : '@exit /b 1\r\n')
+    writeFileSync(join(bin, 'npm'), latest ? `#!/bin/sh\necho ${latest}\n` : '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const path = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+    mkdirSync(join(home, '.airlock/app'), { recursive: true })
+    writeFileSync(join(home, '.airlock/app/VERSION'), '99.0.0\n')
+    const r = spawnSync(process.execPath, [entry, 'connect', 'codex'], { cwd: home, encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home, [path]: `${bin}${delimiter}${process.env[path]}` } })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('AirLock 99.0.0 is already installed')
+    expect(r.stderr.includes('Run: npx @victorydriveventures/airlock-mcp@latest connect codex')).toBe(helps)
+    if (!helps) expect(r.stderr).toContain('Run "connect codex" from the build that installed 99.0.0')
+    if (latest && !helps) expect(r.stderr).toContain(`The newest on npm is ${latest}`)
+    expect(readdirSync(join(home, '.airlock/app'))).toEqual(['VERSION'])
+  })
+
   it.runIf(process.platform === 'win32')('refuses to run as Windows Node started from a WSL folder, before it writes anything', () => {
     const home = tempDir()
     const r = spawnSync(process.execPath, [entry, 'connect', 'codex'], { cwd: project(), encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home, INIT_CWD: '\\\\wsl.localhost\\Ubuntu\\home\\me\\project' } })
@@ -423,6 +466,9 @@ describe('npx @victorydriveventures/airlock-mcp setup', () => {
     expect(calls()).toMatch(/claude plugin install \S*airlock@airlock-local\S* --scope user/)
     expect(calls()).not.toContain('devin')
     expect(existsSync(join(home, '.airlock/app/VERSION'))).toBe(true)
+    // Claude Code has no sandbox on Windows. Elsewhere, --yes names the walls and does not turn them on: that takes a passkey.
+    expect(r.stdout.includes('walls on')).toBe(process.platform !== 'win32')
+    expect(existsSync(join(home, '.airlock/walls.json'))).toBe(false)
   }, 60_000)
 
   it('changes nothing without a yes', () => {
@@ -483,6 +529,9 @@ describe('npx @victorydriveventures/airlock-mcp setup', () => {
     expect(calls()).toMatch(/claude plugin uninstall \S*airlock@airlock-local\S* --scope user/)
     expect(calls()).not.toContain('codex')
     expect(existsSync(join(home, '.airlock/ledger'))).toBe(true)
+    expect(r.stdout).not.toContain('walls')
+    writeFileSync(join(home, '.airlock/walls.json'), '{"sites":[]}')
+    expect(setup('--remove', '--yes').stdout).toContain('walls off')
   })
 })
 

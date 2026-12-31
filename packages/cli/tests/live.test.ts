@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { existsSync, readdirSync, readFileSync, utimesSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { brief, dropOldLive, endLive, keepLive, mask, noteStep, noteTurn, reader, recording, startLive } from '../src/live'
@@ -113,6 +113,35 @@ describe('what the phone sees of each agent', () => {
     const all = await reader().read(nobody)
     expect([all.agents.length, all.ran, all.stopped, all.refused[0]]).toEqual([1, 2, 1, expect.objectContaining({ text: 'terraform destroy', why: 'why not', project: 'shop' })])
     expect([r.find('a'.repeat(16)), r.find('../..'), r.find(undefined), r.find('b'.repeat(16))]).toEqual([A, undefined, undefined, undefined])
+  })
+
+  it('says since when an agent has been at it', async () => {
+    startLive()
+    const [min, at] = [60_000, Date.now()]
+    const folder = join(dir, 'live', A)
+    note(A, 'ls')
+    for (const f of readdirSync(folder)) rmSync(join(folder, f))
+    const step = (ago: number) => writeFileSync(join(folder, `${ago}.step`), JSON.stringify({ at: at - ago * min, what: 'Run a command', text: 'x', ok: true, folder: '/home/me/shop' }))
+    const turn = (name: 'ended' | 'prompted', ago: number) => writeFileSync(join(folder, name), String(at - ago * min))
+    const since = async () => { const s = (await reader().read(nobody)).agents[0]!.since; return s === undefined ? undefined : Math.round((at - s) / min) }
+    // No message seen yet: its first step.
+    step(50)
+    step(40)
+    expect(await since()).toBe(50)
+    // The turn ended, and AirLock never saw how it began.
+    turn('ended', 39)
+    expect(await since()).toBeUndefined()
+    // The person's message, and the steps after it.
+    turn('prompted', 20)
+    step(19)
+    step(0)
+    expect(await since()).toBe(20)
+    turn('ended', 0)
+    expect(await since()).toBe(20)
+    // An app that does not say when a turn ends: a long pause does.
+    for (const f of ['ended', 'prompted']) rmSync(join(folder, f))
+    step(300)
+    expect(await since()).toBe(50)
   })
 
   it('reads Windows folders, and counts steps of apps that report no result', async () => {

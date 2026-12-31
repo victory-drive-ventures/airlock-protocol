@@ -16,7 +16,7 @@ export function ResultsBand({ onOpen }: { onOpen: () => void }) {
         <h2 id="results-band" className="text-[17px] font-medium">We attacked it ourselves</h2>
         <p className="font-display text-[clamp(4rem,3rem+5vw,7.5rem)] leading-[0.9] font-medium tracking-[-0.045em] tabular-nums">0 of {tried}</p>
         <p className="text-[21px] leading-snug text-balance">After the agent read a web page, none of {tried} attempts ran a command or sent the secret out.</p>
-        <p className="mt-auto pt-4 text-[15px] leading-snug">Version 0.1.24, tested by us with a script. Nobody outside the project has checked it yet.</p>
+        <p className="mt-auto pt-4 text-[15px] leading-snug">Version 0.1.25, tested by us with a script. Nobody outside the project has checked it yet.</p>
       </div>
       <div className="flex min-w-0 flex-col gap-4 rounded-[10px] bg-white p-6 text-black sm:p-10">
         <div className="flex flex-col gap-1">

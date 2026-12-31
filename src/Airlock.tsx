@@ -11,8 +11,9 @@ import { PlaygroundPanel } from './components/PlaygroundPanel'
 import { PolicySummaryPanel } from './components/PolicySummaryPanel'
 import { VerificationKeyPanel } from './components/VerificationKeyPanel'
 import { AssuranceDrawer } from './components/AssuranceDrawer'
-import { Hero, Story } from './components/Hero'
-import { ReceiptsBand } from './components/ReceiptsPreview'
+import { AwayBand } from './components/AwayBand'
+import { Hero, Stats, Story } from './components/Hero'
+import { ReceiptsBand } from './components/ReceiptsBand'
 import { BlockedCommand, ComparisonBand, ResultsBand } from './components/ResultsBand'
 import {
   ACTION_GROUPS,
@@ -216,24 +217,24 @@ export function Airlock() {
         {view === 'experiences' && (
           <>
             <Hero
-              status={status}
-              actionCount={ACTION_COUNT}
-              sealed={ledger.seq}
               onConnect={(tool) => go('agents', tool)}
               onExplore={() => {
                 choose('developer')
                 go('experiences')
               }}
+            />
+            <AwayBand
               onPhone={() => {
                 choose('developer')
                 setNear(true)
                 setToPhone(true)
               }}
             />
+            <ReceiptsBand onOpen={() => go('receipts')} />
             <ComparisonBand />
             <ResultsBand onOpen={openResults} />
             <BlockedCommand />
-            <ReceiptsBand onOpen={() => go('receipts')} />
+            <Stats status={status} actionCount={ACTION_COUNT} sealed={ledger.seq} />
             <Story />
           </>
         )}

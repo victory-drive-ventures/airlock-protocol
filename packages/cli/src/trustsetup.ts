@@ -17,14 +17,14 @@ import type { Pick } from './passkeypage'
 import { visible } from './pin'
 import { CONTEXT7, covers, DAYS, DOCS, DOCS_LIST, mayTrust, MOST_DAYS, named, originOf, OWNER, owners, place, projectOf, projectsAround, running, signedSetup } from './sites'
 import { saved, SPAN_DAYS, stopsIn, type Stop } from './stops'
+import { declined, FEWEST_STOPS } from './suggest'
 import { docsOn, readSetups, writePending, writeSetups, type TrustSetup } from './state'
 
 const MOST_PROJECTS = 30
 const MOST_OWNERS = 5
 const MOST_SITES = 20
-/** Sites that stopped the projects: how many to show, and from how many stops on. */
+/** Sites that stopped the projects: how many to show. */
 const MOST_FOUND = 5
-const FEWEST_STOPS = 3
 /** Many people have an address there, so it says nothing about whose site it is. */
 const FREEMAIL = /^(?:(?:gmail|googlemail|ymail|rocketmail|msn|aol|icloud|me|mac|protonmail|pm|proton|tutanota|tuta|fastmail|hey|mail|zoho|qq|163|126|naver|web|comcast|verizon|att|cox|sbcglobal|duck)\.[a-z]+|(?:outlook|hotmail|live|yahoo|gmx|yandex)\.[a-z.]+|(?:.+\.)?noreply\.github\.com|mail\.ru)$/
 
@@ -135,11 +135,11 @@ interface Offer extends Pick {
 }
 /** What each offer would have saved, and the sites that stopped these projects most and are not on the list yet. An agent can be led to a site, so
  * none of those is ticked. */
-function withStops(all: readonly Offer[], stops: readonly Stop[]): Offer[] {
+function withStops(all: readonly Offer[], stops: readonly Stop[], repos: readonly string[]): Offer[] {
   const sources = (origin: string): readonly string[] => covers({ origin, sites: DOCS })
   const listed = new Set(all.flatMap((o) => o.origins.flatMap(sources)))
   const single = new Set(stops.flatMap((s) => (s.sources.length === 1 && !listed.has(s.sources[0]!) ? s.sources : [])))
-  const more = [...single].map((s) => ({ s, origin: s.replace(/^github /, 'github:'), n: saved(stops, [s]) })).filter(({ s, origin, n }) => n >= FEWEST_STOPS && (mayTrust(s) || OWNER.test(origin)))
+  const more = [...single].map((s) => ({ s, origin: s.replace(/^github /, 'github:'), n: saved(stops, [s]) })).filter(({ s, origin, n }) => n >= FEWEST_STOPS && (mayTrust(s) || OWNER.test(origin)) && !repos.every((p) => declined(origin, p)))
   const found = more.sort((a, b) => b.n - a.n).slice(0, MOST_FOUND).map(({ origin }): Offer => ({ name: OWNER.test(origin) ? `What ${origin.slice(7)} publishes on GitHub` : named(origin), note: 'Your agents have read this. Tick it only if no stranger can write there, also not in comments.', on: false, origins: [origin] }))
   return [...all, ...found].map((o) => {
     const n = saved(stops, o.origins.flatMap(sources))
@@ -158,7 +158,7 @@ function offers(folder: string, repos: readonly string[], old: TrustSetup | unde
   ]
   const listed = new Set(all.flatMap((o) => o.origins))
   const typed = [...(had ?? [])].filter((o) => !listed.has(o) && o !== DOCS_LIST).map((o) => ({ name: named(o), note: 'You added this before.', on: true, origins: [o] }))
-  return withStops([...all, ...typed], stopsIn(repos)).map((o) => (had ? { ...o, on: o.origins.some((x) => had.has(x)) } : o))
+  return withStops([...all, ...typed], stopsIn(repos), repos).map((o) => (had ? { ...o, on: o.origins.some((x) => had.has(x)) } : o))
 }
 
 const numbers = (v: unknown, below: number): number[] => {

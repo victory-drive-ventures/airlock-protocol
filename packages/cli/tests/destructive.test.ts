@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { commands, inspect } from '../src/inspect'
 import { EXEC } from '../src/toolmap'
 import { ROOT, tempDir } from './helpers'
@@ -67,5 +67,20 @@ describe('commands that can destroy work', () => {
 
   it('keeps ${NAME} as one word', () => {
     expect(commands('rm -rf ${A}/b && ls')).toEqual([['rm', '-rf', '${A}/b'], ['ls']])
+  })
+})
+
+describe('a home folder inside the folder for temporary files', () => {
+  it.each(['rm -rf ~', 'rm -rf "$HOME"', 'rm -rf ~/', 'rm -rf HERE', 'rm -rf HERE/..'])('a person still has to approve: %s', (c) => {
+    const home = join(tempDir(), 'home')
+    mkdirSync(home)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      expect(held(c.replace('HERE', slashes(home)))).toBe(true)
+      expect(held('rm -rf HERE/run-1'.replace('HERE', slashes(home)))).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

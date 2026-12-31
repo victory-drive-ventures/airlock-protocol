@@ -31,12 +31,12 @@ it('notes a stop with the name of the site only, and says when the same site sto
   await gate('a', 'WebFetch', { url: `${DOCS}/private/page?token=abc`, prompt: 'p' })
   expect(existsSync(file())).toBe(false)
   const command = 'echo secret > y'
-  for (let i = 0; i < 5; i++) expect((await gate('a', 'Bash', { command })).stderr).not.toContain('last 7 days')
+  for (let i = 0; i < 3; i++) expect((await gate('a', 'Bash', { command })).stderr).not.toContain('last 7 days')
   const text = readFileSync(file(), 'utf8')
   expect(text).not.toMatch(/private|token|secret/)
-  expect(text.trim().split('\n').map((l) => (JSON.parse(l) as { sources: string[] }).sources)).toEqual(Array(5).fill([DOCS]))
-  const sixth = await gate('a', 'Bash', { command })
-  expect([sixth.code, sixth.stderr.includes('stopped the project 5 times in the last 7 days')]).toEqual([2, true])
+  expect(text.trim().split('\n').map((l) => (JSON.parse(l) as { sources: string[] }).sources)).toEqual(Array(3).fill([DOCS]))
+  const fourth = await gate('a', 'Bash', { command })
+  expect([fourth.code, fourth.stderr.includes('stopped the project 3 times in the last 7 days')]).toEqual([2, true])
   // Another project has a count of its own, and so has a source that nobody could trust.
   const other = tempDir()
   execFileSync('git', ['init', '-q', other])

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Approvals from a phone, against a stand-in for the phone's browser and its passkey.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from 'node:crypto'
 import http from 'node:http'
 import { inflateSync } from 'node:zlib'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { headers, push, pushAddress } from '../src/alert'
 import { outcome, runApprove } from '../src/approve'
@@ -14,6 +15,11 @@ import { net, pace, runPhone } from '../src/phone'
 import { icon } from '../src/phonepage'
 import { awake } from '../src/awake'
 import { world } from '../src/setup'
+import { projectOf, trustedSites } from '../src/sites'
+import { readSites, writeSites, type SiteTrust } from '../src/state'
+import { noteStop } from '../src/stops'
+import { suggestions } from '../src/suggest'
+import { withWalls } from '../src/walls'
 import { buildPackage, run, tempDir } from './helpers'
 
 const said = vi.hoisted(() => ({ text: '' }))
@@ -77,6 +83,8 @@ interface Call {
 }
 const calls = async (): Promise<Call[]> => (await json(get('/calls'))).calls
 
+/** What the computer's own page said last. */
+let asked: { facts?: [string, string][] } = {}
 /** A person at the terminal, who confirms on the computer's own page with `k`. */
 async function person(command: () => Promise<number>, k: Key): Promise<number> {
   said.text = ''
@@ -86,6 +94,7 @@ async function person(command: () => Promise<number>, k: Key): Promise<number> {
       void (async () => {
         const [path, head] = [new URL(url).pathname, { host: `localhost:${pagePort}`, origin: local }]
         const d = JSON.parse(/id="data">(.*?)<\/script>/s.exec((await request(pagePort, path, 'GET', head)).text)![1]!)
+        asked = d
         await request(pagePort, path, 'POST', head, JSON.stringify(d.sign ? { signed: signed(k, d.sign.challenge, 'localhost', local) } : { made: made(k, d.make.challenge, 'localhost', local) }))
       })(),
   )
@@ -201,6 +210,161 @@ describe('approvals from a phone', () => {
     expect((await json(post('/deny', { id: c!.id, mac: c!.mac }))).say).toBe('Denied.')
     expect([await outcome(c!.id, 0), await calls(), (await gate(RISKY)).code]).toEqual(['denied', [], 2])
     expect(await outcome('00000000', 0)).toBe('unknown')
+  })
+
+  describe('sites it could trust', () => {
+    const SITE = 'https://docs.shop.example', DAY = 86_400_000
+    const other = 'https://other.shop.example'
+    let app = ''
+    const stop = (site = SITE, times = 3, folder = app) => { for (let i = 0; i < times; i++) noteStop(folder, [site]) }
+    const sites = () => json(get('/sites'))
+    const take = async (id: string, k = phone, ...more: [host?: string, origin?: string, flags?: number]) => {
+      const ch = await json(post('/trust', { id }))
+      return ch.challenge ? json(post('/trusted', { id, signed: signed(k, ch.challenge, ...more) })) : ch
+    }
+    /** Whether a command may follow a read of this site, in a new session. */
+    const after = async (url: string, cwd = app) => {
+      const session = `t${++n}`
+      await hook('WebFetch', { url, prompt: 'p' }, cwd, session)
+      return (await hook('Bash', { command: 'echo x > y' }, cwd, session)).code
+    }
+    beforeEach(async () => {
+      app = join(work, 'app')
+      mkdirSync(app)
+      execFileSync('git', ['init', '-q', app])
+      await pair()
+      await serve()
+    })
+
+    it('trusts one in one project after the passkey, and not before', async () => {
+      stop(SITE, 2)
+      expect((await sites()).could).toEqual([])
+      for (const s of ['https://github.com', 'https://gitlab.com', '?', 'service linear']) stop(s, 9)
+      stop()
+      const { could: [c, ...none], trusted, days } = await sites()
+      expect([c, none, trusted, days]).toEqual([{ id: expect.any(String), name: 'docs.shop.example', project: 'app', why: 'It stopped this project 5 times in the last 30 days.', again: false }, [], [], 30])
+      expect(await after(`${SITE}/a`)).toBe(2)
+      // Someone else's key, another address, and a touch without a face or PIN.
+      for (const bad of [[newKey()], [laptop, 'localhost', `http://localhost:${pagePort}`], [phone, 'evil.example'], [phone, HOST, ADDRESS, 0x01]] as [Key, string?, string?, number?][]) expect((await take(c.id, ...bad)).done).toBeUndefined()
+      expect((await json(post('/trusted', { id: c.id, signed: signed(phone, 'x') }))).done).toBeUndefined()
+      expect([readSites(), await after(`${SITE}/a`)]).toEqual([[], 2])
+      expect(await take(c.id)).toEqual({ say: 'Trusted for 30 days.', done: true })
+      const elsewhere = join(work, 'elsewhere')
+      mkdirSync(elsewhere)
+      execFileSync('git', ['init', '-q', elsewhere])
+      expect([await after(`${SITE}/a`), await after(`${other}/a`), await after(`${SITE}/a`, elsewhere)]).toEqual([0, 2, 2])
+      expect(await sites()).toMatchObject({ could: [], trusted: [{ id: 'docs.shop.example', projects: ['app'] }] })
+      expect((await json(get('/live'))).answers[0]).toMatchObject({ say: 'Trusted', what: 'docs.shop.example in app' })
+      // Ending it needs no passkey, and it is not suggested again.
+      expect((await json(post('/untrust', { id: 'docs.shop.example' }))).done).toBe(true)
+      stop()
+      expect([await after(`${SITE}/a`), await sites()]).toEqual([2, { days: 30, could: [], trusted: [] }])
+    })
+
+    it('counts nothing that was changed after the signature, or that a phone may not sign', async () => {
+      stop()
+      await take((await sites()).could[0].id)
+      const [good] = readSites() as [SiteTrust]
+      expect(await trustedSites(app)).toEqual([SITE])
+      const { phone: _, ...plain } = good
+      for (const changed of [{ ...good, origin: other }, { ...good, until: good.until + DAY }, { ...good, project: `${good.project}2` }, plain, { ...good, proof: undefined }] as SiteTrust[]) {
+        writeSites([changed])
+        expect(await trustedSites(app)).toEqual([])
+      }
+      // Really signed by the phone, but wider or longer than a suggestion.
+      const { signed: action } = await import('../src/sites')
+      const { challengeAt, check, phoneKeys } = await import('../src/passkey')
+      const at = { rpId: HOST, origin: ADDRESS }
+      for (const [more, works] of [[{ origin: other }, true], [{ origin: 'docs:official', sites: ['https://react.dev'] }, false], [{ origin: 'service:context7' }, false], [{ origin: 'https://github.com' }, false], [{ until: Date.now() + 60 * DAY }, false], [{ phone: undefined }, false]] as [Partial<SiteTrust>, boolean][]) {
+        const s = { ...good, ...more } as SiteTrust
+        const challenge = await challengeAt(at, action(s))
+        writeSites([{ ...s, proof: await check(challenge, signed(phone, challenge.challenge) as never, phoneKeys(at)) }])
+        expect([more, (await trustedSites(app)).length > 0]).toEqual([more, works])
+      }
+    })
+
+    it('takes a no for good, asks nobody who is not signed in, and offers trust again before it ends', async () => {
+      stop()
+      stop(other)
+      const [a, b] = (await sites()).could
+      const mine = cookie
+      cookie = ''
+      for (const path of ['/trust', '/trusted', '/never', '/untrust']) expect((await post(path, { id: a.id })).status).toBe(404)
+      expect((await get('/sites')).status).toBe(404)
+      cookie = mine
+      expect((await json(post('/never', { id: a.id }))).done).toBe(true)
+      stop(SITE)
+      stop(other)
+      const left = (await sites()).could
+      expect([left.map((x: { id: string }) => x.id), (await take(a.id)).say]).toEqual([[b.id], expect.stringContaining('not suggested any more')])
+      await take(b.id)
+      expect((await sites()).could).toEqual([])
+      // Trust that ends soon is offered again only when it is used.
+      const { signed: action } = await import('../src/sites')
+      const { challengeAt, check, phoneKeys } = await import('../src/passkey')
+      const at = { rpId: HOST, origin: ADDRESS }, s = { ...readSites()[0]!, until: Date.now() + 3 * DAY }
+      const challenge = await challengeAt(at, action(s))
+      writeSites([{ ...s, proof: await check(challenge, signed(phone, challenge.challenge) as never, phoneKeys(at)) }])
+      expect(await suggestions()).toEqual([])
+      expect(await after(`${other}/a`)).toBe(0)
+      const [again] = (await sites()).could
+      expect(again).toMatchObject({ name: 'other.shop.example', again: true, why: expect.stringContaining('your agents use it') })
+      expect((await take(again.id)).done).toBe(true)
+      expect([readSites().length, readSites()[0]!.until > Date.now() + 29 * DAY, (await sites()).could]).toEqual([1, true, []])
+      expect(await dispatch(['trust', 'never', 'nothing.example'])).toBe(1)
+      expect(projectOf(app)).toBe(s.project)
+    })
+  })
+
+  it('clears requests without allowing them, and only the ones the person saw', async () => {
+    await pair()
+    await serve()
+    for (const c of ['terraform destroy', 'terraform destroy -target=a', 'terraform destroy -target=b']) await gate(c)
+    const [c, b, a] = await calls()
+    const name = ({ id, mac }: Call) => ({ id, mac })
+    // Not with another call's code, and not from a browser that is not signed in.
+    expect((await json(post('/clear', { calls: [{ id: a!.id, mac: b!.mac }] }))).done).toBeUndefined()
+    const mine = cookie
+    cookie = ''
+    expect((await post('/clear', { calls: [name(a!)] })).status).toBe(404)
+    cookie = mine
+    expect((await json(post('/clear', { calls: [] }))).done).toBeUndefined()
+    const waiting = outcome(a!.id, 20_000)
+    expect(await json(post('/clear', { calls: [name(a!)] }))).toEqual({ say: 'Cleared. Nothing was allowed.', done: true })
+    expect([await waiting, (await calls()).map((x) => x.id)]).toEqual(['cleared', [c!.id, b!.id]])
+    expect((await allow(a!)).say).toContain('answered or is too old')
+    // A second tap is no mistake.
+    expect((await json(post('/clear', { calls: [name(a!)] }))).done).toBe(true)
+    // One that arrives after the person looked stays.
+    await gate('terraform destroy -target=c')
+    expect((await json(post('/clear', { calls: [b!, c!].map(name) }))).done).toBe(true)
+    const left = await json(get('/calls'))
+    expect([left.calls.length, left.past.map((p: { say: string; yes: boolean }) => [p.say, p.yes])]).toEqual([1, Array(3).fill(['Cleared', false])])
+    expect((await json(get('/live'))).answered).toBe(0)
+    for (const x of [a!, b!, c!]) expect((await gate(x.parts[0]!.text)).code).toBe(2)
+    // Refused again, it is a request again.
+    expect((await calls()).length).toBe(4)
+  })
+
+  it('forgets what only the lock held back when the session is unlocked, and keeps the rest', async () => {
+    await pair()
+    await serve()
+    expect((await hook('WebFetch', { url: 'https://strangers.example.com/a' })).code).toBe(0)
+    expect((await gate('echo a > x')).code).toBe(2)
+    expect((await gate(RISKY)).code).toBe(2)
+    expect((await hook('WebFetch', { url: 'https://strangers.example.com/a' }, work, 'other')).code).toBe(0)
+    expect((await hook('Bash', { command: 'echo a > x' }, work, 'other')).code).toBe(2)
+    const [others, risky, plain] = await calls()
+    const waiting = outcome(plain!.id, 20_000)
+    expect(await reset(plain!.id)).toBe(0)
+    // The page says which session in words, and not with a code.
+    expect(asked.facts?.[0]).toEqual(['Session', `Refused call in ${basename(work)}`])
+    expect([await waiting, (await calls()).map((x) => x.id)]).toEqual(['unlocked', [others!.id, risky!.id]])
+    expect((await gate('echo a > x')).code).toBe(0)
+    // The code still names the session, also after its request is gone.
+    expect((await hook('WebFetch', { url: 'https://strangers.example.com/b' })).code).toBe(0)
+    expect(await reset(plain!.id)).toBe(0)
+    expect(asked.facts?.[0]).toEqual(['Session', 'Refused call'])
   })
 
   it('refuses every signature that is not the paired phone’s, for this call, at this address', async () => {
@@ -907,6 +1071,28 @@ describe('approvals from a phone', () => {
     expect(existsSync(join(dir, 'live'))).toBe(false)
   })
 
+  it('answers Claude Code\'s own question about a command outside the walls, once, for this command only', async () => {
+    await pair()
+    await serve()
+    const config = tempDir()
+    writeFileSync(join(dir, 'walls.json'), '{"sites":[]}')
+    writeFileSync(join(config, 'settings.json'), JSON.stringify({ sandbox: withWalls({}, [], config, dir, config) }))
+    const call = (tool_input: object, session_id = 's') => JSON.stringify({ session_id, tool_name: 'Bash', tool_input, tool_use_id: `w${++n}`, cwd: work })
+    const env = { CLAUDE_CONFIG_DIR: config, CLAUDE_PROJECT_DIR: work }
+    const judge = (input: object) => run(entry, ['gate', '--hook', 'pre-tool-use', '--fail-closed', '--agent', 'claude-code'], call(input), env)
+    const own = async (input: object, session = 's') => (await run(entry, ['question', '--hook', 'permission-request', '--agent', 'claude-code'], JSON.stringify({ ...JSON.parse(call(input, session)), hook_event_name: 'PermissionRequest' }), env)).stdout
+    const outside = { command: 'docker ps', dangerouslyDisableSandbox: true }
+    expect([(await judge(outside)).code, await own(outside)]).toEqual([2, ''])
+    expect((await allow((await calls())[0]!)).say).toBe('Allowed once.')
+    // Not before the gate has let it through.
+    expect(await own(outside)).toBe('')
+    expect((await judge(outside)).code).toBe(0)
+    for (const other of [{ ...outside, command: 'docker ps -a' }, { command: 'docker ps' }]) expect(await own(other)).toBe('')
+    expect(await own(outside, 'other')).toBe('')
+    expect(JSON.parse(await own(outside)).hookSpecificOutput.decision).toEqual({ behavior: 'allow' })
+    expect([await own(outside), (await judge(outside)).code]).toEqual(['', 2])
+  })
+
   describe('questions', () => {
     const COLOR = { questions: [{ question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue\u202e', description: 'Cold' }] }] }
     interface Q { id: string; app: string; project: string; outside: boolean; asked?: { question: string; options: { label: string; about?: string }[] }[] }
@@ -950,6 +1136,17 @@ describe('approvals from a phone', () => {
       await end('s')
       const ledger = readFileSync(join(dir, 'ledger/airlock-ledger.ndjson'), 'utf8')
       expect([ledger.includes('airlock.question.answered'), ledger.includes('Which color'), ledger.includes('Red')]).toEqual([true, false, false])
+    })
+
+    it('goes from the phone when the person clears it, and still waits at the computer', async () => {
+      await pair()
+      await serve()
+      const one = await ask()
+      const [q] = await asks()
+      expect(await json(post('/clear', { calls: [], asks: [q!.id] }))).toEqual({ say: 'Cleared. Nothing was allowed.', done: true })
+      expect(await asks()).toEqual([])
+      await one.atComputer()
+      expect((await one.answer).stdout).toBe('')
     })
 
     it('ignores an answer that nobody signed for exactly this', async () => {

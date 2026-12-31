@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { ArrowRight, Check, X } from 'lucide-react'
-import { NPM } from '../lib/agents'
-import { Command } from './Command'
+import { Check, X } from 'lucide-react'
 
 const ROWS = [
   { time: '9:14 AM', what: 'Run a command, change a file or deploy', by: 'Codex, Command line', ok: false },
@@ -47,19 +45,3 @@ export function ReceiptsPreview() {
   )
 }
 
-/** Home page: receipts are something you can open today, not only a line in the architecture. */
-export function ReceiptsBand({ onOpen }: { onOpen: () => void }) {
-  return (
-    <section aria-labelledby="receipts-band" className="grid items-center gap-8 rounded-[10px] bg-forest p-6 text-white sm:p-10 lg:grid-cols-2">
-      <div className="flex min-w-0 flex-col gap-4">
-        <h2 id="receipts-band" className="font-display text-4xl leading-none font-medium tracking-[-0.035em] text-balance sm:text-5xl">See what your agents did, <em className="signature">anytime.</em></h2>
-        <p className="text-[17px] leading-snug">One command opens your receipts in the browser: what was allowed, what was blocked and why, and whether anyone changed the record. One more opens them every morning. It all stays on your computer.</p>
-        <Command code={`${NPM} receipts`} label="Open AirReceipts" />
-        <button type="button" onClick={onOpen} className="flex items-center gap-2 self-start rounded-[10px] bg-white px-6 py-4 text-[15px] leading-tight font-medium text-black hover:bg-mint">
-          See AirReceipts and shortcuts <ArrowRight size={16} aria-hidden />
-        </button>
-      </div>
-      <ReceiptsPreview />
-    </section>
-  )
-}

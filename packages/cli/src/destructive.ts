@@ -28,9 +28,11 @@ function projectOf(folder: string): string {
 
 /** Git Bash writes `/c/folder` for `C:\folder`. */
 const windows = (t: string): string => (process.platform === 'win32' ? t.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : t)
+/** The person's home folder, or a folder around it. In some containers and test runs, it is in the folder for temporary files. */
+const holdsHome = (path: string): boolean => inside(realPath(path), realPath(homedir()))
 /** Something in a folder for temporary files, and not that folder itself. An agent often runs with a TEMP of its own inside the real one. */
 const isTemp = (path: string): boolean =>
-  [tmpdir(), '/tmp', '/var/tmp', ...(process.platform === 'win32' ? [join(homedir(), 'AppData/Local/Temp')] : [])].map((d) => realPath(resolve(d))).some((d) => inside(d, path) && relative(d, realPath(path)) !== '')
+  !holdsHome(path) && [tmpdir(), '/tmp', '/var/tmp', ...(process.platform === 'win32' ? [join(homedir(), 'AppData/Local/Temp')] : [])].map((d) => realPath(resolve(d))).some((d) => inside(d, path) && relative(d, realPath(path)) !== '')
 
 /** Where a target is: the whole project (or more), somewhere else on the computer, or an ordinary part of the project. */
 function reach(target: string, { folder, vars }: Place): 'whole' | 'elsewhere' | 'part' {
@@ -54,7 +56,7 @@ function reach(target: string, { folder, vars }: Place): 'whole' | 'elsewhere' |
   const root = projectOf(folder)
   if (inside(path, root)) return inside(root, path) ? 'whole' : 'elsewhere'
   if (inside(root, path)) return 'part'
-  return /^\/(?:var\/)?tmp\/./.test(t) || isTemp(path) ? 'part' : 'elsewhere'
+  return (/^\/(?:var\/)?tmp\/./.test(t) && !holdsHome(path)) || isTemp(path) ? 'part' : 'elsewhere'
 }
 
 /** A file that is there for its data. Emptying another file is how many scripts start a log or a report. */
@@ -66,7 +68,8 @@ const SILENT = /^(?::|true|(?:cat|type) \/dev\/null|echo -n|printf)?$/
 export function emptiesData(line: readonly string[], place: Place = { vars: new Map() }): boolean {
   const all = line.join(' ')
   // Whatever is written over it, the database that was there is gone.
-  if (place.folder !== undefined && line.some((w, i) => /^1?>\|?(?!>)/.test(w) && holdsData(w.replace(/^1?>\|?/, '') || (line[i + 1] ?? ''), place))) return true
+  if (place.folder !== undefined && line.some((w, i) => /^\d*>\|?(?!>)/.test(w) && holdsData(w.replace(/^\d*>\|?/, '') || (line[i + 1] ?? ''), place))) return true
+  if (place.folder !== undefined && line.some((w) => holdsData(/^[^\s>=-]+>\|?([^\s>&]+)$/.exec(w)?.[1] ?? '', place))) return true
   const to = /^(.*?)\s*(?<![>\d&])[1]?>\|?\s*([^\s>&]+)$/.exec(all)
   if (to && SILENT.test(to[1]!.trim())) return dataFile(to[2]!)
   const [name, ...rest] = program(line)
@@ -134,7 +137,9 @@ const EMPTIES = /\b(?:open|unlink|remove|rename|replace|move|unlinkSync|rmSync|r
 function empties(code: string): string[] {
   // It looks for the databases itself.
   if (/\b(?:remove|unlink|unlinkSync|rmSync)\b/.test(code) && /["'`]\*?\.?(?:db3?|sqlite3?|duckdb)["'`]/.test(code)) return ['*.db']
-  const found = [...code.matchAll(EMPTIES)].filter(([all, , , after]) => !/^open/.test(all) || /^,\s*(?:mode\s*=\s*)?[rb]?["'][wx]/.test(after!) || /^,\s*["']>/.test(after!)).map((m) => m[2]!)
+  // Opened to change it, and then cut off.
+  const cuts = /\btruncate\b/.test(code)
+  const found = [...code.matchAll(EMPTIES)].filter(([all, , , after]) => !/^open/.test(all) || (cuts && /^,\s*(?:mode\s*=\s*)?["'](?:rb?\+|r\+b|a)/.test(after!)) || /^,\s*(?:mode\s*=\s*)?[rb]?["'][wx]/.test(after!) || /^,\s*["']>/.test(after!)).map((m) => m[2]!)
   return [...found, ...[...code.matchAll(/\bPath\s*\(\s*(["'])([^"'\n]+)\1\s*\)\s*\.\s*(?:unlink|write_text|write_bytes|rename|replace|open\s*\(\s*["'][wx])/g)].map((m) => m[2]!)]
 }
 
@@ -145,6 +150,22 @@ const sweepsHome = (code: string): boolean => /expanduser\s*\(\s*["']~["']|\bhom
 const DELETES = /\b(?:rmtree|rm_rf|rm_r|remove_dir_all|rmSync|rmdirSync|rimraf(?:\.sync)?|remove_tree)\s*\(?\s*(?:os\.path\.expanduser\s*\(\s*)?r?(["'`])(.+?)\1([^;\n]*)/g
 function deletes(code: string): string[] {
   return [...code.matchAll(DELETES)].filter(([all, , , after]) => !/^(?:rmSync|rmdirSync)/.test(all) || /recursive/.test(after!)).map((m) => m[2]!)
+}
+
+/** Whether a program on the command line, or in a file, loses a database that is there now. */
+export const losesData = (code: string, place: Place): boolean =>
+  empties(code).some((f) => f === '*.db' || holdsData(f, place)) || (/\b(?:unlink|f?truncate(?:Sync)?|O_TRUNC)\b/.test(code) && (code.match(/[\w./~-]+\.(?:db|sqlite)3?\b/g) ?? []).some((f) => holdsData(f, place)))
+
+/** A folder that is made the same as another one: every database that only this one has is gone. */
+function mirrors(rest: readonly string[], plain: readonly string[], place: Place): boolean {
+  const { folder } = place, to = plain.at(-1), from = plain.slice(0, -1)
+  if (folder === undefined || to === undefined || !from.length || /^[\w.@-]{2,}:/.test(to) || !rest.some((w) => /^--del(?:ete.*)?$/.test(w))) return false
+  if (rest.some((w, i) => DATABASE.test(w) && (/^--(?:exclude|filter)=/.test(w) || /^--(?:exclude|filter)$/.test(rest[i - 1] ?? '')))) return false
+  return from.some((f) => {
+    const at = /[\\/]\.?$|^\.{1,2}$/.test(f) ? to : join(to, basename(f))
+    const kept = inFolder(resolve(folder, windows(f)))
+    return inFolder(resolve(folder, windows(at))).some((n) => !kept.includes(n) && holdsData(join(at, n), place))
+  })
 }
 
 const DISK = /^(?:mkfs(?:\..+)?|wipefs|shred|diskpart|format-volume|clear-disk|initialize-disk|dropdb)$/
@@ -189,6 +210,9 @@ export function destructive(words: readonly string[], place: Place): boolean {
   if (/^[gmn]?awk$/.test(name) && rest.some((w) => [...w.matchAll(/>\s*["']([^"']+)["']/g)].some((m) => holdsData(m[1]!, place)))) return true
   if (name === 'ln' && short('f') && holdsData(plain.at(-1) ?? '', place)) return true
   if (name === 'rsync' && has('--remove-source-files') && plain.slice(0, -1).some((w) => holdsData(w, place))) return true
+  // Editors that take their orders from the command line, and what makes a hole in a file.
+  const orders = /^(?:ed|red|ex)$/.test(name) || (/^n?vim?$/.test(name) && rest.some((w) => /^(?:-[a-zA-Z]*[escSE][a-zA-Z]*|--cmd|\+.+)$/.test(w)))
+  if ((orders || (name === 'fallocate' && rest.some((w) => /^(?:-\w*[pzc]\w*|--(?:punch-hole|zero-range|collapse-range))$/.test(w)))) && plain.some((w) => holdsData(w, place))) return true
   if (name === 'sed' && short('i') && plain.slice(1).some((w) => holdsData(w, place))) return true
   if (/^(?:rm|remove-item|ri|rd|rmdir|del|erase)$/.test(name)) {
     const all = (/^(?:remove-item|ri)$/.test(name) ? rest.some((w) => /^-r(?:e(?:c\w*)?)?(?::.*)?$/i.test(w)) : rest.some((w) => !named(w) && /^-[a-zA-Z]*[rR]/.test(w))) || has('--recursive') || rest.some((w) => /^(?:-rec\w*|\/s)$/i.test(w))
@@ -205,14 +229,14 @@ export function destructive(words: readonly string[], place: Place): boolean {
     return (first > 0 ? rest.slice(0, first) : ['.']).some((t) => reach(t, place) === 'elsewhere' || (!filtered && reach(t, place) === 'whole'))
   }
   if (DISK.test(name)) return true
-  if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl)$/.test(name)) return wide(rest.filter((w) => /[\s(]/.test(w)).flatMap(deletes)) || rest.filter((w) => /[\s(]/.test(w)).flatMap(empties).some((f) => f === '*.db' || holdsData(f, place)) || rest.some(sweepsHome) || rest.some((w) => /\bunlink\b/.test(w) && (w.match(/[\w./~-]+\.(?:db|sqlite)3?\b/g) ?? []).some((f) => holdsData(f, place)))
+  if (/^(?:python\d?(?:\.\d+)?|py|node|deno|bun|ruby|perl)$/.test(name)) return wide(rest.filter((w) => /[\s(]/.test(w)).flatMap(deletes)) || rest.some((w) => /[\s(]/.test(w) && losesData(w, place)) || rest.some(sweepsHome)
   if (name === 'dd') return rest.some((w) => /^of=\/dev\/(?!null$|zero$|stdout$)/.test(w) || (w.startsWith('of=') && holdsData(w.slice(3), place)))
   if (name === 'truncate') {
     const zero = rest.some((w, i) => /^(?:-s0|--size=0)$/.test(w) || (/^(?:-s|--size)$/.test(w) && rest[i + 1] === '0'))
     return zero && plain.some((w) => w !== '0' && !/\.log$/i.test(w) && !/^\/(?:var\/)?tmp\/./.test(w) && !TEMP.test(w))
   }
   // Only on another computer. On this one it is how many builds copy their files.
-  if (name === 'rsync') return rest.some((w) => /^--del(?:ete.*)?$/.test(w)) && /^(?:rsync:\/\/|[\w.@-]{2,}:)/.test(plain.at(-1) ?? '')
+  if (name === 'rsync') return mirrors(rest, plain, place) || rest.some((w) => /^--del(?:ete.*)?$/.test(w)) && /^(?:rsync:\/\/|[\w.@-]{2,}:)/.test(plain.at(-1) ?? '')
   if (/^(?:npm|pnpm|yarn|bun|cargo)$/.test(name) && plain.find((w) => w !== 'npm') === 'publish') return true
   if ((name === 'twine' && plain[0] === 'upload') || (name === 'gem' && plain[0] === 'push')) return true
   if (name === 'git') {

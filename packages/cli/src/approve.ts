@@ -15,7 +15,7 @@ import { confirmed, hasPhone, phoneKeys, signedBy } from './passkey'
 import { terminal } from './person'
 import { visible } from './pin'
 import { riskOf } from './unlisted'
-import { actionKey, answeredAsk, clearApprovals, readAsk, readEdits, readHosts, takeGrant, writeAsk, writeEdits, writeGrant, writeHosts, type Ask } from './state'
+import { actionKey, answeredAsk, clearApprovals, readAsk, readEdits, readHosts, takeGrant, takeOutside, writeAsk, writeEdits, writeGrant, writeOutside, writeHosts, type Ask } from './state'
 
 const MINUTE = 60_000
 export const ASK_MINUTES = 60
@@ -75,6 +75,12 @@ export async function approvedBy(call: { session: string; tool: string; args: un
   const passkey = await signedBy(signedEdits(call.session, edits.root, edits.id, edits.until), edits.proof)
   return passkey ? { id: edits.id, scope: 'edits', passkey } : undefined
 }
+
+/** Claude Code asks its own question right after the hook that lets a call run. */
+const OUTSIDE_MS = 60_000
+type Call = { session: string; tool: string; args: unknown; cwd?: unknown }
+export const passOutside = (call: Call): void => writeOutside(call.session, macOf(call.tool, call.args, call.cwd), Date.now() + OUTSIDE_MS)
+export const mayPassOutside = (call: Call): boolean => takeOutside(call.session, macOf(call.tool, call.args, call.cwd))
 
 /** The refused call that a person names by its code. */
 export function askOf(id: string): Ask {
@@ -151,11 +157,11 @@ export function unchanged(ask: Ask): boolean {
 }
 
 /** What became of a refused call, for an agent that waits. Looks once a second. */
-export async function outcome(id: string, ms: number): Promise<'approved' | 'denied' | 'waiting' | 'unknown'> {
+export async function outcome(id: string, ms: number): Promise<'approved' | 'denied' | 'unlocked' | 'cleared' | 'waiting' | 'unknown'> {
   for (const end = Date.now() + ms; ; await new Promise((ok) => setTimeout(ok, 1000))) {
     const ask = readAsk(id)
     if (!ask || Date.now() - ask.at > ASK_MINUTES * MINUTE) return 'unknown'
-    if (ask.used) return ask.denied ? 'denied' : 'approved'
+    if (ask.used) return ask.closed ?? (ask.denied ? 'denied' : 'approved')
     if (Date.now() >= end) return 'waiting'
   }
 }
@@ -181,6 +187,7 @@ export async function runApprove(args: readonly string[]): Promise<number> {
     if (why.includes('unlisted')) out(`AirLock has no rule for this tool, so it cannot say what the tool does. ${risky ? 'By its name, it can delete, pay, publish, run code or change access. ' : ''}Its name comes from the server, which can call it anything.\n`)
     if (why.includes('destructive')) out('This command can change production or destroy work that is hard to get back. Check what it is aimed at.\n')
     if (why.includes('agent_settings')) out('This changes the agent\'s own settings. That can switch AirLock off, or make another program run at every step. Read it closely.\n')
+    if (why.includes('outside_walls')) out('This command asks to run outside the walls: it can then reach any site and any file of yours. Allow it only if you know why it needs that.\n')
     if (why.includes('outside')) out('This session has read outside content, such as a web page, which can carry hidden instructions.\n')
     out('AirLock refused this call:\n\n')
     const text = show(ask)

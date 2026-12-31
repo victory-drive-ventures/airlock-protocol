@@ -57,6 +57,8 @@ const WAIT_MS = 25_000
 const OUTCOMES = {
   approved: 'A person allowed it. Repeat the call unchanged, within 10 minutes.',
   denied: 'A person said no. Do not repeat the call or look for a way around it.',
+  unlocked: 'A person unlocked this session. Try the call again. AirLock checks it as always.',
+  cleared: 'A person took this request off their list without allowing it. Do not repeat the call or look for a way around it. Say what is left to do, and ask before you try it again.',
   waiting: 'No answer yet. Call this tool again to keep waiting.',
   unknown: 'There is no refused call with this code from the last 60 minutes.',
 }

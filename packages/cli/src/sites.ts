@@ -13,6 +13,7 @@ import { inside } from './inspect'
 import { err, GateError, oneLine, option, out } from './io'
 import { confirmed, inWords, signedBy, type What } from './passkey'
 import { visible } from './pin'
+import { decline, suggestions, whyNow } from './suggest'
 import { docsOn, readSetups, readSites, writeDocsOn, writePending, writeSetups, writeSites, type SiteTrust, type TrustSetup } from './state'
 
 export const DAYS = 30
@@ -150,7 +151,7 @@ const open = (host: string): boolean => STRANGERS.test(host) || HOSTING.test(hos
 /** Only a website under its own name. Who writes in a connected service, AirLock cannot tell. */
 export const mayTrust = (source: string): boolean => /^https:\/\/[a-z0-9.-]+\.[a-z][a-z0-9-]*(?::\d+)?$/.test(source) && !open(new URL(source).hostname)
 /** The list is signed too, so a newer AirLock with a longer one does not widen what a person agreed to. */
-const signed = ({ origin, project, until, id, inside, sites }: SiteTrust): object => ({ v: 1, kind: 'site.trust', origin, project, until, id, ...(inside && { inside }), ...(sites && { sites }) })
+export const signed = ({ origin, project, until, id, inside, sites, phone }: SiteTrust): object => ({ v: 1, kind: phone ? 'site.suggested' : 'site.trust', origin, project, until, id, ...(inside && { inside }), ...(sites && { sites }) })
 /** What a person's trust covers. A site that a newer AirLock took off its list is out. */
 export const covers = ({ origin, sites }: Pick<SiteTrust, 'origin' | 'sites'>): readonly string[] => (origin === DOCS_LIST ? (sites ?? []).filter((d) => DOCS.includes(d)) : origin === CONTEXT7 ? context7 : OWNER.test(origin) ? [origin.replace(':', ' ')] : mayTrust(origin) ? [origin] : [])
 /** Whether a person could trust this source in a whole project. */
@@ -162,6 +163,27 @@ export const signedSetup = ({ id, origins, projects, sites, until }: TrustSetup)
 const kept = (s: TrustSetup): string[] => s.origins.filter((o) => !s.removed?.includes(named(o)))
 export const running = (s: { readonly until: number }): boolean => Date.now() < s.until && s.until < Date.now() + (MOST_DAYS + 1) * 86_400_000
 
+/** A phone takes up a suggestion and nothing more: a site or an owner, never a whole list or a service, and never for longer than usual. */
+const mayHold = (s: SiteTrust): boolean => !s.phone || ((mayTrust(s.origin) || OWNER.test(s.origin)) && s.until < Date.now() + (DAYS + 1) * 86_400_000)
+/** Trust that a person signed and that still runs, one line for each place and project. */
+export interface Held { readonly origin: string; readonly project: string; readonly until: number; readonly inside: boolean }
+export async function trustNow(): Promise<Held[]> {
+  const all: Held[] = []
+  for (const s of readSites().filter(running)) if (mayHold(s) && covers(s).length && (await signedBy(signed(s), s.proof))) all.push({ origin: s.origin, project: s.project, until: s.until, inside: s.inside === true })
+  for (const s of readSetups().filter(running)) if (await signedBy(signedSetup(s), s.proof)) for (const origin of kept(s)) for (const project of s.projects) all.push({ origin, project, until: s.until, inside: true })
+  return all
+}
+/** Ends trust in one place, in every project. False when nobody trusted it. */
+export function endTrust(name: string): boolean {
+  const [all, setups] = [readSites(), readSetups()]
+  const left = all.filter((s) => named(s.origin) !== name)
+  const smaller = setups.map((s) => (kept(s).some((o) => named(o) === name) ? { ...s, removed: [...(s.removed ?? []), name] } : s))
+  if (left.length === all.length && smaller.every((s, i) => s === setups[i])) return false
+  writeSites(left)
+  if (setups.length) writeSetups(smaller.filter((s) => kept(s).length))
+  return true
+}
+
 /** The sites a person trusts in the project this call runs in, or in one around it. Only a passkey's signature counts. */
 export async function trustedSites(folder: unknown): Promise<string[]> {
   const [all, setups] = [readSites().filter(running), readSetups().filter(running)]
@@ -169,7 +191,7 @@ export async function trustedSites(folder: unknown): Promise<string[]> {
   if (project === undefined) return []
   const around = all.some((s) => s.inside === true && s.project !== project) || setups.some((s) => !s.projects.includes(project)) ? projectsAround(folder) : []
   const good: string[] = []
-  for (const s of all) if ((s.project === project || (s.inside === true && around.includes(s.project))) && covers(s).length && (await signedBy(signed(s), s.proof))) good.push(...covers(s))
+  for (const s of all) if ((s.project === project || (s.inside === true && around.includes(s.project))) && mayHold(s) && covers(s).length && (await signedBy(signed(s), s.proof))) good.push(...covers(s))
   for (const s of setups) if ([project, ...around].some((p) => s.projects.includes(p)) && (await signedBy(signedSetup(s), s.proof))) for (const origin of kept(s)) good.push(...covers({ origin, ...(s.sites && { sites: s.sites }) }))
   return good
 }
@@ -199,16 +221,23 @@ export async function runSites(args: readonly string[], folder = process.cwd()):
         ...readSetups().filter(running).map((s) => `${kept(s).map(named).join(', ')}  until ${day(s)}  in these projects, and your own repositories inside them:\n${s.projects.map((p) => `  ${visible(place(p))}`).join('\n')}`),
       ]
       out(lines.length ? `${lines.join('\n')}\n` : 'No sites are trusted in any project.\n')
+      const could = await suggestions()
+      if (could.length) out(`\nYou could trust these, if no stranger can write there:\n${could.map((s) => `  ${named(s.origin)}  in ${visible(place(s.project))}. ${whyNow(s)}`).join('\n')}\nTo choose: npx @victorydriveventures/airlock-mcp trust, or trust never <site> to stop suggesting one.\n\n`)
       out(docsOn() ? `Official documentation of ${DOCS.length} makers is read without a lock everywhere. To switch that off: npx @victorydriveventures/airlock-mcp trust docs off\n` : 'Reading official documentation locks a session, because you switched that on. To undo it: npx @victorydriveventures/airlock-mcp trust docs on\n')
       return 0
     }
+    if (verb === 'never' && args.length === 2) {
+      const about = (await suggestions()).filter((s) => named(s.origin) === name.replace(/^https:\/\//, ''))
+      if (!about.length) throw new Error(`${oneLine(name)} is not suggested in any project`)
+      for (const s of about) decline(s.origin, [s.project])
+      out(`AirLock no longer suggests ${oneLine(name)}. Nothing else changed.\n`)
+      return 0
+    }
     if (verb === 'remove' && args.length === 2) {
-      const [all, setups, gone] = [readSites(), readSetups(), name.replace(/^https:\/\//, '')]
-      const left = all.filter((s) => named(s.origin) !== gone)
-      const smaller = setups.map((s) => (kept(s).some((o) => named(o) === gone) ? { ...s, removed: [...(s.removed ?? []), gone] } : s))
-      if (left.length === all.length && smaller.every((s, i) => s === setups[i])) throw new Error(`${oneLine(name)} is not trusted in any project`)
-      writeSites(left)
-      if (setups.length) writeSetups(smaller.filter((s) => kept(s).length))
+      const gone = name.replace(/^https:\/\//, ''), had = (await trustNow()).filter((h) => named(h.origin) === gone)
+      if (!endTrust(gone)) throw new Error(`${oneLine(name)} is not trusted in any project`)
+      // Taking it away is a no: it is not suggested there again.
+      for (const h of had) decline(h.origin, [h.project])
       out(`${oneLine(name)} is no longer trusted in any project.\n`)
       return 0
     }

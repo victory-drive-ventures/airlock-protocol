@@ -5,26 +5,8 @@ import { AgentIcon } from './AgentIcon'
 import { HeroProof } from './HeroProof'
 import type { PolicyStatus } from '../hooks/usePolicyEvaluator'
 
-/**
- * Landing hero. Every number in the stat row is live: the WASM self-test
- * latency, the count of governed actions from the policy catalogue, and the
- * number of receipts sealed into this browser's ledger.
- */
-export function Hero({
-  status,
-  actionCount,
-  sealed,
-  onConnect,
-  onExplore,
-  onPhone,
-}: {
-  status: PolicyStatus
-  actionCount: number
-  sealed: number
-  onConnect: (tool?: string) => void
-  onExplore: () => void
-  onPhone: () => void
-}) {
+/** Landing hero: what AirLock does, and who decides. The other half, answering from anywhere, is AwayBand right below. */
+export function Hero({ onConnect, onExplore }: { onConnect: (tool?: string) => void; onExplore: () => void }) {
   return (
     <section className="flex flex-col items-center gap-12 pt-14 pb-6 text-center sm:pt-20 lg:pt-10">
       <div className="grid w-full items-center gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,31rem)] lg:text-left">
@@ -35,13 +17,12 @@ export function Hero({
             Check what your coding agents do <em className="signature block">before they do it.</em>
           </h1>
 
-          <p className="max-w-2xl text-[18px] leading-snug text-balance text-zinc-300 sm:text-[21px]">
-            AirLock asks a policy on your computer before your agent runs a tool. Once the agent has read a web page, commands
-            and edits wait for you. You get a signed record of each decision.
+          <p className="max-w-2xl text-[20px] leading-snug text-balance text-white sm:text-[24px]">
+            AirLock stops the dangerous calls. Only you can approve them, with your fingerprint, face or PIN.
           </p>
           <p className="max-w-2xl text-[15px] leading-snug text-balance text-zinc-300">
-            <strong className="font-medium text-white">A guardrail, not a sandbox.</strong> AirLock decides, and your agent&rsquo;s own
-            software enforces the answer.{' '}
+            <strong className="font-medium text-white">A guardrail, not a sandbox.</strong> AirLock decides on your computer and signs a record of
+            each decision. Your agent&rsquo;s own software enforces the answer.{' '}
             <a href="https://github.com/victory-drive-ventures/airlock-protocol" className="text-white underline underline-offset-4 hover:text-mint">
               Read the source on GitHub
             </a>
@@ -63,9 +44,6 @@ export function Hero({
               Watch it contain an agent
             </button>
           </div>
-          <button type="button" onClick={onPhone} className="text-[15px] leading-snug text-white underline underline-offset-4 hover:text-mint">
-            New: answer your agent from your phone
-          </button>
         </div>
         <HeroProof />
       </div>
@@ -85,18 +63,24 @@ export function Hero({
         <p className="w-full pt-1 text-[14px] text-zinc-300">On Mac: Claude Code, Codex and Copilot CLI passed our tests with a stand-in model. Copilot CLI doesn’t start on Intel Macs.</p>
       </div>
 
-      <dl className="grid w-full grid-cols-1 gap-3 text-left min-[420px]:grid-cols-2 lg:grid-cols-4">
-        <Stat
-          tone="bg-butter text-bark"
-          label="Decision latency"
-          value={status.phase === 'ready' ? `${status.benchmarkLatencyUs}µs` : status.phase === 'error' ? 'error' : '…'}
-          hint="Measured live in this tab"
-        />
-        <Stat tone="bg-mint text-forest" label="Capabilities governed" value={String(actionCount)} hint="Unknown actions are denied" />
-        <Stat tone="bg-white text-black" label="Receipts sealed" value={String(sealed)} hint="Hash-chained on this device" />
-        <Stat tone="bg-haze text-navy" label="Server compute" value="$0" hint="Runs in your process" />
-      </dl>
     </section>
+  )
+}
+
+/** Every number is live: the policy's own test in this tab, the actions in the policy, and the receipts sealed in this browser. */
+export function Stats({ status, actionCount, sealed }: { status: PolicyStatus; actionCount: number; sealed: number }) {
+  return (
+    <dl className="grid w-full grid-cols-1 gap-3 text-left min-[420px]:grid-cols-2 lg:grid-cols-4">
+      <Stat
+        tone="bg-butter text-bark"
+        label="Decision latency"
+        value={status.phase === 'ready' ? `${status.benchmarkLatencyUs}µs` : status.phase === 'error' ? 'error' : '…'}
+        hint="Measured live in this tab"
+      />
+      <Stat tone="bg-mint text-forest" label="Capabilities governed" value={String(actionCount)} hint="Unknown actions are denied" />
+      <Stat tone="bg-white text-black" label="Receipts sealed" value={String(sealed)} hint="Hash-chained on this device" />
+      <Stat tone="bg-haze text-navy" label="Server compute" value="$0" hint="Runs in your process" />
+    </dl>
   )
 }
 

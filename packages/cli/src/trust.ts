@@ -15,7 +15,8 @@ import { err, GateError, oneLine, out } from './io'
 import { ghSource, ownerSource, ownsHere, webPage } from './ownrepo'
 import { confirmed, inWords, signedBy, type What } from './passkey'
 import { runTrustSetup } from './trustsetup'
-import { DOCS, isContext7, mayTrust, runSites, trustedSites, visitorsPart } from './sites'
+import { DOCS, isContext7, mayTrust, projectOf, projectsAround, runSites, trustedSites, visitorsPart } from './sites'
+import { noteUse, originFor } from './suggest'
 import { BY_ID } from './toolmap'
 import { answeredAsk, docsOn, dropNameless, pageMark, readCauses, readPages, readReads, readSources, readTrusts, writePages, writePending, writeTrust } from './state'
 
@@ -262,7 +263,9 @@ export async function untrusted(session: string, folder?: unknown): Promise<stri
   const reads = readReads(session)
   if (!reads.length) return [UNKNOWN]
   const { sources, marks } = readTrusts<Trust>(session).length ? await trusted(session) : { sources: new Set<string>(), marks: new Set<string>() }
-  for (const s of await trustedSites(folder)) sources.add(s)
+  const always = await trustedSites(folder)
+  for (const s of always) sources.add(s)
+  if (always.length) noteUse([projectOf(folder), ...projectsAround(folder)].filter((p) => p !== undefined), always.filter((s) => reads.some((r) => r.source === s)).flatMap((s) => originFor(s) ?? []))
   if (docsOn()) for (const s of DOCS) sources.add(s)
   // A browser shows the pages of the project's own owner, which curl reads without a lock too.
   for (const { source } of reads) if (source.startsWith('github ') && !sources.has(source) && ownsHere(source.slice(7), folder)) sources.add(source)
@@ -324,7 +327,7 @@ export function keepTrust(session: string, trust: Trust, hours: number): void {
 /** `airlock trust <code>`: the code of a refused call names its session. Alone, it opens the page for whole projects. */
 export async function runTrust(args: readonly string[]): Promise<number> {
   if (args.length === 0 || args[0] === '--days') return runTrustSetup(args)
-  if (['site', 'docs', 'service', 'github', 'list', 'remove'].includes(args[0] ?? '')) return runSites(args)
+  if (['site', 'docs', 'service', 'github', 'list', 'remove', 'never'].includes(args[0] ?? '')) return runSites(args)
   try {
     const [id = ''] = args
     if (args.length !== 1 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp trust, to choose what you trust in your projects, or trust <code>, with the code from a refusal')

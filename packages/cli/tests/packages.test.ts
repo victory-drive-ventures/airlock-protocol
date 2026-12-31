@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Package registries and GitHub show text that strangers wrote. Versions, hashes, dates and states are no such text.
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { inspect } from '../src/inspect'
 import { EXEC } from '../src/toolmap'
 import { site, sourcesOf } from '../src/trust'
+import { tempDir } from './helpers'
 
 const brings = (command: string): boolean => Boolean(inspect({ tool: 'Bash', args: { command }, cwd: process.cwd() }, EXEC.action, () => false).brings)
 
@@ -31,7 +29,7 @@ it('names npm as the source, unless the command names another registry', () => {
 
 it('reads releases and the runs of its own pushes in the project\'s own repository like its code', () => {
   const git = (dir: string, ...a: string[]): unknown => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore' })
-  const [mine, fork] = [mkdtempSync(join(tmpdir(), 'gh-own-')), mkdtempSync(join(tmpdir(), 'gh-fork-'))]
+  const [mine, fork] = [tempDir('gh-own-'), tempDir('gh-fork-')]
   for (const d of [mine, fork]) git(d, 'init', '-q')
   for (const d of [mine, fork]) git(d, 'remote', 'add', 'origin', 'https://github.com/me/app.git')
   git(fork, 'remote', 'add', 'upstream', 'https://github.com/them/app.git')

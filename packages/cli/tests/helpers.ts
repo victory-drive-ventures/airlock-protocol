@@ -1,12 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
-export const tempDir = (): string => mkdtempSync(join(tmpdir(), 'airlock-'))
+const made: string[] = []
+/** A folder of its own for a test. It goes away when the test file is done. */
+export function tempDir(prefix = 'airlock-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  made.push(dir)
+  return dir
+}
+export function removeTempDirs(): void {
+  for (const dir of made.splice(0)) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+    } catch {
+      // Something that a test started still has a file open there. That is no reason for the test to fail.
+    }
+  }
+}
+// Playwright uses this file too, and has no setup file that removes them.
+process.once('exit', removeTempDirs)
 
 /** Builds into a private folder, so tests never depend on (or race over) packages/<name>/dist. */
 export function buildPackage(name: 'cli' | 'mcp'): string {

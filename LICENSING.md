@@ -21,6 +21,7 @@ working without one.
 | Connect Claude Code, Codex, Copilot CLI and the others: `connect`, `setup` | Yes | | |
 | Answer from a terminal or your phone, with alerts: `approve`, `phone`, `passkey` | Yes | | |
 | Save uncommitted work before a risky command: `saved` | Yes | | |
+| Put walls around Claude Code's commands: `walls` | Yes | | |
 | Decide what to trust: `trust`, `web`, `session`, `service`, `pin` | Yes | | |
 | Limit helper agents: `lease` | Yes | | |
 | Sign, check, back up and anchor receipts: `receipt`, `commit` | Yes | | |

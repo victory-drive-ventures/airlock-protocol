@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // A copy of the work that is not committed yet, made just before a command runs that a person approved although it can destroy work.
 // It holds plain files in AirLock's own folder, so it survives when the command deletes the whole project. It covers Git projects on this
-// computer: no databases, no cloud, and nothing that Git ignores. Files whose name says that they hold a secret are left out and named.
+// computer: no cloud, and nothing that Git ignores. databases.ts adds the project's databases, when a person switched that on. Files whose name says that they hold a secret are left out and named.
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -11,6 +11,7 @@ import { gitAt } from './git'
 import { err, GateError, oneLine, out } from './io'
 import { visible } from './pin'
 import { repoOf } from './coverage'
+import { BESIDE, keepsDatabases, setKeep } from './databases'
 import { stateDir } from './state'
 
 const MOST_FILES = 5000
@@ -32,6 +33,10 @@ interface Copy {
   readonly files: readonly string[]
   /** Not copied: files that may hold a secret, and what did not fit. */
   readonly left: readonly string[]
+  /** Made by databases.ts, which also lets them go. */
+  readonly databases?: true
+  /** Written to while they were copied. */
+  readonly unsure?: readonly string[]
 }
 const savedDir = (): string => join(stateDir(), 'saved')
 
@@ -136,7 +141,7 @@ function copies(): Copy[] {
 }
 function prune(): void {
   try {
-    for (const [i, c] of copies().entries()) if (i >= MOST_COPIES || Date.now() - c.at > DAYS * 86_400_000) rmSync(join(savedDir(), c.id), { recursive: true, force: true })
+    for (const [i, c] of copies().filter((x) => !x.databases).entries()) if (i >= MOST_COPIES || Date.now() - c.at > DAYS * 86_400_000) rmSync(join(savedDir(), c.id), { recursive: true, force: true })
   } catch {
     /* The next one tries again. */
   }
@@ -148,31 +153,56 @@ export async function runSaved(args: readonly string[]): Promise<number> {
     const [verb = 'list', id = ''] = args
     if (verb === 'list' && args.length <= 1) {
       const all = copies()
-      for (const c of all) out(`${c.id}  ${new Date(c.at).toLocaleString()}  ${c.files.length} ${c.files.length === 1 ? 'file' : 'files'} of ${visible(c.top)}\n`)
+      for (const c of all) out(`${c.id}  ${new Date(c.at).toLocaleString()}  ${c.files.length} ${c.files.length === 1 ? 'file' : 'files'} of ${visible(c.top)}${c.databases ? `  (databases${c.left.length ? `; too large to copy: ${visible(c.left.join(', '))}` : ''})` : ''}\n`)
       out(all.length ? `\nTo get one back: npx @victorydriveventures/airlock-mcp saved restore <id>\nThe newest ${MOST_COPIES} are kept, for ${DAYS} days.\n` : 'Nothing is saved. AirLock saves uncommitted work before a command that you approved and that can destroy work.\n')
       return 0
     }
-    if (verb !== 'restore' || args.length !== 2 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp saved [list | restore <id>]')
+    if (verb === 'databases' && args.length <= 2 && ['', 'on', 'off'].includes(id)) {
+      if (id && !terminal()) throw new Error('a person has to run this in a terminal')
+      if (id) setKeep(id === 'on')
+      out(keepsDatabases()
+        ? 'On: before your agents run commands, AirLock copies the SQLite and DuckDB files of the project when they have changed, every 10 minutes at most.\nThe copies are in its own folder on this computer, and hold everything that is in those databases. It keeps the newest 3 and the first of each of the last 7 days.\nTo see them: npx @victorydriveventures/airlock-mcp saved list\n'
+        : 'Off: AirLock does not copy databases. To switch it on: npx @victorydriveventures/airlock-mcp saved databases on\n')
+      return 0
+    }
+    if (verb !== 'restore' || args.length !== 2 || !/^[0-9a-f]{8}$/.test(id)) throw new GateError('usage', 'expected: npx @victorydriveventures/airlock-mcp saved [list | restore <id> | databases [on | off]]')
     if (!terminal()) throw new Error('a person has to run this in a terminal')
     const copy = copies().find((c) => c.id === id)
     if (!copy) throw new Error(`there is no saved copy ${id}. To see them: npx @victorydriveventures/airlock-mcp saved list`)
     let [back, same] = [0, 0]
     const beside: string[] = []
+    // The parts of a database only fit together, so they go to the same place or none does.
+    const main = (f: string): string => (copy.databases ? (copy.files.find((m) => BESIDE.some((b) => m + b === f)) ?? f) : f)
+    const equal = (f: string): boolean => {
+      const [to, from] = [join(copy.top, f), join(savedDir(), id, 'files', f)]
+      return existsSync(to) === existsSync(from) && (!existsSync(to) || (lstatSync(to).isFile() && readFileSync(to).equals(readFileSync(from))))
+    }
+    /** Each database to bring back, and whether something is in its place already. One that has not changed is not here. */
+    const aside = new Map<string, boolean>()
+    for (const m of copy.databases ? new Set(copy.files.map(main)) : []) {
+      const parts = [m, ...BESIDE.map((b) => m + b)]
+      if (!parts.every(equal)) aside.set(m, parts.some((p) => existsSync(join(copy.top, p)) || isLink(join(copy.top, p))))
+    }
     for (const f of copy.files) {
       const from = join(savedDir(), id, 'files', f)
       const to = join(copy.top, f)
-      if (existsSync(to) && lstatSync(to).isFile() && readFileSync(to).equals(readFileSync(from))) {
+      if (copy.databases ? !aside.has(main(f)) : existsSync(to) && lstatSync(to).isFile() && readFileSync(to).equals(readFileSync(from))) {
         same++
         continue
       }
-      const free = existsSync(to) || isLink(to) ? `${to}.saved-${id}` : to
-      if (free !== to) beside.push(`${f}.saved-${id}`)
+      const m = main(f)
+      const taken = existsSync(to) || isLink(to)
+      const name = copy.databases ? (aside.get(m) ? `${m}.saved-${id}${f.slice(m.length)}` : f) : taken ? `${f}.saved-${id}` : f
+      const free = join(copy.top, name)
+      if (existsSync(free) && copy.databases) throw new Error(`${visible(name)} is already there. Move it away first`)
+      if (name !== f) beside.push(name)
       mkdirSync(dirname(free), { recursive: true })
       copyFileSync(from, free)
       back++
     }
     out(`Restored ${back} ${back === 1 ? 'file' : 'files'} in ${visible(copy.top)}.${same ? ` ${same} had not changed.` : ''}\n`)
     if (beside.length) out(`\nThese have other content now, so the saved ones are beside them:\n${beside.map((f) => `  ${visible(f)}`).join('\n')}\n`)
+    if (copy.unsure?.length) out(`\nA program was writing to these while they were copied, so check them: ${visible(copy.unsure.join(', '))}\n`)
     if (copy.left.length) out(`\nThese were not saved:\n${copy.left.map((f) => `  ${visible(f)}`).join('\n')}\n`)
     return 0
   } catch (e) {

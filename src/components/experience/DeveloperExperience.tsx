@@ -4,6 +4,7 @@ import { ArrowRight, Loader2 } from 'lucide-react'
 import { NPM } from '../../lib/agents'
 import { DEVELOPER_SCENARIOS, type DecisionStatus, type ScenarioSpec } from '../../lib/airlock'
 import type { ScenarioRunsApi } from '../../hooks/useScenarioRuns'
+import { Doors } from '../Doors'
 import { StatusBar } from './ConsumerExperience'
 import { ProofModal } from './ProofModal'
 
@@ -117,20 +118,6 @@ export function DeveloperExperience({ api, onConnect, toPhone, onPhone }: { api:
 const TABS = ['Needs you', 'Live', 'Away'] as const
 type PhoneState = 'asking' | 'signing' | 'approved' | 'refused' | 'locked'
 
-/** AirLock's mark, as the phone app draws it. The doors open for a yes and close for a no. */
-function Doors({ state, className }: { state?: PhoneState; className: string }) {
-  const by = state === 'approved' ? 20 : state === 'refused' ? -11 : 0
-  const door = 'transition-transform duration-500 ease-out motion-reduce:transition-none'
-  return (
-    <svg viewBox="0 0 120 120" className={className} aria-hidden>
-      <circle cx="60" cy="60" r="46" fill="#0b1512" stroke="#fbfbf6" strokeWidth="2.5" />
-      {by !== 0 && <circle cx="60" cy="60" r="54" fill="none" stroke={by > 0 ? '#21fbac' : '#ff8a75'} strokeWidth="1.5" opacity="0.6" />}
-      <rect x="43" y="33" width="6" height="54" rx="3" fill="#ff8a75" className={door} style={{ transform: `translateX(${-by}px)` }} />
-      <rect x="71" y="33" width="6" height="54" rx="3" fill="#21fbac" className={door} style={{ transform: `translateX(${by}px)` }} />
-    </svg>
-  )
-}
-
 /** The phone app, as packages/cli/src/phonepage.ts draws it. Only this page's own passkey step runs here. */
 function DevPhone({ state, problem, canSign, onApprove, onRefuse, onAgain }: { state: PhoneState; problem: string; canSign: boolean; onApprove: () => void; onRefuse: () => void; onAgain: () => void }) {
   const answered = state === 'approved' || state === 'refused'
@@ -186,7 +173,7 @@ function DevPhone({ state, problem, canSign, onApprove, onRefuse, onAgain }: { s
               </div>
             ) : answered ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-5 px-4 pb-6 text-center">
-                <Doors state={state} className="w-[150px]" />
+                <Doors answer={state === 'approved' ? 'yes' : 'no'} className="w-[150px]" />
                 <div role="status">
                   <h3 className="text-[29px] leading-[1.05] font-medium tracking-[-0.03em]">{state === 'approved' ? 'Allowed.' : 'Denied.'} <em className="signature">{state === 'approved' ? 'Off it goes.' : 'Not today.'}</em></h3>
                   <p className="mt-3 text-[14px] leading-snug text-zinc-300">{state === 'approved' ? 'This one command, once. Your passkey signed its receipt.' : 'The command did not run.'}</p>

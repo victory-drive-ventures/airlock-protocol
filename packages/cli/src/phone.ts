@@ -22,8 +22,10 @@ import { drawn } from './qr'
 import { awake, sleeps } from './awake'
 import { receipts } from './receipts'
 import { lookAround, privateAddress, TICK, type Found } from './setup'
+import { DAYS, endTrust, named, signed, trustNow } from './sites'
+import { decline, fromPhone, keepSite, projectName, siteName, suggestions, whyNow } from './suggest'
 import { keepTrust, nameable, shown, unlockable } from './trust'
-import { answeredAsk, readAsk, readAsks, readPhones, readTaint, stoppedBy, stopSession, writeAsk, writeGrant, writePhones, type Ask, type Phone } from './state'
+import { answeredAsk, closeAsk, readAsk, readAsks, readPhones, readTaint, stoppedBy, stopSession, writeAsk, writeGrant, writePhones, type Ask, type Phone, type SiteTrust } from './state'
 
 const MINUTE = 60_000
 const PAIR_MINUTES = 5
@@ -34,6 +36,7 @@ const COOKIE_DAYS = 30
 const BROWSERS = 5
 const MOST_CHALLENGES = 50
 const MOST_PAST = 5
+const CLEARED = 'Cleared'
 const MOST_ANSWERS = 100
 /** Shorter than at the computer, where the person sees more of what the agent does. */
 const TRUST_HOURS = 4
@@ -197,6 +200,7 @@ const WHY: Record<string, string> = {
   outside: 'This session has read outside content, which can carry hidden instructions.',
   destructive: 'This can change production or destroy work that is hard to get back.',
   unlisted: 'AirLock has no rule for this tool, so it cannot say what it does.',
+  outside_walls: 'This command asks to run outside the walls: it can then reach any site and any file of yours.',
   agent_settings: 'This changes the agent\'s own settings, which can switch AirLock off. You can allow it only at your computer.',
 }
 const APPS: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', 'copilot-cli': 'Copilot', copilot: 'Copilot' }
@@ -234,6 +238,12 @@ async function questions(away: Away): Promise<{ session: string; id: string; at:
 /** The page of a paired phone. */
 export function approvals(site: Site, looked = new Map<string, number>(), away = newAway()): Route {
   const open = new Map<string, { challenge: StepUpChallenge; until: number; trust?: { sources: string[]; until: number; marks?: string[] } }>()
+  const trusting = new Map<string, { challenge: StepUpChallenge; trust: SiteTrust }>()
+  const suggested = async (id: unknown) => {
+    const s = (await suggestions()).find((x) => x.id === id)
+    if (!s) throw new Error('this is not suggested any more')
+    return s
+  }
   const picked = new Map<string, { challenge: StepUpChallenge; until: number; session: string; id: string; picks: number[]; project: string }>()
   const past = away.answers
   const answer = (what: string, say: string, yes = false): void => {
@@ -260,6 +270,8 @@ export function approvals(site: Site, looked = new Map<string, number>(), away =
     return ask
   }
   /** By the number of this one asking, which only its own hook and this page know. */
+  /** Questions that a person took off their phone. They still wait at the computer. */
+  const aside = new Set<string>()
   const findQuestion = async (nonce: unknown) => {
     const q = (await questions(away)).find((x) => x.waiting !== undefined && x.waiting.nonce === nonce)
     if (!q) throw new Error('this question has been answered, or nobody waits for it any more')
@@ -271,19 +283,25 @@ export function approvals(site: Site, looked = new Map<string, number>(), away =
       return me ? { key: publicKey(), alerts: Boolean(me.push), done: Boolean(me.done) } : phoneKeys(site).length ? { signin: true } : undefined
     },
     get: (path, cookie) => {
-      const me = path === '/calls' || path === '/live' || path === '/news' || path === '/receipts' ? browserOf(cookie, site) : undefined
+      const me = path === '/calls' || path === '/live' || path === '/news' || path === '/receipts' || path === '/sites' ? browserOf(cookie, site) : undefined
       if (!me) return
       // The phone's own worker asks this, with the page closed.
       if (path === '/news') return Promise.resolve({ ...(away.news.get(me.token) ?? { news: 'asks' }) })
+      if (path === '/sites') return trustNow().then(async (held) => ({
+        days: DAYS,
+        could: (await suggestions(held)).map((s) => ({ id: s.id, name: siteName(s.origin), project: projectName(s.project), why: whyNow(s), again: s.ends !== undefined })),
+        // One line for each place. The nearest end counts.
+        trusted: [...new Set(held.map((h) => h.origin))].map((o) => held.filter((h) => h.origin === o)).map((hs) => ({ id: named(hs[0]!.origin), name: named(hs[0]!.origin) === 'docs' ? 'Official documentation' : siteName(hs[0]!.origin), projects: [...new Set(hs.map((h) => projectName(h.project)))].slice(0, 6), until: Math.min(...hs.map((h) => h.until)) })),
+      }))
       if (path === '/receipts') return receipts().then((r) => ({ ...r }))
-      if (path === '/live') return readLive(away).then((live) => ({ since: away.since, slept: away.slept, ...live, answers: past.slice(0, 30), answered: past.length }))
+      if (path === '/live') return readLive(away).then((live) => ({ since: away.since, slept: away.slept, ...live, answers: past.slice(0, 30), answered: past.filter((p) => p.say !== CLEARED).length }))
       looked.set(me.token, Date.now())
       const card = async (a: Ask): Promise<object> => {
         const [why, trust, free] = [a.why ?? ['outside'], await trustable(a), await unlock(a)]
-        const kind = why.includes('agent_settings') ? 'settings' : why.includes('destructive') ? 'danger' : why.includes('unlisted') ? 'unknown' : ''
+        const kind = why.includes('agent_settings') ? 'settings' : why.includes('destructive') || why.includes('outside_walls') ? 'danger' : why.includes('unlisted') ? 'unknown' : ''
         return { id: a.id, mac: a.mac, at: a.at, app: a.app && (APPS[a.app] ?? visible(a.app)), kind, ...callParts(a), why: why.map((w) => WHY[w]), can: onPhone(a), ...(trust.length && { trust: trust.map(shown), hours: TRUST_HOURS }), ...(free && { unlock: { seal: free.seal, minutes: UNLOCK_MINUTES, read: free.sources.map(shown), by: free.by.map(visible) } }) }
       }
-      const asked = async (): Promise<object[]> => (await questions(away)).map((q) => ({
+      const asked = async (): Promise<object[]> => (await questions(away)).filter((q) => !aside.has(q.id)).map((q) => ({
         id: q.waiting?.nonce ?? q.id, at: q.at, app: q.app && (APPS[q.app] ?? visible(q.app)), project: q.project, folder: q.folder, outside: q.outside,
         // Without this, the phone says that there is a question, and the person answers at the computer.
         ...(q.waiting && { asked: q.waiting.asked.map((x) => ({ question: visible(x.question), options: x.options.map((o) => ({ label: visible(o.label), ...(o.about && { about: visible(o.about) }) })) })) }),
@@ -387,12 +405,58 @@ export function approvals(site: Site, looked = new Map<string, number>(), away =
         out(`Denied from your phone: ${ask.id} (${oneLine(ask.tool)})\n`)
         return { reply: { say: 'Denied.', done: true } }
       }
+      // The requests that the person saw. This allows nothing, so it needs no passkey, like a no.
+      if (path === '/clear') {
+        const ids = Array.isArray(b.calls) ? (b.calls as Json[]) : []
+        const named = Array.isArray(b.asks) ? (b.asks as unknown[]) : []
+        const all = waiting(), asks = all.filter((a) => ids.some((c) => c?.id === a.id && c.mac === a.mac))
+        // One that is gone already needs no more. One that is still there under another code is not what the person saw.
+        if (!asks.length && (all.some((a) => ids.some((c) => c?.id === a.id)) || !(ids.length + named.length))) throw new Error('this request has changed. Look at it again')
+        for (const a of asks) {
+          closeAsk(a, 'cleared')
+          answered(a, CLEARED)
+        }
+        if (named.length) for (const q of await questions(away)) if (named.includes(q.waiting?.nonce ?? q.id)) aside.add(q.id)
+        if (asks.length) out(`Cleared from your phone, not allowed: ${asks.map((a) => a.id).join(', ')}\n`)
+        return { reply: { say: 'Cleared. Nothing was allowed.', done: true } }
+      }
       if (path === '/stop') {
         const ask = find(b.id, b.mac)
         halt(ask.session, ask.id)
         answered(ask, 'Stopped')
         out(`Stopped from your phone: the agent that asked for ${ask.id} (${oneLine(ask.tool)}). To let it go on: npx @victorydriveventures/airlock-mcp session reset ${ask.id}\n`)
         return { reply: { say: 'Stopped. Unlock it at your computer when you are back.', done: true } }
+      }
+      if (path === '/trust') {
+        const s = await suggested(b.id), trust = fromPhone(s)
+        const challenge = await challengeAt(site, signed(trust))
+        trusting.set(s.id, { challenge, trust })
+        return { reply: { challenge: challenge.challenge, ids: [phone] } }
+      }
+      if (path === '/trusted') {
+        const asked = trusting.get(String(b.id))
+        trusting.delete(String(b.id))
+        if (!asked) throw new Error('it took too long. Try again')
+        const proof = await check(asked.challenge, b.signed, phoneKeys(site).filter((k) => k.id === phone))
+        const s = await suggested(b.id)
+        keepSite({ ...asked.trust, proof })
+        answer(`${siteName(s.origin)} in ${projectName(s.project)}`, 'Trusted', true)
+        out(`Trusted from your phone for ${DAYS} days: ${named(s.origin)}, in ${oneLine(projectName(s.project))}. To end it: npx @victorydriveventures/airlock-mcp trust remove ${named(s.origin)}\n`)
+        return { reply: { say: `Trusted for ${DAYS} days.`, done: true } }
+      }
+      // These two allow nothing, so they need no passkey.
+      if (path === '/never') {
+        const s = await suggested(b.id)
+        decline(s.origin, [s.project])
+        return { reply: { say: 'AirLock no longer suggests this.', done: true } }
+      }
+      if (path === '/untrust') {
+        const had = (await trustNow()).filter((h) => named(h.origin) === b.id)
+        if (!had.length || !endTrust(String(b.id))) throw new Error('this is not trusted any more')
+        for (const h of had) decline(h.origin, [h.project])
+        answer(siteName(had[0]!.origin), 'Trust ended')
+        out(`No longer trusted, from your phone: ${oneLine(String(b.id))}\n`)
+        return { reply: { say: 'No longer trusted.', done: true } }
       }
       // An agent that asked for nothing. Its page names it by the start of its session's hash.
       if (path === '/halt') {

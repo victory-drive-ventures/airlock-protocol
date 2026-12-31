@@ -5,7 +5,7 @@ import { canonicalStringify, sha256Hex } from '@airlock/tarmac'
 import type { Decision, PolicyInput } from '../../../spec/airlock-pep'
 import type { LedgerEntry } from '../../../src/lib/ledger'
 import { CONTROL, EGRESS } from './inspect'
-import { envPath, type Evaluate, loadPolicy, STOPPED } from './gate'
+import { envPath, type Evaluate, loadPolicy, STOPPED, WALLS_DOWN } from './gate'
 import { oneLine, out } from './io'
 import { replayLease } from './lease'
 import { LATE_EDIT } from './observe'
@@ -13,7 +13,7 @@ import { LEDGER, verifyLedger } from './seal'
 import { readCopy, readLines, restrictive } from './state'
 import { BUILTIN, loadToolMap, parseBuiltin, parseMap, WEB, type Entry, type ToolMap } from './toolmap'
 
-const CONTENT = { control: 'it would change AirLock itself', agent_settings: 'it changes the agent\'s own settings', destructive: 'the command can destroy work', downloads: 'it downloads something', read_only: 'the command only reads', handoff: 'the lock goes with the message', project_check: 'the command only runs the project\'s own checks, and nothing from outside can have reached its files', network_path: 'the file is on another computer', sends_address: 'the web address could carry data out', sends_search: 'the search could carry data out' }
+const CONTENT = { control: 'it would change AirLock itself', agent_settings: 'it changes the agent\'s own settings', outside_walls: 'it asked to run outside the walls', destructive: 'the command can destroy work', downloads: 'it downloads something', read_only: 'the command only reads', handoff: 'the lock goes with the message', project_check: 'the command only runs the project\'s own checks, and nothing from outside can have reached its files', network_path: 'the file is on another computer', sends_address: 'the web address could carry data out', sends_search: 'the search could carry data out' }
 type Same = 'yes' | 'no' | 'unknown'
 const facts = (d: Pick<Decision, 'status' | 'reason' | 'blast_radius' | 'output_taint_lineage'>): string => canonicalStringify([d.status, d.reason, d.blast_radius, [...d.output_taint_lineage].sort()])
 
@@ -68,8 +68,12 @@ export async function runReplay(args: readonly string[]): Promise<number> {
     say('\nA person had stopped this session from their phone, so nothing could run in it. The policy did not decide this.')
     return 0
   }
+  if (recorded.reason_code === WALLS_DOWN) {
+    say('\nThe walls around the commands of Claude Code were not standing, so nothing could run. The policy did not decide this.')
+    return 0
+  }
   const rights = lease?.parent && lease.requested ? { parent_capabilities: lease.parent, requested_capabilities: lease.requested } : {}
-  const held = content === 'destructive' || content === 'agent_settings'
+  const held = content === 'destructive' || content === 'agent_settings' || content === 'outside_walls'
   const step = (e: Entry | undefined): Entry | undefined => (e && held ? { ...e, amount_arg: undefined, amount: 1, limit: 0 } : e)
   const all = answers(then, receipt.action, taint, step(entry), rights)
   if (approval) {

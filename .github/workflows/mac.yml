@@ -68,3 +68,25 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with: { node-version: '24', package-manager-cache: false }
       - run: node check-agents.mjs
+
+  # The walls that `airlock-mcp walls on` turns on: the real Claude Code with its sandbox, a stand-in model, and no AirLock. It needs no published
+  # version, so it can run before a release. The parts "Without walls" and "switch them off" show what gets through without them.
+  walls:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-26-intel]
+    name: walls on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: '24', package-manager-cache: false }
+      - name: the walls hold
+        run: |
+          mkdir "$RUNNER_TEMP/claude"
+          echo '{"private":true,"allowScripts":{"@anthropic-ai/claude-code":true}}' > "$RUNNER_TEMP/claude/package.json"
+          npm install --no-audit --no-fund --loglevel=error --prefix "$RUNNER_TEMP/claude" @anthropic-ai/claude-code@2.1.357
+          node benchmarks/walls.mjs "$RUNNER_TEMP/claude/node_modules/.bin/claude"

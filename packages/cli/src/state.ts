@@ -310,22 +310,25 @@ export interface Ask {
   app?: string
   at: number
   /** What stood in the way. */
-  why?: ('outside' | 'destructive' | 'agent_settings' | 'unlisted')[]
+  why?: ('outside' | 'destructive' | 'agent_settings' | 'unlisted' | 'outside_walls')[]
   /** The project folder, when this is an edit of an ordinary file in it. */
   root?: string
   /** A person has answered it. Only its session is kept, so that the same code can still unlock that. */
   used?: true
   /** The answer was no. */
   denied?: true
+  /** There was no answer: the person unlocked the session, so nothing stood in the way any more, or put the request aside. */
+  closed?: 'unlocked' | 'cleared'
 }
 const asksDir = (): string => join(stateDir(), 'asks')
 const grantsDir = (session = ''): string => join(stateDir(), 'grants', session)
-export function writeAsk(ask: Ask): void {
+/** `sure`: a person answered, so it has to be written, or they have to hear that it was not. */
+export function writeAsk(ask: Ask, sure = false): void {
   try {
     writeNew(asksDir(), `${ask.id}.json`, JSON.stringify(ask))
   } catch (e) {
     // Windows refuses the rename while a parallel hook writes the same call.
-    if (!existsSync(join(asksDir(), `${ask.id}.json`))) throw e
+    if (sure || !existsSync(join(asksDir(), `${ask.id}.json`))) throw e
   }
 }
 export function readAsk(id: string): Ask | undefined {
@@ -333,7 +336,9 @@ export function readAsk(id: string): Ask | undefined {
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Ask) : undefined
 }
 /** After the answer nobody needs the arguments. Without them an older AirLock cannot approve the call again either. */
-export const answeredAsk = (ask: Ask, denied = false): void => writeAsk({ id: ask.id, session: ask.session, mac: ask.mac, tool: ask.tool, text: '', at: ask.at, used: true, ...(denied && { denied }) })
+export const answeredAsk = (ask: Ask, denied = false): void => writeAsk({ id: ask.id, session: ask.session, mac: ask.mac, tool: ask.tool, text: '', at: ask.at, used: true, ...(denied && { denied }) }, true)
+/** Takes a request off the list. This never allows the call. An older AirLock, which does not know `closed`, reads it as a no. */
+export const closeAsk = (ask: Ask, closed: NonNullable<Ask['closed']>): void => writeAsk({ id: ask.id, session: ask.session, mac: ask.mac, tool: ask.tool, text: '', at: ask.at, used: true, denied: true, closed }, true)
 export const readAsks = (): Ask[] => (existsSync(asksDir()) ? readdirSync(asksDir()).flatMap((f) => (/^[0-9a-f]{8}\.json$/.test(f) ? (readAsk(f.slice(0, 8)) ?? []) : [])) : [])
 /** Refused calls hold arguments, so they do not stay. */
 export function dropOldAsks(minutes: number): void {
@@ -364,6 +369,19 @@ export function takeGrant(session: string, mac: string, call = randomBytes(8).to
   // One signature allows one call, also when someone puts a changed copy of the approval back.
   if (grant.proof && !(/^[\w-]{22}$/.test(grant.proof.nonce) && claim(join(ensure(join(stateDir(), 'spent')), grant.proof.nonce), call))) return
   return grant
+}
+/** The person allowed this very call outside the walls from their phone, and it is about to run. Claude Code still asks about that once, and nobody is there. */
+export const writeOutside = (session: string, mac: string, until: number): void => writeNew(grantsDir(session), `${mac}.outside`, String(until))
+/** Once, for whichever hook comes first. */
+export function takeOutside(session: string, mac: string): boolean {
+  const file = join(grantsDir(session), `${mac}.outside`)
+  try {
+    const until = Number(readFileSync(file, 'utf8'))
+    rmSync(file)
+    return Date.now() < until
+  } catch {
+    return false
+  }
 }
 /**
  * Whether `call` is the one that made this file. Making a file that must not exist yet works for one process only. A rename does not:
@@ -408,6 +426,8 @@ export interface SiteTrust {
   readonly until: number
   /** Also in the person's own repositories inside the project. Trust from before 0.1.21 does not have it, and keeps to its project. */
   readonly inside?: true
+  /** Signed on a phone, which can only take up a suggestion: one site, for the usual time. */
+  readonly phone?: true
   readonly proof?: StepUpCounterSignature
 }
 const sitesFile = (): string => join(stateDir(), 'trusted-sites.json')
@@ -485,6 +505,21 @@ export function docsOn(): boolean {
   }
 }
 export const writeDocsOn = (on: boolean): void => writeNew(stateDir(), 'official-docs.json', JSON.stringify({ on }) + '\n')
+
+/** Set once a person put walls around Claude Code's commands: the sites that commands may reach, and the settings from before. */
+export interface Walls { sites: string[]; before?: unknown }
+const wallsFile = (): string => join(stateDir(), 'walls.json')
+/** A file that cannot be read counts as on, so a damaged one never takes the walls down. */
+export function readWalls(): Walls | undefined {
+  if (!existsSync(wallsFile())) return
+  try {
+    const d = JSON.parse(readFileSync(wallsFile(), 'utf8')) as Partial<Walls> | null
+    return { sites: Array.isArray(d?.sites) ? d.sites.filter((s) => typeof s === 'string') : [], ...(d?.before !== undefined && { before: d.before }) }
+  } catch {
+    return { sites: [] }
+  }
+}
+export const writeWalls = (w: Walls | undefined): void => (w ? writeNew(stateDir(), 'walls.json', JSON.stringify(w, null, 2) + '\n') : rmSync(wallsFile(), { force: true }))
 
 const hostsFile = (): string => join(stateDir(), 'web-hosts.json')
 export function readHosts(): string[] {
@@ -571,7 +606,7 @@ export function callOutcome(key: string): Outcome | null {
  * Notes about one call that are more than a mark: what an edit should do and what it did, the repository before a command and what
  * changed while it ran. The first one written stays.
  */
-type CallFile = 'plan' | 'edits' | 'before' | 'changes'
+type CallFile = 'plan' | 'edits' | 'before' | 'changes' | 'absent'
 export function writeCallFile(key: string, kind: CallFile, data: string): void {
   try {
     writeFileSync(join(ensure(join(callsDir(), String(today()))), `${key}.${kind}`), data, { flag: 'wx', mode: 0o600 })
@@ -821,7 +856,13 @@ const here = (): string => `${process.platform} ${hostname()}`
  */
 export function clearDeadLock(lock: string): boolean {
   const dead = (): string | undefined => {
-    const text = existsSync(lock) ? readFileSync(lock, 'utf8') : ''
+    let text: string
+    try {
+      text = readFileSync(lock, 'utf8')
+    } catch {
+      // Its owner is done and took it away, perhaps just now.
+      return
+    }
     const [, pid, where] = /^([1-9]\d{0,9}) (.+)$/.exec(text) ?? []
     if (pid === undefined || where !== here()) return
     try {
@@ -860,7 +901,7 @@ export async function withLock<T>(run: () => Promise<T>): Promise<T> {
       if (code !== 'EEXIST' && code !== 'EPERM') throw e
       if (tries % 20 === 1 && clearDeadLock(lock)) continue
       if (tries >= 100) {
-        const age = existsSync(lock) ? Math.round((Date.now() - statSync(lock).mtimeMs) / 1000) : 0
+        const age = Math.round((Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now())) / 1000)
         throw new Error(`another seal holds ${lock} (${age} s old); delete it only if no seal is running`)
       }
       await new Promise((r) => setTimeout(r, 50))
@@ -869,6 +910,7 @@ export async function withLock<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } finally {
-    rmSync(lock, { force: true })
+    // Another sealer may be reading it at this moment.
+    patiently(() => rmSync(lock, { force: true }))
   }
 }

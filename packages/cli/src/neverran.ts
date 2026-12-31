@@ -2,14 +2,15 @@
 // The gate marks a session before a call runs, so that nothing which goes wrong afterwards can leave it unmarked. Another hook, or the
 // app itself, can still refuse that call, and Claude Code runs no hook then. Its own record of the session does say so. When every
 // call that brought something in was refused before it ran, nothing came in, and the mark goes. The same holds for one plain `curl`
-// that never reached its site, by the exit code in that record.
+// that never reached its site, by the exit code in that record, and for a program that is not on this computer.
 // Whatever is missing, late or unusual in that record leaves the session marked.
 // Limit: a program that already runs as this person can write to that record. It could change AirLock's own files just as well.
 import { randomBytes } from 'node:crypto'
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
 import { buildReceipt } from '../../../src/wire/index'
 import { commands, inspect } from './inspect'
-import { addSources, addTaint, callKey, callMarks, callOutcome, forgetOutside, markCall, OTHER, readBrought, writePending } from './state'
+import { addSources, addTaint, callKey, callMarks, callOutcome, forgetOutside, markCall, OTHER, readBrought, readCallFile, writePending } from './state'
 import { EXEC } from './toolmap'
 
 /** A refusal is written right after its call, so the end of the record is enough. */
@@ -86,11 +87,40 @@ function harmless(text: string, masked: string): boolean {
   return !found.content && !found.brings && !found.mentions && !found.reads && !found.clones
 }
 
-/** The calls that Claude Code recorded as refused before they ran, and those that never reached their site, by AirLock's key for them. */
-function nothingCame(file: string): Map<string, 'refused' | 'unreached'> {
-  const found = new Map<string, 'refused' | 'unreached'>()
+const onPath = (name: string): boolean =>
+  (process.env.PATH ?? '').split(delimiter).some((d) => d !== '' && ['', ...(process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com', '.ps1'] : [])].some((end) => existsSync(join(d, name + end))))
+
+/**
+ * The one program in this command that is not on this computer, when nothing else in the command brings anything in. The shell can still
+ * know a function by that name, or have a longer PATH. So this alone proves nothing: the record has to say that the shell did not find it.
+ */
+export function absentProgram(command: unknown): string | undefined {
+  if (typeof command !== 'string' || command.length > 4000) return
+  const names = new Set(commands(command.trim()).map(([n]) => n!).filter((n) => /^[a-z][\w.-]{0,40}$/i.test(n) && !BEFORE.has(n) && !onPath(n)))
+  const [name] = names
+  if (name === undefined || names.size > 1) return
+  // Without that program, only commands may be left that bring nothing in. Quoted text is only text here.
+  const text = command.trim().replace(new RegExp(`(?<![\\w./-])${name.replaceAll('.', '\\.')}(?![\\w./-])`, 'g'), 'echo')
+  return harmless(text, text.replace(ANY_QUOTED, (q) => 'Q'.repeat(q.length))) ? name : undefined
+}
+
+/**
+ * Whether bash or zsh did not find the program, and nothing else was printed but words of the command itself. A page could hold that line
+ * too, but then nothing came in that the agent did not write.
+ */
+function notFound(noted: string, text: string): boolean {
+  const [name, command] = JSON.parse(noted) as [string, string]
+  const missing = new RegExp(`^\\S*(?:sh|\\(eval\\))(?:: line \\d+|:\\d+)?: (?:${name.replaceAll('.', '\\.')}: command not found|command not found: ${name.replaceAll('.', '\\.')})$`)
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '')
+  return lines.some((l) => missing.test(l)) && lines.every((l) => missing.test(l) || l === 'Error: Exit code 127' || command.includes(l))
+}
+
+type Nothing = 'refused' | 'unreached' | 'absent'
+/** The calls that Claude Code recorded as refused before they ran, those that never reached their site, and those without their program, by AirLock's key for them. */
+function nothingCame(file: string): Map<string, Nothing> {
+  const found = new Map<string, Nothing>()
   for (const line of endOf(file).split('\n')) {
-    if (!line.includes('"toolDenialKind"') && !line.includes('"Error: Exit code ')) continue
+    if (!line.includes('"toolDenialKind"') && !line.includes('"Error: Exit code ') && !line.includes('command not found')) continue
     let v: unknown
     try {
       v = JSON.parse(line)
@@ -99,27 +129,38 @@ function nothingCame(file: string): Map<string, 'refused' | 'unreached'> {
     }
     // Only fields that Claude Code writes itself. What a tool returned is text further down in `message`.
     if (!isObject(v) || v.type !== 'user' || !isObject(v.message)) continue
+    const { content } = v.message
+    // One record is about one call.
+    if (!Array.isArray(content) || content.length !== 1) continue
+    const [r] = content as unknown[]
+    if (!isObject(r) || r.type !== 'tool_result' || typeof r.tool_use_id !== 'string') continue
+    const key = callKey(r.tool_use_id)
+    if (v.toolDenialKind === undefined) {
+      const { toolUseResult: got } = v
+      const said = typeof got === 'string' ? got : isObject(got) ? `${String(got.stdout)}\n${String(got.stderr)}` : ''
+      const noted = said.includes('command not found') ? readCallFile(key, 'absent') : undefined
+      if (noted !== undefined && notFound(noted, said)) {
+        found.set(key, 'absent')
+        continue
+      }
+    }
+    if (r.is_error !== true) continue
     const unreached = v.toolDenialKind === undefined && typeof v.toolUseResult === 'string' && UNREACHED.test(v.toolUseResult)
     if (!unreached) {
       if (typeof v.toolDenialKind !== 'string' || !isObject(v.permissionDecision)) continue
       const { decision, source, reasonType, reasonCode } = v.permissionDecision
       if (decision !== 'reject' || !((source === 'hook' && reasonCode === 'hook:PreToolUse') || reasonType === 'classifier')) continue
     }
-    const { content } = v.message
-    // One record is about one call.
-    if (!Array.isArray(content) || content.length !== 1) continue
-    const [r] = content as unknown[]
-    if (!isObject(r) || r.type !== 'tool_result' || r.is_error !== true || typeof r.tool_use_id !== 'string') continue
-    const key = callKey(r.tool_use_id)
     if (!unreached || callMarks(key).has('single')) found.set(key, unreached ? 'unreached' : 'refused')
   }
   return found
 }
 
-/** What a hook saw speaks against a record that says the call never ran. A call that never reached its site did run, and failed. */
-const agrees = (key: string, record?: 'refused' | 'unreached'): boolean => {
+/** What a hook saw speaks against a record that says the call never ran. A call that never reached its site did run, and failed. One
+ * without its program ran too, and a pipe after it can even make it end well. */
+const agrees = (key: string, record?: Nothing): boolean => {
   const outcome = callOutcome(key)
-  return record !== undefined && (outcome === null || (record === 'unreached' && outcome.status === 'failed'))
+  return record !== undefined && (outcome === null || record === 'absent' || (record === 'unreached' && outcome.status === 'failed'))
 }
 
 /** Takes the mark away when nothing that could have brought outside content in ever did. */
@@ -136,7 +177,7 @@ export function liftIfNeverRan(session: string, record: unknown): void {
   // If one of them runs after all, `observe` finds this and marks the session again.
   for (const c of brought) markCall(c, 'lifted')
   if (!brought.every((c) => agrees(c, nothing.get(c)))) return
-  writePending(buildReceipt({ action: 'airlock.session.never_ran', taint_lineage: [] }, { allow: true, status: 'ALLOW', reason: `This session was locked by ${brought.length === 1 ? 'a call' : `${brought.length} calls`} that something else then refused, or that never reached a site. By Claude Code's own record, nothing came in.`, reason_code: 'airlock.session.never_ran', blast_radius: 'MEDIUM', output_taint_lineage: [] }, 0, `cli-gate@claude-code:lift#${session.slice(0, 12)}-${randomBytes(4).toString('hex')}`))
+  writePending(buildReceipt({ action: 'airlock.session.never_ran', taint_lineage: [] }, { allow: true, status: 'ALLOW', reason: `This session was locked by ${brought.length === 1 ? 'a call' : `${brought.length} calls`} that something else then refused, that never reached a site, or whose program is not on this computer. By Claude Code's own record, nothing came in.`, reason_code: 'airlock.session.never_ran', blast_radius: 'MEDIUM', output_taint_lineage: [] }, 0, `cli-gate@claude-code:lift#${session.slice(0, 12)}-${randomBytes(4).toString('hex')}`))
   const again = (): void => {
     addSources(session, ['?'], 'lifted', 'another call at the same moment')
     addTaint(session, ['UNTRUSTED_EXTERNAL'])

@@ -150,6 +150,16 @@ async function agreed(question, yes) {
   return /^(y|yes)?$/i.test(answer.trim())
 }
 
+const wallsUp = () => existsSync(join(process.env.AIRLOCK_STATE_DIR?.trim() || dirname(app), 'walls.json'))
+/** Claude Code has a sandbox of its own on Linux and on a Mac. `walls on` tries it first and asks for a passkey, so a plain --yes only names it. */
+async function offerWalls(yes) {
+  if (process.platform === 'win32' || wallsUp()) return
+  console.log('\nAirLock can also put walls around Claude Code\'s commands. They then change files only in their project, and reach only the sites you allow.\nWhen a command needs more, AirLock asks you.')
+  const now = !yes && (await agreed('Try the walls here, and turn them on with your passkey?', false))
+  const r = now && spawnSync(process.execPath, [join(app, 'claude/scripts/airlock.mjs'), 'walls', 'on'], { stdio: 'inherit' })
+  if (!r || r.status !== 0) console.log(`  ${now ? 'The walls are not on. Everything else is connected. To try again' : 'To turn them on later'}: ${COMMAND} walls on`)
+}
+
 /** Asks the installed gate about a shell command in a session that has read the web. It must refuse. */
 function gateRefuses() {
   const gate = join(app, 'claude/scripts/airlock.mjs')
@@ -175,6 +185,7 @@ async function check(agents) {
   const states = await Promise.all(agents.map((a) => a.status()))
   console.log('')
   agents.forEach((a, i) => console.log(`  ${a.name}: ${states[i].on ? 'on' : states[i].on === false ? 'OFF' : 'could not tell'}${states[i].why ? `${states[i].on ? ', ' : ': '}${states[i].why}` : ''}`))
+  if (process.platform !== 'win32' && agents.some((a) => a.id === 'claude-code')) console.log(`  Walls around Claude Code's commands: ${wallsUp() ? `on. To try them: ${COMMAND} walls check` : `off. To turn them on: ${COMMAND} walls on`}`)
   console.log('\nTo see it work, ask your agent to search the web and then run a shell command. The command should be refused.')
   return works && states.every((s) => s.on) ? 0 : 1
 }
@@ -202,6 +213,7 @@ async function remove(agents, yes) {
     console.log(problem === undefined ? `  ${a.name}: disconnected` : `  ${a.name}: still connected. ${problem}`)
     if (problem === undefined && a.after) console.log(`    ${a.after}`)
   }
+  if (wallsUp()) console.log(`\nThe walls around Claude Code's commands are still up. To take them down: ${COMMAND} walls off`)
   console.log(`\nYour receipts are still in ${dirname(app)}. Projects that you connected one by one stay connected.`)
   return failed
 }
@@ -236,6 +248,7 @@ async function setUp(agents, single, yes) {
       console.log(`\nYour agents have these MCP servers. AirLock refuses their tools until it has rules for them:\n${there.split('\nTo add')[0].trimEnd()}`)
       if (await agreed('Add the rules AirLock has for these? They hold in every project.', yes)) console.log(service('add', '--found').status === 0 ? '  Rules added.' : `  Not added. Try: ${COMMAND} service add --found`)
     } else console.log(`\nWhen you connect a service later, such as Notion or Slack, add its rules:\n  ${COMMAND} service add --found`)
+    if (done.some((a) => a.id === 'claude-code')) await offerWalls(yes)
     console.log(`\nTo be asked less often, tick the sites and projects you trust, once:\n  ${COMMAND} trust`)
     console.log(`\nTo answer your agents from your phone when you step away, run this in a terminal. It sets up your phone the first time:\n  ${COMMAND} phone`)
     console.log(`\nIs it on?            ${COMMAND} setup --check\nSee what it did:     ${COMMAND} receipts\nTake it off again:   ${COMMAND} setup --remove`)

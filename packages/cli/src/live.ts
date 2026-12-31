@@ -209,6 +209,8 @@ export interface Agent {
   at: number
   /** Since when it has been finished. */
   ended?: number
+  /** When it began what it does now, or what it finished last. Missing when AirLock cannot know. */
+  since?: number
   /** Outside content that holds it back now, by name. */
   locked?: string[]
   ran: number
@@ -227,6 +229,8 @@ const MOST_AGENTS = 30
 /** A step takes this long at most before the page says that it may be waiting for something. */
 const LONG_MS = 90_000
 const BUSY_MS = 120_000
+/** Not every app says when its turn ends. After such a pause, the next step begins something new. */
+const PAUSE_MS = 30 * 60_000
 
 /** Reads what was noted. Steps never change, so each is read once. */
 export function reader(): { read: (waits: (session: string) => boolean) => Promise<Live>; find: (id: unknown) => string | undefined; finished: () => Map<string, number> } {
@@ -266,6 +270,15 @@ export function reader(): { read: (waits: (session: string) => boolean) => Promi
     const at = time(session, 'ended')
     return at >= last && at >= time(session, 'prompted') ? at : 0
   }
+  /** The person's last message began it, or else the first step after the turn before. */
+  const sinceOf = (session: string, mine: readonly Step[], ended: number): number => {
+    const asked = time(session, 'prompted')
+    if (ended) return asked
+    const turn = time(session, 'ended')
+    const from = mine.filter((s) => s.at > Math.max(turn, asked))
+    const paused = from.findLastIndex((s, i) => i > 0 && s.at - from[i - 1]!.at > PAUSE_MS)
+    return paused > 0 ? from[paused]!.at : asked > turn ? asked : (from[0]?.at ?? 0)
+  }
   return {
     find: (id) => sessions().find((s) => s.slice(0, 16) === id),
     finished: () => new Map(sessions().flatMap((s) => {
@@ -284,12 +297,13 @@ export function reader(): { read: (waits: (session: string) => boolean) => Promi
         const count = (...hows: string[]): number => mine.filter((s) => hows.includes(s.how)).length
         const at = Math.max(last.at, time(session, 'prompted'))
         const ended = endOf(session, last.at)
+        const since = sinceOf(session, mine, ended)
         const idle = Date.now() - at
         const doubt = readTaint(session).includes('UNTRUSTED_EXTERNAL') ? await untrusted(session, last.folder) : []
         const state: State = stoppedBy(session) !== undefined ? 'stopped' : waits(session) ? 'waiting' : asks ? 'asking' : ended ? 'finished' : last.how === 'running' ? (idle < LONG_MS ? 'working' : 'long') : idle < BUSY_MS ? 'working' : 'quiet'
         const project = last.folder ? basename(last.folder.replaceAll('\\', '/')) || last.folder : 'Unknown folder'
         const [ran, failed, refused] = [count('ran', 'failed', 'allowed'), count('failed'), count('refused')]
-        all.agents.push({ id: session.slice(0, 16), project, state, at, ran, failed, refused, ...(last.app && { app: last.app }), ...(last.folder && { folder: last.folder }), ...(ended && { ended }), ...(asks && state !== 'stopped' && { asks }), ...(doubt.length && { locked: doubt.map((s) => (s === UNKNOWN ? 'something AirLock cannot name' : shown(s))) }), steps: mine.slice(-SHOWN_STEPS).reverse().map(({ at: when, what, text, how: h }) => ({ at: when, what, text, how: h })) })
+        all.agents.push({ id: session.slice(0, 16), project, state, at, ran, failed, refused, ...(last.app && { app: last.app }), ...(last.folder && { folder: last.folder }), ...(ended && { ended }), ...(since && { since }), ...(asks && state !== 'stopped' && { asks }), ...(doubt.length && { locked: doubt.map((s) => (s === UNKNOWN ? 'something AirLock cannot name' : shown(s))) }), steps: mine.slice(-SHOWN_STEPS).reverse().map(({ at: when, what, text, how: h }) => ({ at: when, what, text, how: h })) })
         all.refused.push(...mine.filter((s) => s.how === 'refused').map((s) => ({ at: s.at, what: s.what, text: s.text, why: s.why ?? '', project })))
         all.ran += ran
         all.failed += failed

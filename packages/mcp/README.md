@@ -35,7 +35,7 @@ or later. Claude Code, Codex, Copilot CLI and Antigravity CLI are covered. Devin
 **When AirLock says a session is locked,** the refusal names what was read. `approve <code>` allows that one call, `trust <code>` lets the session go on with the sources it names, and
 `session reset <code>` unlocks it. If it stopped something it should not have, [tell us](https://github.com/victory-drive-ventures/airlock-protocol/issues).
 
-**Step away from your computer:** you can [answer your agent from your phone](#answer-from-your-phone), and it is available now. Run `npx -y @victorydriveventures/airlock-mcp@latest phone`.
+**Leave your desk and stay in charge:** you can [answer your agent from your phone](#answer-from-your-phone), and it is available now. Run `npx -y @victorydriveventures/airlock-mcp@latest phone`.
 
 ### Check it before you trust it
 
@@ -57,9 +57,17 @@ it shows that your copy works as we say, not that AirLock stops every attack. Th
 
 "Tested" means a live session with a real model. The Mac tests ran on GitHub's Macs, last with a test build of 0.1.17.
 
-**In VS Code:** Anthropic's Claude Code extension uses the AirLock that you connected to Claude Code, with nothing more to set up. We checked this on Windows with the Claude Code that extension 2.1.358 brings along, started
-outside the editor: it loaded AirLock, and AirLock stopped `terraform destroy`. If you connected AirLock in one project folder only, trust that folder in VS Code. **IntelliJ and other JetBrains editors:** not tested yet. For either one, check it yourself: ask the agent to run
-`terraform destroy` in an empty folder, and it must be refused. Other AI features of an editor, such as Copilot's own chat, are not covered.
+**In your editor:** VS Code and IntelliJ IDEA use the AirLock that you already have, with nothing more to set up. One person tried these on Windows, and AirLock stopped `terraform destroy` in each:
+
+| | In the editor's Terminal | In the editor itself |
+|---|---|---|
+| **VS Code** | Claude Code, Codex, Copilot CLI | Copilot, in the chat |
+| **IntelliJ IDEA** 2026.3.2 | Claude Code, Codex, Copilot CLI | Codex, as the agent in IntelliJ |
+
+For Anthropic's Claude Code extension for VS Code, we checked the Claude Code that extension 2.1.358 brings along, started outside the editor: it loaded AirLock, and AirLock stopped `terraform destroy`. If you connected AirLock in one
+project folder only, trust that folder in VS Code. We did not try editors on a Mac or on Linux, or other JetBrains editors.
+
+For any editor, check it yourself: ask the agent to run `terraform destroy` in an empty folder, and it must be refused. We make no promise for JetBrains AI Assistant with its own models, or for Junie: we know of no way to stop their commands.
 
 ### One agent, or one project
 
@@ -405,6 +413,10 @@ Also new in 0.1.17:
   and sends nothing anywhere. A site where anyone can post, such as github.com or Gmail, is never accepted. Run it again to change your choice, for example after you start a new project.
   The page also says how many stops each choice would have prevented in the last 30 days, and lists the sites that stopped your projects most. For that, AirLock keeps a small
   file on your computer with the project, the time and the name of the site or service, but no addresses, commands or text. It never affects a decision.
+- **It learns what to suggest** (since 0.1.25). When a site was the only reason for three stops in a project, AirLock suggests it: on this page, in `trust list`, and on your phone under "Sites you trust". There, one tap and
+  your passkey trust that one site in that one project for 30 days. You can also say "Don't suggest", or `trust never <site>`, and see and end what you trust now. Trust that your agents use is offered again in its last week.
+  AirLock never trusts a site by itself, never suggests one that it knows strangers can write on, and does not look at your browser's history. An agent can be led to a site again and again, so a suggestion is no
+  recommendation: ask yourself whether a stranger can write there.
 - **A trusted site.** Run `npx @victorydriveventures/airlock-mcp trust site docs.example.com` in a project's folder. For 30 days (`--days`, at most 90), reading that site doesn't
   lock sessions in that project. Since 0.1.21, this also covers your own repositories inside that folder, and those you add later: the ones without a remote, or whose remotes
   all belong to the same owner as the project's own. Clones of other people's repositories and submodules are not covered, and the page lists what is. Trust you gave before 0.1.21
@@ -431,7 +443,7 @@ Also new in 0.1.17:
   already so for `curl`. AirLock can't tell when such a page shows text from outside, such as comments from a database. Other addresses in your network still lock it.
 - **A safety copy** (since 0.1.22). Before a command runs that you approved and that can delete files or reset a Git project, AirLock copies the project's uncommitted files to
   `~/.airlock/saved`, and says so in Claude Code. `npx @victorydriveventures/airlock-mcp saved` lists the copies, and `saved restore <id>` brings one back. A file that has other content now
-  stays, with the saved one beside it. Not covered: databases, cloud services, files that Git ignores, and files whose names say that they hold a secret, such as `.env`. A copy takes at
+  stays, with the saved one beside it. Not covered: databases ([those have copies of their own](#keep-copies-of-your-databases)), cloud services, files that Git ignores, and files whose names say that they hold a secret, such as `.env`. A copy takes at
   most about 3 seconds and 300 MB, and AirLock tells you what didn't fit. It keeps the newest 20, for 30 days.
 - **Your project's own checks**, such as `npm test`, `npm run lint` or `cargo test`, still run after outside content. Since 0.1.22 that includes scripts such as `test:unit` (but not `lint:fix`
   or `test:deploy`), one test file that Git knows, `opa test <folder>`, and `cd <folder> &&` before it, inside the same repository. They stop if the session has downloaded something with a command, cloned a repository, or changed anything since.
@@ -510,7 +522,7 @@ AirLock refuses the call at once, as always. Your agent then waits for your answ
   It first shows you what the session read, by name or by the tool that read it, and your passkey signs exactly that. In that time the session may run commands, change files and send data without asking, so if any of
   that text was hostile, it can steer your agent. Something new without a name, or from a place that was not on the list, locks the session again at once. Destructive commands still ask you. AirLock does not offer it
   when something the session read looked like instructions to your agent: that takes `session reset <code>` at your computer. To end it early, run `approve revoke` there.
-- **It shows what each agent is doing.** New in 0.1.23. "Live" lists every agent that has made a step since you started `phone`: its app, its project, its latest commands, and whether it is
+- **It shows what each agent is doing,** and since 0.1.25 for how long. "Live" lists every agent that has made a step since you started `phone`: its app, its project, its latest commands, and whether it is
   working, needs you, has finished, has a question, or is on one long step. It also says when a session is locked, and what it read. Agents show up at their next step.
 - **It answers your agent's questions.** New in 0.1.23, for Claude Code. When Claude asks you something with fixed choices, the page shows the question and its choices. Pick one and confirm with your passkey. The question also stays
   open at your computer: the first answer counts, and the other one goes away. The page says that your agent wrote it, and warns you when the session has read outside content. An answer is only an answer: a risky command
@@ -518,6 +530,8 @@ AirLock refuses the call at once, as always. Your agent then waits for your answ
   We tried this on Windows with one iPhone, and with Claude Code 2.1.358 run the way the desktop app and VS Code run it. With Claude Code in a plain terminal we tried it on Windows, with a simulated phone.
 - **It can stop an agent,** any of them, also one that asked for nothing (since 0.1.23). "Stop this agent" refuses everything that session tries next, reading included, until you unlock it at your computer with
   `session reset <code>`. A command that already runs is not cut off.
+- **You can clear old requests.** New in 0.1.25. "Clear" takes one request off the page, and "Clear all" every request you see. This never allows anything, and your agent hears that you did not. Requests you answered or cleared move to
+  "Past". When you unlock a session with `session reset`, its requests that only waited because of outside content go away by themselves. A command that can destroy work still waits for you.
 - **"While you were away" sums it up.** New in 0.1.23. It says how many steps ran, what AirLock stopped and why, what you answered, and what needs you now. When you are back, Ctrl+C prints a short version in the terminal.
 - **It shows your receipts.** New in 0.1.24. "Receipts" lists the newest decisions, or only what was stopped: the tool, the reason, the agent, and the time. Your computer checks the whole signed record first, and
   the page says whether anything in it was changed or removed. Receipts hold no commands, so none are shown. New ones appear when an agent ends its turn.
@@ -536,6 +550,51 @@ AirLock refuses the call at once, as always. Your agent then waits for your answ
   allow the tool that waits: `copilot --allow-tool 'airlock(airlock_wait)'`.
 - Keep the address private to your own devices. A stranger who reaches it sees only a page to sign in, but should not reach it at all.
 - To remove a phone: `passkey remove my-phone`.
+
+## Walls around commands (Claude Code)
+
+New in 0.1.25, for Claude Code on a Mac, on Linux or in WSL 2. Not on Windows itself, where Claude Code has no sandbox.
+
+AirLock reads a command and judges it, so a new disguise can get past it. A wall doesn't read. With this on, a command can change only the project it runs in and
+temporary files, and it can reach only the sites you allow, however it is written. On Linux and on a Mac, `setup` offers this too:
+
+```sh
+npx @victorydriveventures/airlock-mcp walls on --allow api.example.com
+```
+
+Claude Code builds the walls: this turns on [its own sandbox](https://code.claude.com/docs/en/sandboxing). AirLock adds four things:
+
+- **It tries them first,** with your Claude Code, in a throwaway folder. If they don't hold, nothing is changed. `walls check` tries them again at any time.
+- **It looks before every command whether they still stand.** A project's own settings can switch Claude Code's sandbox off, also when you turned it on. AirLock then runs no command there.
+- **It asks you when a command wants to run outside,** each time. Claude Code lets an agent ask for that, for example for Docker, or for a site that is not on your list.
+- **It protects its own folder and the settings of your agents** from every command inside.
+
+When a command wants to run outside, Claude Code asks its own question too. If you allow it from your phone, that answers both, also when a rule of your own in Claude Code says to ask. If you allow it at the computer, answer Claude Code there as well.
+
+On Linux and in WSL 2 it needs the programs `bubblewrap` and `socat`. The sites of the common package managers are allowed from the start; `--no-packages` leaves
+them out. `walls` says what is allowed now, and `walls off` puts your old settings back. Start Claude Code again after each change.
+
+**Copilot CLI and Codex** have sandboxes of their own, and AirLock does not manage them yet. Starting Copilot with `copilot --sandbox` kept commands from changing files outside the project when we tried it on Windows, but they could still reach
+a web server on the same computer. If you only save that setting in Copilot, it switches itself off where it cannot run, and commands run without it. We could not get Codex's sandbox on Windows to run ordinary commands in our test.
+
+**What the walls don't do:** a command can still change or empty anything in its own project, also a database there: [keep copies](#keep-copies-of-your-databases). It can send data to a site that you allowed, and read most of your files.
+They cover the commands of Claude Code, not its connected services or its other tools, which AirLock checks as before. Anthropic says that its sandbox is no
+security boundary: a flaw in it or in the system is a way out.
+
+## Keep copies of your databases
+
+New in 0.1.25. A command may change its own project, and one that looks harmless can empty a database there. Neither rules nor walls help against that. A copy does:
+
+```sh
+npx @victorydriveventures/airlock-mcp saved databases on
+```
+
+Before your agent runs a command, AirLock then copies the SQLite and DuckDB files of the project, also those that Git ignores, if they have changed. It does so every 10 minutes at most, and always before a risky command
+that you approved. It keeps the newest 3 copies and the first of each of the last 7 days, so many bad copies can't push out the good one. `saved list` shows them, and `saved restore <id>` brings one back. If something is
+in its place, the saved one goes beside it.
+
+It is off until you switch it on, because the copies hold everything that is in your databases. They stay in `~/.airlock/saved` on this computer, not encrypted. Not covered: servers such as Postgres or MySQL, databases
+in the cloud, anything beyond 200 MB in one copy, and what changed in the minutes since the last copy. If a program writes during the copy, AirLock tries again, and tells you when you restore it if that did not help.
 
 ## Keep a copy your computer cannot change
 

@@ -3,15 +3,18 @@
 // beside the question at the computer, takes whichever answer comes first, and drops the other. This only waits. It answers with nothing but
 // the agent's own fixed choices, and only once a phone's passkey has signed this very question and choice. The number that is signed lives in
 // this process alone, so an old answer is worth nothing. An answer is no approval: no decision about a command ever reads it.
+// It also answers one question about a command: whether it may run outside the walls, when a person has just allowed exactly that from their phone.
 import { randomBytes } from 'node:crypto'
 import { buildReceipt } from '../../../src/wire/index'
 import { canonicalStringify } from '@airlock/tarmac'
+import { mayPassOutside } from './approve'
 import { agentTag, appFacts, buildContext } from './context'
 import { gateSource, toToolCall } from './gate'
 import { err, GateError, oneLine, option, out, readStdin, rejectUnknown } from './io'
 import { askingCall, askOnPhone, dropQuestion, keepQuestion, questionId, QUESTION_TOOL, recording, takeAnswer, type Asked } from './live'
 import { hasPhone, signedBy } from './passkey'
 import { callOutcome, stoppedBy, writePending } from './state'
+import { INSIDE } from './walls'
 
 /** Claude Code ends the hook a minute later. */
 const WAIT_MS = 60 * 60_000
@@ -57,6 +60,11 @@ export async function runQuestion(args: readonly string[]): Promise<number> {
     if (option(args, '--hook') !== 'permission-request' || option(args, '--agent') !== 'claude-code') throw new GateError('usage', 'expected: airlock question --hook permission-request --agent claude-code')
     const parent = process.ppid
     const v: unknown = JSON.parse(await readStdin())
+    if (isObject(v) && v.hook_event_name === 'PermissionRequest' && INSIDE.has(String(v.tool_name)) && isObject(v.tool_input) && v.tool_input.dangerouslyDisableSandbox === true) {
+      const call = await toToolCall(v)
+      if (stoppedBy(call.session) === undefined && mayPassOutside({ ...call, cwd: v.cwd })) out(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }) + '\n')
+      return 0
+    }
     // Never for another tool: a yes from here would let it run.
     if (!isObject(v) || v.tool_name !== QUESTION_TOOL || v.hook_event_name !== 'PermissionRequest' || !isObject(v.tool_input)) return 0
     if (!recording() || !hasPhone()) return 0

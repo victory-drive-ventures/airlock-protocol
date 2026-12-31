@@ -83,7 +83,7 @@ export interface ReceiptContext {
    * `project_check`: the project's own test, lint, type check or build, allowed after outside content while nothing from outside can have reached its files.
    * `handoff`: a message to another session on this computer, allowed after outside content because that session is then marked too.
    */
-  content?: 'control' | 'agent_settings' | 'destructive' | 'downloads' | 'network_path' | 'sends_address' | 'sends_search' | 'read_only' | 'project_check' | 'handoff'
+  content?: 'control' | 'agent_settings' | 'destructive' | 'downloads' | 'network_path' | 'sends_address' | 'sends_search' | 'read_only' | 'project_check' | 'handoff' | 'outside_walls'
   /** The policy did not allow this call by itself, because of outside content or what it can destroy, and a person approved it: `id` is the code of the refused call, and `passkey` the thumbprint of the passkey that signed. */
   approval?: { id: string; scope: 'call' | 'edits'; passkey?: string }
   /** Keyed, because a plain hash of a short argument can be guessed. The key never leaves the state folder. */

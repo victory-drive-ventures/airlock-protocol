@@ -78,6 +78,8 @@ const DEFAULTS = table([
   // Claude Code in the cloud: shows a recap at the end of a turn.
   [READ, 'WrapUp'],
   [READ, REPORT],
+  // Copilot: finds its own tools by name, which it does before it waits for an answer.
+  [READ, 'tool_search_tool'],
   // Grok Build: finds MCP tools by name. Calling one goes through `use_tool`, which is not listed here, so it stays refused.
   [READ, 'search_tool'],
   // The Claude desktop app: the plan shown next to the conversation, and the recap at the end of a turn.
