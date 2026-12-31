@@ -101,7 +101,8 @@ try {
     return { code: await end, text }
   }
 
-  let r = await person(['trust', 'site', 'docs.example.com'])
+  // Since 0.1.24 this first offers to make a passkey. Cancelled here, so that the next step makes the first one.
+  let r = await person(['trust', 'site', 'docs.example.com'], false)
   expect('trusting a website needs a passkey', r.code === 1 && /takes a passkey/.test(r.text), true, r.text)
   r = await person(['passkey', 'add', 'test'])
   expect('a passkey can be added', r.code, 0, r.text)
