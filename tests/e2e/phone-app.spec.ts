@@ -145,7 +145,8 @@ for (const width of [320, 390]) {
     expect(await fits(page)).toBe(true)
 
     await tab(page, /^Live/).click()
-    await expect(page.getByText('Working for 1 h 12 min')).toBeVisible()
+    // The minutes go on while the tests run, and a slow computer needs some.
+    await expect(page.getByText(/^Working for 1 h 1\d min$/)).toBeVisible()
     await expect(page.getByText('Finished after 12 min')).toBeVisible()
     await expect(page.getByRole('heading', { name: '3 agents on your computer.' })).toBeVisible()
     const shop = page.getByRole('region', { name: 'Claude Code in web-shop' })
