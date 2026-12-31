@@ -18,6 +18,9 @@ import { claudeDir, isObject, list, part, RUN, settings, settingsFile, wallsFor,
 export const PACKAGES: readonly string[] = ['registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', 'index.crates.io', 'static.crates.io', 'proxy.golang.org', 'sum.golang.org']
 const HOST = /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/
 
+/** What Claude Code's sandbox also blocks on a Mac. Its setting that allows local ports opens every service on the computer, so AirLock leaves it off. */
+const ON_A_MAC = 'On a Mac, git init and programs that open a local port, such as a dev server, do not work inside the walls. When your agent asks to run one outside, AirLock asks you.'
+
 export interface Tried { what: string; ok: boolean }
 /** Runs the real Claude Code with these walls in a throwaway folder, lets a stand-in for the model ask for a few commands, and looks at what really happened. */
 export async function tryWalls(claude: string): Promise<Tried[]> {
@@ -157,6 +160,7 @@ export async function runWalls(args: readonly string[]): Promise<number> {
     const sites = [...new Set([...(rest.includes('--no-packages') ? [] : PACKAGES), ...hosts])]
     const sandbox = withWalls(old, sites)
     const reach = list(part(sandbox, 'network').allowedDomains).map(String)
+    if (real.platform === 'darwin') out(`${ON_A_MAC}\n`)
     await confirmed({ v: 1, kind: 'walls.on', sites: reach }, 'Put walls around Claude Code\'s commands?', {
       facts: [['For', 'Every Claude Code session on this account'], ['Commands may change', 'Files in the project they run in, and temporary files'], ['Commands may reach', reach.join('\n') || 'No site']],
       means: 'When a command needs more than that, AirLock asks you each time. A command can still change or empty anything in its own project, also a database there.',

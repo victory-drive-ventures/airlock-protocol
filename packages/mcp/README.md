@@ -574,6 +574,10 @@ When a command wants to run outside, Claude Code asks its own question too. If y
 On Linux and in WSL 2 it needs the programs `bubblewrap` and `socat`. The sites of the common package managers are allowed from the start; `--no-packages` leaves
 them out. `walls` says what is allowed now, and `walls off` puts your old settings back. Start Claude Code again after each change.
 
+**On a Mac, the walls also block two everyday things:** `git init`, and any program that opens a local port, such as a dev server or some tests. Your agent can ask to run
+those outside, and AirLock then asks you each time. Claude Code has a setting that allows local ports, but it also opens every other service on your Mac, such as a
+database, to every command. So AirLock leaves it off. On Linux and in WSL 2 both work.
+
 **Copilot CLI and Codex** have sandboxes of their own, and AirLock does not manage them yet. Starting Copilot with `copilot --sandbox` kept commands from changing files outside the project when we tried it on Windows, but they could still reach
 a web server on the same computer. If you only save that setting in Copilot, it switches itself off where it cannot run, and commands run without it. We could not get Codex's sandbox on Windows to run ordinary commands in our test.
 

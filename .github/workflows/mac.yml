@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The published version to test. Empty means the newest one in releases/airlock-mcp.json.
+        description: The published version to test. Leave it empty for the newest one on npm.
         required: false
 
 env:

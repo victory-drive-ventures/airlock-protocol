@@ -17,6 +17,8 @@ import { atDesk } from './desk'
 import { buildPackage, run, tempDir } from './helpers'
 
 vi.setConfig({ testTimeout: 90_000 })
+const said = vi.hoisted(() => ({ text: '' }))
+vi.mock('../src/io', async (io) => ({ ...(await io<typeof import('../src/io')>()), out: (t: string) => void (said.text += t) }))
 let entry = '', state = '', config = '', work = ''
 const before = { ...real }
 beforeAll(() => void (entry = buildPackage('cli')), 60_000)
@@ -39,14 +41,19 @@ const LS = { command: 'npm test' }
 it('puts the walls up around what the person already had, and takes them down again', async () => {
   const mine = { model: 'x', sandbox: { network: { allowedDomains: ['a.example.com'] } } }
   writeFileSync(file(), JSON.stringify(mine))
+  said.text = ''
   expect((await at(['on', '--allow', 'api.example.com'])).code).toBe(0)
+  expect(said.text).toContain('open a local port')
   const { sandbox, model } = kept()
   expect(model).toBe('x')
   expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, network: { strictAllowlist: true, allowedDomains: ['a.example.com', ...PACKAGES, 'api.example.com'] } })
   expect(sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([state, config]))
   expect((await gate(LS)).code).toBe(0)
   // A second time keeps the settings from before the first.
+  Object.assign(real, { platform: 'linux' })
+  said.text = ''
   expect((await at(['on', '--no-packages'])).code).toBe(0)
+  expect(said.text).not.toContain('open a local port')
   expect((await at(['off'])).code).toBe(0)
   expect([kept(), existsSync(join(state, 'walls.json'))]).toEqual([mine, false])
 })
